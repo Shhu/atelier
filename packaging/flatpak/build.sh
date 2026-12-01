@@ -13,6 +13,10 @@ cd "$(dirname "$0")"
     { echo "Cargo.lock changed: regenerate cargo-sources.json (see above)"; exit 1; }
 flatpak-builder --user --install-deps-from=flathub --force-clean --disable-rofiles-fuse \
     --repo=repo build io.github.Shhu.Atelier.yml
+# The bundle names the shu-app.com repository (and its public signing key) as
+# its origin: an install from the bundle then gets its updates from there,
+# also from inside the app.
 flatpak build-bundle repo atelier.flatpak io.github.Shhu.Atelier \
-    --runtime-repo=https://dl.flathub.org/repo/flathub.flatpakrepo
+    --runtime-repo=https://dl.flathub.org/repo/flathub.flatpakrepo \
+    --repo-url=https://shu-app.com/flatpak/repo/ --gpg-keys=shu-app.gpg
 echo "Package ready: $(pwd)/atelier.flatpak"

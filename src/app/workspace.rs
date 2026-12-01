@@ -200,6 +200,9 @@ pub(super) enum Command {
     Website,
     ReportProblem,
     Diagnostics,
+    /// Help › Check for Updates…, and Edit › Preferences' automatic check.
+    CheckForUpdates,
+    AutomaticUpdates,
     About,
 }
 
@@ -263,6 +266,8 @@ impl AtelierApp {
             // the page.
             Command::ReportProblem => self.open_diagnostics(),
             Command::Diagnostics => self.open_diagnostics(),
+            Command::CheckForUpdates => self.check_for_updates(),
+            Command::AutomaticUpdates => self.toggle_automatic_updates(),
             Command::About => self.workspace.about = true,
         }
     }
@@ -652,6 +657,7 @@ impl AtelierApp {
             item(t!("ui3-menu-report-problem"), Command::ReportProblem),
             item(t!("diag-menu"), Command::Diagnostics),
             Separator,
+            item(t!("update-menu-check"), Command::CheckForUpdates),
             item(t!("ui3-menu-about"), Command::About),
         ]
     }

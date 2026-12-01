@@ -796,6 +796,7 @@ impl AtelierApp {
         );
         if out.cancel {
             self.confirm = None;
+            self.close_stopped();
         }
         if !out.ok && !out.other {
             return;
@@ -814,7 +815,9 @@ impl AtelierApp {
                 return;
             }
             if self.doc.as_ref().is_some_and(|d| d.modified) {
-                return; // Save cancelled or failed: stay.
+                // Save cancelled or failed: stay.
+                self.close_stopped();
+                return;
             }
         }
         match pending {
@@ -1101,8 +1104,9 @@ const SHORTEST_PANEL: f32 = 200.0;
 /// with none (confirmations, alerts, progress), and those whose keys go to
 /// something else or that are about choices rather than values. The others
 /// open with it focused, so that "5 Enter" needs no mouse.
-const NO_FIRST_FIELD: [&str; 25] = [
+const NO_FIRST_FIELD: [&str; 26] = [
     "confirm",
+    "update",
     "flatten_confirm",
     "clear_recent",
     "rasterize_confirm",
@@ -1203,6 +1207,9 @@ pub(super) struct DialogSpec<'a> {
     /// Cancel button in the footer (windows with nothing to cancel go
     /// without).
     pub cancel: bool,
+    /// Its label, if not "Cancel" (Esc and the header's close still do
+    /// what it does).
+    pub cancel_label: Option<String>,
     /// Text on the left of the footer (instead of the preview checkbox).
     pub note: Option<String>,
     /// Footer shown (panels go without: their header closes them).
@@ -1233,6 +1240,7 @@ impl DialogSpec<'_> {
             ok_enabled: true,
             other: None,
             cancel: true,
+            cancel_label: None,
             note: None,
             footer: true,
             resize: None,
@@ -1271,6 +1279,7 @@ pub(super) fn floating_dialog(
         ok_enabled,
         other,
         cancel,
+        cancel_label,
         note,
         footer,
         resize,
@@ -1495,7 +1504,7 @@ pub(super) fn floating_dialog(
             let label = if reset_instead {
                 t!("dialog-adjust-reset")
             } else {
-                t!("dialog-cancel")
+                cancel_label.clone().unwrap_or_else(|| t!("dialog-cancel"))
             };
             if footer_button(ui, &label, false, true).clicked() {
                 if reset_instead {

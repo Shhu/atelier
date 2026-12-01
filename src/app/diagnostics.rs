@@ -448,6 +448,7 @@ impl AtelierApp {
             (self.automate.modal(), "Automate"),
             (self.models_window.is_some(), "AI Models"),
             (self.diagnostics.open, "Diagnostics"),
+            (self.updates.modal(), "Updates"),
         ];
         open.into_iter().find(|(o, _)| *o).map(|(_, name)| name)
     }
@@ -504,7 +505,7 @@ impl AtelierApp {
             window: self.ctx.content_rect().size(),
             monitor: self.ctx.input(|i| i.viewport().monitor_size),
             lang: i18n::lang(),
-            flatpak: std::env::var_os("FLATPAK_ID").is_some(),
+            flatpak: crate::system::flatpak(),
         };
         Snapshot {
             taken: now,

@@ -78,6 +78,11 @@ pub fn take_quit() -> bool {
     requests(|r| std::mem::take(&mut r.quit))
 }
 
+/// Atelier runs as a Flatpak.
+pub fn flatpak() -> bool {
+    std::env::var_os("FLATPAK_ID").is_some()
+}
+
 /// The window couldn't be made (most often the graphics card or its driver):
 /// written to the log, and on Windows, where a double-clicked app has no
 /// console, said in a message box.

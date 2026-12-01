@@ -297,6 +297,7 @@ impl AtelierApp {
         let Some(ask) = self.psd_ask.take() else { return };
         if out.cancel {
             self.status.set(t!("safety14-status-psd-not-saved", name = name.as_str()));
+            self.close_stopped();
             return;
         }
         let uid = self.doc.as_ref().map(Document::uid);

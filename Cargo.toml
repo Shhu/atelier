@@ -53,6 +53,9 @@ rayon = "1.12"
 # The monitor's profile, published by the desktop on the X root window.
 [target.'cfg(target_os = "linux")'.dependencies]
 x11rb = "0.13"
+# Flatpak: updates through the Flatpak portal (already built for AccessKit;
+# its blocking API turned on).
+zbus = { version = "5.19", default-features = false, features = ["async-io", "blocking-api"] }
 
 # macOS: the app menu, files sent by the Finder, Quit from the Dock (the
 # versions winit is built with).

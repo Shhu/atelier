@@ -7,7 +7,7 @@ use crate::i18n::{self, Lang, t};
 impl AtelierApp {
     /// Photoshop's menus and labels, reduced to what Atelier can do.
     pub(super) fn menus(&self) -> Vec<(String, Vec<MenuEntry>)> {
-        use MenuEntry::{Choice, Item, Separator, Submenu};
+        use MenuEntry::{Check, Choice, Item, Separator, Submenu};
         let has_doc = self.doc.is_some();
         let has_sel = self.selection.is_some();
         let picked = if has_doc { self.selected_indices().len() } else { 0 };
@@ -249,12 +249,22 @@ impl AtelierApp {
                     Item(t!("models-menu"), true, None, Action::AiModels),
                     Submenu(
                         t!("uip-menu-preferences"),
-                        vec![Item(
-                            t!("uip-menu-guides-grid"),
-                            true,
-                            None,
-                            Action::View(rulers::Command::Preferences),
-                        )],
+                        vec![
+                            Item(
+                                t!("uip-menu-guides-grid"),
+                                true,
+                                None,
+                                Action::View(rulers::Command::Preferences),
+                            ),
+                            Separator,
+                            Check(
+                                t!("update-menu-automatic"),
+                                true,
+                                self.updates.settings.automatic,
+                                None,
+                                Action::Workspace(workspace::Command::AutomaticUpdates),
+                            ),
+                        ],
                     ),
                     Submenu(
                         t!("menu-edit-language"),

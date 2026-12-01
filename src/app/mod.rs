@@ -105,6 +105,7 @@ mod smart_ui;
 mod status_bar;
 mod tabs;
 mod titlebar;
+mod updates;
 mod toolbar;
 #[cfg(test)]
 mod tools4_tests;
@@ -1159,6 +1160,8 @@ pub struct AtelierApp {
     diagnostics: diagnostics::Diagnostics,
     /// Crash recovery files, and the close waiting for work under way.
     recovery: recovery_ui::Recovery,
+    /// Help › Check for Updates…, the automatic check, the update.
+    updates: updates::Updates,
 }
 
 /// Processing previewed on a layer while a window is open.
@@ -1772,6 +1775,7 @@ impl AtelierApp {
             hist_panel: Default::default(),
             navigator: Default::default(),
             channels: Default::default(),
+            updates: Default::default(),
         };
         app.load_session();
         if let Some(notice) = app.colors.swatches.notice.take() {
@@ -3148,6 +3152,7 @@ impl AtelierApp {
             || self.actions_modal()
             || self.automate.modal()
             || self.workspace.modal()
+            || self.updates.modal()
     }
 
     fn handle_shortcuts(&mut self, ctx: &egui::Context) {
@@ -4544,6 +4549,8 @@ impl AtelierApp {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             self.switch_tab(i);
             self.confirm = Some(Confirm::Close);
+        } else if ctx.input(|i| i.viewport().close_requested()) {
+            self.window_closes();
         }
         self.transparency_window(&ctx);
         self.processing_window(&ctx);
@@ -4591,6 +4598,7 @@ impl AtelierApp {
         self.artboard_windows(&ctx);
         self.new_document_window(&ctx);
         self.workspace_windows(&ctx);
+        self.updates_frame(&ctx);
         // Last: it may open over another dialog.
         self.color_picker_window(&ctx);
         titlebar::resize_grips(&ctx);

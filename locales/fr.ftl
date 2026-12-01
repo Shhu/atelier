@@ -3535,3 +3535,48 @@ words14-log-patterns-left-out = { $count ->
 words14-log-pattern-library-not-read = Bibliothèque de motifs non lue : { $error }
 ## Log: changes to the pattern library could not be saved
 words14-log-pattern-library-not-saved = Bibliothèque de motifs non enregistrée : { $error }
+
+
+## Updates: Help menu and Edit › Preferences
+update-menu-check = Rechercher les mises à jour…
+update-menu-automatic = Rechercher les mises à jour automatiquement
+## Updates: the window's title and buttons
+update-title = Mise à jour du logiciel
+update-now = Mettre à jour
+update-later = Plus tard
+update-skip = Ignorer cette version
+update-open-page = Ouvrir la page de la version
+update-restart = Redémarrer maintenant
+## Updates: a newer version was found
+update-available = Atelier { $version } est disponible
+update-current = Vous avez la version { $version }.
+update-by-hand = Téléchargez la nouvelle version depuis la page de la version et installez-la comme vous avez installé celle-ci.
+## Updates: Check for Updates found nothing newer
+update-up-to-date = Atelier est à jour
+## Updates: downloading and installing
+update-downloading = Téléchargement d'Atelier { $version }…
+update-installing = Installation d'Atelier { $version }…
+update-installed = Atelier { $version } est installé.
+update-restart-hint = Il démarrera à la prochaine ouverture d'Atelier. Redémarrer maintenant ferme d'abord les documents, en demandant quoi faire des modifications non enregistrées.
+## Updates: macOS, the disk image downloaded and opened
+update-mac-drag = L'image disque d'Atelier { $version } est ouverte : faites glisser Atelier dans le dossier Applications pour remplacer cette version, puis quittez Atelier et rouvrez-le.
+update-mac-saved = L'image disque a été enregistrée sous { $path }.
+## Updates: status bar
+update-status-checking = Recherche de mises à jour…
+update-status-cancelled = Mise à jour annulée
+update-status-next-start = Atelier { $version } démarrera à la prochaine ouverture d'Atelier
+## Updates: errors (the lowercase ones complete the first two)
+update-error-check = Impossible de rechercher les mises à jour : { $error }
+update-error-install = La mise à jour n'a pas pu être installée : { $error }
+update-error-answer = la réponse du serveur n'a pas pu être lue
+update-error-source = le fichier ne provient pas des versions d'Atelier sur GitHub
+update-error-older = la version proposée n'est pas plus récente que celle-ci
+update-error-size = la taille du fichier n'est pas plausible
+update-error-no-digest = la version ne donne aucune somme de contrôle SHA-256 pour son fichier
+update-error-damaged = le fichier téléchargé ne correspond pas à sa somme de contrôle
+update-error-no-file = la version n'a pas de fichier pour ce système
+update-error-portal = Flatpak : { $error }
+update-error-folder = Atelier ne peut pas se remplacer dans { $folder } : le dossier n'est pas modifiable. Téléchargez la nouvelle version depuis la page de la version.
+update-flatpak-empty = La nouvelle version n'est pas encore dans le dépôt Flatpak. Réessayez plus tard.
+## Log: the new version could not be started after Restart Now
+update-log-restart-failed = La nouvelle version n'a pas pu être démarrée : { $error }

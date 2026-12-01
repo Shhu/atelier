@@ -3530,3 +3530,48 @@ words14-log-patterns-left-out = { $count ->
 words14-log-pattern-library-not-read = Pattern library not read: { $error }
 ## Log: changes to the pattern library could not be saved
 words14-log-pattern-library-not-saved = Pattern library not saved: { $error }
+
+
+## Updates: Help menu and Edit › Preferences
+update-menu-check = Check for Updates…
+update-menu-automatic = Check for Updates Automatically
+## Updates: the window's title and buttons
+update-title = Software Update
+update-now = Update Now
+update-later = Later
+update-skip = Skip This Version
+update-open-page = Open Release Page
+update-restart = Restart Now
+## Updates: a newer version was found
+update-available = Atelier { $version } is available
+update-current = You have version { $version }.
+update-by-hand = Download the new version from the release page and install it the way you installed this one.
+## Updates: Check for Updates found nothing newer
+update-up-to-date = Atelier is up to date
+## Updates: downloading and installing
+update-downloading = Downloading Atelier { $version }…
+update-installing = Installing Atelier { $version }…
+update-installed = Atelier { $version } is installed.
+update-restart-hint = It starts the next time you open Atelier. Restart Now closes the documents first, asking about unsaved changes.
+## Updates: macOS, the disk image downloaded and opened
+update-mac-drag = The disk image of Atelier { $version } is open: drag Atelier into the Applications folder to replace this version, then quit Atelier and open it again.
+update-mac-saved = The disk image was saved as { $path }.
+## Updates: status bar
+update-status-checking = Checking for updates…
+update-status-cancelled = Update cancelled
+update-status-next-start = Atelier { $version } will start the next time you open Atelier
+## Updates: errors (the lowercase ones complete the first two)
+update-error-check = Could not check for updates: { $error }
+update-error-install = The update could not be installed: { $error }
+update-error-answer = the server's answer could not be read
+update-error-source = the file does not come from Atelier's releases on GitHub
+update-error-older = the version offered is not newer than this one
+update-error-size = the size of the file is not plausible
+update-error-no-digest = the release gives no SHA-256 checksum for its file
+update-error-damaged = the downloaded file does not match its checksum
+update-error-no-file = the release has no file for this system
+update-error-portal = Flatpak: { $error }
+update-error-folder = Atelier can't replace itself in { $folder }: the folder can't be written. Download the new version from the release page.
+update-flatpak-empty = The new version is not in the Flatpak repository yet. Try again later.
+## Log: the new version could not be started after Restart Now
+update-log-restart-failed = The new version could not be started: { $error }

@@ -274,6 +274,7 @@ impl AtelierApp {
             return false;
         };
         self.report_warning(why);
+        self.close_stopped();
         true
     }
 

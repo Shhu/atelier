@@ -37,6 +37,7 @@ mod system;
 mod testing;
 mod text;
 mod ui_kit;
+mod update;
 mod vector;
 mod xform;
 
@@ -51,6 +52,11 @@ fn main() -> eframe::Result {
     diag::start();
     diag::install_panic_hook();
     i18n::init();
+    // What an update left beside the .exe (the version it replaced).
+    #[cfg(windows)]
+    if let Ok(exe) = std::env::current_exe() {
+        update::clean_up(&exe);
+    }
     // The first file opens at start, the others (several picked in the
     // file manager) as tabs once the window is up.
     let mut paths = std::env::args_os().skip(1).map(PathBuf::from);
@@ -109,12 +115,15 @@ fn main() -> eframe::Result {
         });
     }
 
-    eframe::run_native(
+    let result = eframe::run_native(
         "Atelier",
         options,
         Box::new(|cc| Ok(Box::new(app::AtelierApp::new(cc, path)))),
     )
-    .inspect_err(system::startup_failed)
+    .inspect_err(system::startup_failed);
+    // Restart Now after an update: the new version, once this one is gone.
+    update::relaunch_now();
+    result
 }
 
 /// DLLs loaded by name come from System32 (and the folders the app adds),

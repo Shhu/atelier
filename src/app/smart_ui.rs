@@ -963,6 +963,7 @@ impl AtelierApp {
             return;
         };
         if out.cancel {
+            self.close_stopped();
             return;
         }
         if out.ok && ask.embed {

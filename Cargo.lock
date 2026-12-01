@@ -453,6 +453,7 @@ dependencies = [
  "winit",
  "winresource",
  "x11rb",
+ "zbus",
  "zeno",
  "zip",
  "zune-core",

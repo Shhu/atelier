@@ -1,0 +1,182 @@
+[
+  {
+    "url": "https://api.github.com/repos/Shhu/atelier/releases/900000004",
+    "html_url": "https://github.com/Shhu/atelier/releases/tag/v0.7.0",
+    "id": 900000004,
+    "tag_name": "v0.7.0",
+    "name": "Atelier 0.7.0",
+    "draft": true,
+    "prerelease": false,
+    "created_at": "2026-12-20T10:00:00Z",
+    "published_at": null,
+    "assets": [],
+    "body": "Not published yet."
+  },
+  {
+    "url": "https://api.github.com/repos/Shhu/atelier/releases/900000005",
+    "html_url": "https://github.com/Shhu/atelier/releases/tag/v0.6.2",
+    "id": 900000005,
+    "tag_name": "v0.6.2",
+    "name": "Atelier 0.6.2 beta",
+    "draft": false,
+    "prerelease": true,
+    "created_at": "2026-12-18T10:00:00Z",
+    "published_at": "2026-12-18T10:30:00Z",
+    "assets": [
+      {
+        "url": "https://api.github.com/repos/Shhu/atelier/releases/assets/300000020",
+        "id": 300000020,
+        "name": "atelier.exe",
+        "label": "",
+        "content_type": "application/x-msdownload",
+        "state": "uploaded",
+        "size": 61300000,
+        "digest": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+        "download_count": 3,
+        "created_at": "2026-12-18T10:20:00Z",
+        "updated_at": "2026-12-18T10:21:00Z",
+        "browser_download_url": "https://github.com/Shhu/atelier/releases/download/v0.6.2/atelier.exe"
+      }
+    ],
+    "body": "A test build."
+  },
+  {
+    "url": "https://api.github.com/repos/Shhu/atelier/releases/900000003",
+    "html_url": "https://github.com/Shhu/atelier/releases/tag/v0.6.1",
+    "id": 900000003,
+    "tag_name": "v0.6.1",
+    "name": "Atelier 0.6.1",
+    "draft": false,
+    "prerelease": false,
+    "created_at": "2026-12-15T10:00:00Z",
+    "published_at": "2026-12-15T10:30:00Z",
+    "assets": [
+      {
+        "url": "https://api.github.com/repos/Shhu/atelier/releases/assets/300000010",
+        "id": 300000010,
+        "name": "atelier.exe",
+        "label": "",
+        "content_type": "application/x-msdownload",
+        "state": "uploaded",
+        "size": 61240000,
+        "digest": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+        "download_count": 12,
+        "created_at": "2026-12-15T10:20:00Z",
+        "updated_at": "2026-12-15T10:21:00Z",
+        "browser_download_url": "https://github.com/Shhu/atelier/releases/download/v0.6.1/atelier.exe"
+      },
+      {
+        "url": "https://api.github.com/repos/Shhu/atelier/releases/assets/300000011",
+        "id": 300000011,
+        "name": "atelier.flatpak",
+        "label": "",
+        "content_type": "application/octet-stream",
+        "state": "uploaded",
+        "size": 48100000,
+        "digest": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+        "download_count": 5,
+        "created_at": "2026-12-15T10:22:00Z",
+        "updated_at": "2026-12-15T10:23:00Z",
+        "browser_download_url": "https://github.com/Shhu/atelier/releases/download/v0.6.1/atelier.flatpak"
+      }
+    ],
+    "body": "## Atelier 0.6.1\r\n\r\n- Fixes a crash when closing a tab."
+  },
+  {
+    "url": "https://api.github.com/repos/Shhu/atelier/releases/900000002",
+    "html_url": "https://github.com/Shhu/atelier/releases/tag/v0.6.0",
+    "id": 900000002,
+    "tag_name": "v0.6.0",
+    "name": "Atelier 0.6.0",
+    "draft": false,
+    "prerelease": false,
+    "created_at": "2026-12-01T10:00:00Z",
+    "published_at": "2026-12-01T10:30:00Z",
+    "assets": [
+      {
+        "url": "https://api.github.com/repos/Shhu/atelier/releases/assets/300000001",
+        "id": 300000001,
+        "name": "atelier.exe",
+        "label": "",
+        "content_type": "application/x-msdownload",
+        "state": "uploaded",
+        "size": 61234688,
+        "digest": "sha256:4444444444444444444444444444444444444444444444444444444444444444",
+        "download_count": 40,
+        "created_at": "2026-12-01T10:20:00Z",
+        "updated_at": "2026-12-01T10:21:00Z",
+        "browser_download_url": "https://github.com/Shhu/atelier/releases/download/v0.6.0/atelier.exe"
+      },
+      {
+        "url": "https://api.github.com/repos/Shhu/atelier/releases/assets/300000002",
+        "id": 300000002,
+        "name": "atelier.flatpak",
+        "label": "",
+        "content_type": "application/octet-stream",
+        "state": "uploaded",
+        "size": 48000000,
+        "digest": "sha256:5555555555555555555555555555555555555555555555555555555555555555",
+        "download_count": 20,
+        "created_at": "2026-12-01T10:22:00Z",
+        "updated_at": "2026-12-01T10:23:00Z",
+        "browser_download_url": "https://github.com/Shhu/atelier/releases/download/v0.6.0/atelier.flatpak"
+      },
+      {
+        "url": "https://api.github.com/repos/Shhu/atelier/releases/assets/300000003",
+        "id": 300000003,
+        "name": "atelier-macos.dmg",
+        "label": "",
+        "content_type": "application/x-apple-diskimage",
+        "state": "uploaded",
+        "size": 52000000,
+        "digest": "sha256:6666666666666666666666666666666666666666666666666666666666666666",
+        "download_count": 8,
+        "created_at": "2026-12-01T11:00:00Z",
+        "updated_at": "2026-12-01T11:01:00Z",
+        "browser_download_url": "https://github.com/Shhu/atelier/releases/download/v0.6.0/atelier-macos.dmg"
+      }
+    ],
+    "body": "## Atelier 0.6.0\r\n\r\n- In-app updates.\r\n- Faster brushes."
+  },
+  {
+    "url": "https://api.github.com/repos/Shhu/atelier/releases/900000006",
+    "html_url": "https://github.com/Shhu/atelier/releases/tag/nightly",
+    "id": 900000006,
+    "tag_name": "nightly",
+    "name": "Nightly",
+    "draft": false,
+    "prerelease": false,
+    "created_at": "2026-11-28T10:00:00Z",
+    "published_at": "2026-11-28T10:30:00Z",
+    "assets": [],
+    "body": null
+  },
+  {
+    "url": "https://api.github.com/repos/Shhu/atelier/releases/900000001",
+    "html_url": "https://github.com/Shhu/atelier/releases/tag/v0.5.3",
+    "id": 900000001,
+    "tag_name": "v0.5.3",
+    "name": "Atelier 0.5.3",
+    "draft": false,
+    "prerelease": false,
+    "created_at": "2026-11-20T10:00:00Z",
+    "published_at": "2026-11-20T10:30:00Z",
+    "assets": [
+      {
+        "url": "https://api.github.com/repos/Shhu/atelier/releases/assets/200000001",
+        "id": 200000001,
+        "name": "atelier.exe",
+        "label": "",
+        "content_type": "application/x-msdownload",
+        "state": "uploaded",
+        "size": 61000000,
+        "digest": null,
+        "download_count": 100,
+        "created_at": "2026-11-20T10:20:00Z",
+        "updated_at": "2026-11-20T10:21:00Z",
+        "browser_download_url": "https://github.com/Shhu/atelier/releases/download/v0.5.3/atelier.exe"
+      }
+    ],
+    "body": "## Atelier 0.5.3"
+  }
+]
