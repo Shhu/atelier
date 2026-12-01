@@ -638,6 +638,31 @@ impl AtelierApp {
                 }
             }
             ui.separator();
+            if self.selection.is_some() {
+                for (label, act) in [
+                    (
+                        format!("{} {}", icon::COPY_SIMPLE, t!("menu-layer-via-copy")),
+                        Action::LayerFromSelection,
+                    ),
+                    (
+                        format!("{} {}", icon::SCISSORS, t!("input6-menu-layer-via-cut")),
+                        Action::LayerViaCut,
+                    ),
+                    (
+                        format!("{} {}", icon::SELECTION_SLASH, t!("menu-select-deselect")),
+                        Action::Deselect,
+                    ),
+                    (
+                        format!("{} {}", icon::SELECTION_INVERSE, t!("menu-select-inverse")),
+                        Action::InvertSelection,
+                    ),
+                ] {
+                    if ui.button(label).clicked() {
+                        menu_action = Some(act);
+                    }
+                }
+                ui.separator();
+            }
             if self.selection.as_ref().is_some_and(|s| !s.inverted)
                 && ui
                     .button(format!(

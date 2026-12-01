@@ -2093,3 +2093,39 @@ fn help_lists_every_working_shortcut_once() {
     let tab = keys::shortcut(&h.ctx, &workspace::SHORTCUT_PANELS);
     assert_eq!(rows.iter().filter(|(_, _, key)| *key == tab).count(), 1);
 }
+
+/// With a selection, the canvas's right-click menu offers Layer via Copy and
+/// Layer via Cut, Deselect and Select Inverse, as the Layer and Select menus
+/// do; without one, none of them.
+#[test]
+fn the_canvas_menu_makes_layers_from_the_selection() {
+    let mut h = with_logo();
+    h.state_mut().doc.as_mut().unwrap().active = 0;
+    let p = screen(&h, 30.0, 30.0);
+    right_click(&mut h, p);
+    assert!(h.query_by_label_contains("Layer via Copy").is_none(), "no selection, no item");
+    h.key_press(egui::Key::Escape);
+    h.run_steps(2);
+
+    h.state_mut().selection = Some(some_selection());
+    let layers = doc(&h).layers.len();
+    right_click(&mut h, p);
+    h.get_by_label_contains("Layer via Copy").click();
+    h.run_steps(3);
+    assert_eq!(doc(&h).layers.len(), layers + 1, "layer via copy");
+    assert_eq!(doc(&h).layers[0].image().get_pixel(20, 20)[3], 255, "copy leaves the pixels");
+
+    h.state_mut().doc.as_mut().unwrap().active = 0;
+    h.state_mut().selection = Some(some_selection());
+    right_click(&mut h, p);
+    h.get_by_label_contains("Layer via Cut").click();
+    h.run_steps(3);
+    assert_eq!(doc(&h).layers.len(), layers + 2, "layer via cut");
+    assert_eq!(doc(&h).layers[0].image().get_pixel(20, 20)[3], 0, "cut clears the pixels");
+
+    h.state_mut().selection = Some(some_selection());
+    right_click(&mut h, p);
+    h.get_by_label_contains("Deselect").click();
+    h.run_steps(3);
+    assert!(h.state().selection.is_none(), "deselect");
+}
