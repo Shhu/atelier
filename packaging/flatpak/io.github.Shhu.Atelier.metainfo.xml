@@ -70,6 +70,11 @@
     <display_length compare="ge">768</display_length>
   </requires>
   <releases>
+    <release version="0.5.3" date="2026-12-01">
+      <description>
+        <p>The canvas right-click menu offers Layer via Copy, Layer via Cut, Deselect and Select Inverse when there is a selection.</p>
+      </description>
+    </release>
     <release version="0.5.2" date="2026-11-08">
       <description>
         <p>A whole-app audit: crash recovery, damaged files that can no longer close the app, settings shared safely between windows, Batch that stops when asked, PSB files and better PSD compatibility, faster Layers panel, Levels and brush strokes, AZERTY shortcuts, safer Windows builds, and many fixes to selections, history and French wording.</p>
