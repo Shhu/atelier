@@ -70,6 +70,11 @@
     <display_length compare="ge">768</display_length>
   </requires>
   <releases>
+    <release version="0.5.4" date="2026-12-01">
+      <description>
+        <p>Updates from inside the app: Atelier looks for a new version once a day (or from Help, Check for Updates), shows what changed and installs it. Windows replaces its own program, the Flatpak updates from the shu-app.com repository, macOS downloads the disk image.</p>
+      </description>
+    </release>
     <release version="0.5.3" date="2026-12-01">
       <description>
         <p>The canvas right-click menu offers Layer via Copy, Layer via Cut, Deselect and Select Inverse when there is a selection.</p>
