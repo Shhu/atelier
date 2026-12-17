@@ -35,23 +35,14 @@ impl Layer {
     /// (canvas coordinates) when the whole of it would be too large: the
     /// image covers what the shape shows, the layer's position following
     /// so that the shape stays in place.
-    pub fn set_shape(&mut self, mut shape: Shape, limit: PixelRect) {
-        let mut area = shape.extent().map_or(
-            PixelRect {
-                x: 0,
-                y: 0,
-                w: 0,
-                h: 0,
-            },
-            pixel_box,
-        );
-        if area.w as u64 * area.h as u64 > MAX_LAYER_PIXELS {
-            let local = limit.translate(-self.offset.0, -self.offset.1);
-            area = intersect(area, local).unwrap_or(PixelRect { w: 0, h: 0, ..area });
-        }
-        shape.translate(pt(-area.x as f32, -area.y as f32));
-        self.offset = (self.offset.0 + area.x, self.offset.1 + area.y);
-        let image = shape.render(PixelRect { x: 0, y: 0, ..area });
+    pub fn set_shape(&mut self, shape: Shape, limit: PixelRect) {
+        let (shape, offset, image) = render_shape(shape, self.offset, limit);
+        self.put_shape(shape, offset, image);
+    }
+
+    /// Shows `shape` rendered as `image` at `offset` (see [`render_shape`]).
+    pub(super) fn put_shape(&mut self, shape: Shape, offset: (i64, i64), image: RgbaImage) {
+        self.offset = offset;
         self.image = Arc::new(image);
         self.rev = next_rev();
         self.shape = Some(Box::new(shape));
@@ -69,6 +60,31 @@ impl Layer {
         self.set_shape(*shape, limit);
         true
     }
+}
+
+/// `shape` of a layer at `offset` rendered as [`Layer::set_shape`] does:
+/// the shape moved into its image, the layer's new offset, the image.
+pub(super) fn render_shape(
+    mut shape: Shape,
+    offset: (i64, i64),
+    limit: PixelRect,
+) -> (Shape, (i64, i64), RgbaImage) {
+    let mut area = shape.extent().map_or(
+        PixelRect {
+            x: 0,
+            y: 0,
+            w: 0,
+            h: 0,
+        },
+        pixel_box,
+    );
+    if area.w as u64 * area.h as u64 > MAX_LAYER_PIXELS {
+        let local = limit.translate(-offset.0, -offset.1);
+        area = intersect(area, local).unwrap_or(PixelRect { w: 0, h: 0, ..area });
+    }
+    shape.translate(pt(-area.x as f32, -area.y as f32));
+    let image = shape.render(PixelRect { x: 0, y: 0, ..area });
+    (shape, (offset.0 + area.x, offset.1 + area.y), image)
 }
 
 /// Sine and cosine of a clockwise turn of `degrees`, exact for the

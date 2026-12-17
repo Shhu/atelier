@@ -271,6 +271,109 @@ fn a_cancelled_tracing_gives_nothing() {
     assert_eq!(j.progress.load(Ordering::Relaxed), 1000);
 }
 
+/// A photo-like picture: color fields, edges and grain everywhere.
+fn photo(w: u32, h: u32) -> RgbaImage {
+    RgbaImage::from_fn(w, h, |x, y| {
+        let n = ((x.wrapping_mul(7919) ^ y.wrapping_mul(104_729)).wrapping_mul(2_654_435_761) >> 27)
+            as f32;
+        let (fx, fy) = (x as f32 / w as f32, y as f32 / h as f32);
+        let r = 128.0 + 90.0 * (fx * 13.0).sin() + n;
+        let g = 128.0 + 90.0 * (fy * 11.0).cos() - n;
+        let b = 128.0 + 80.0 * ((fx + fy) * 17.0).sin() + n;
+        Rgba([r as u8, g as u8, b as u8, 255])
+    })
+}
+
+/// Traces `src` with `s`, cancelled as soon as the progress reaches
+/// `at` (thousandths): how long it took to give up, and the progress then.
+fn cancelled_at(src: &RgbaImage, s: &Settings, at: u32) -> (std::time::Duration, u32) {
+    let j = job();
+    let (lag, progress) = std::thread::scope(|scope| {
+        let watch = scope.spawn(|| {
+            while j.progress.load(Ordering::Relaxed) < at {
+                std::hint::spin_loop();
+            }
+            j.cancel.store(true, Ordering::Relaxed);
+            Instant::now()
+        });
+        let out = trace_image(src, s, &j);
+        let end = Instant::now();
+        assert!(out.is_none(), "cancelled");
+        let from = watch.join().unwrap();
+        (end - from, j.progress.load(Ordering::Relaxed))
+    });
+    (lag, progress)
+}
+
+/// A tracing cancelled while it clusters the colors, removes the specks
+/// or outlines gives up within that phase, at a fraction of its time.
+#[test]
+fn a_tracing_gives_up_within_the_phase_it_is_cancelled_in() {
+    let src = photo(2000, 2000);
+    let s = Preset::SixteenColors.settings();
+    let t0 = Instant::now();
+    trace_image(&src, &s, &job()).unwrap();
+    let whole = t0.elapsed();
+    for (at, ends) in [
+        (phase::SAMPLED, phase::CLUSTERED),
+        (phase::QUANTIZED, phase::DESPECKLED),
+        (phase::DESPECKLED + 0.05, 1.0),
+    ] {
+        let (lag, progress) = cancelled_at(&src, &s, (at * 1000.0) as u32);
+        assert!((progress as f32) < ends * 1000.0, "{at}: went on to {progress}");
+        assert!(lag < whole / 2, "{at}: {lag:?} of {whole:?}");
+    }
+}
+
+/// Black and white too reports its progress in many steps, not 20 % then
+/// done.
+#[test]
+fn black_and_white_progress_moves_in_many_steps() {
+    let src = photo(2000, 2000);
+    let s = Settings {
+        noise: 2,
+        ..Settings::default()
+    };
+    let j = job();
+    let done = std::sync::atomic::AtomicBool::new(false);
+    let seen = std::thread::scope(|scope| {
+        let watch = scope.spawn(|| {
+            let mut seen = Vec::new();
+            while !done.load(Ordering::Relaxed) {
+                let p = j.progress.load(Ordering::Relaxed);
+                if seen.last() != Some(&p) {
+                    seen.push(p);
+                }
+                std::thread::sleep(std::time::Duration::from_micros(200));
+            }
+            seen
+        });
+        trace_image(&src, &s, &j).unwrap();
+        done.store(true, Ordering::Relaxed);
+        watch.join().unwrap()
+    });
+    let outlining = seen
+        .iter()
+        .filter(|&&p| p > (phase::DESPECKLED * 1000.0) as u32 && p < 1000)
+        .count();
+    assert!(outlining >= 5, "{seen:?}");
+    assert_eq!(j.progress.load(Ordering::Relaxed), 1000);
+}
+
+/// The rendering of a tracing can be cancelled, and reports what follows
+/// the tracing's share.
+#[test]
+fn a_rendering_reports_its_progress_and_can_be_cancelled() {
+    let t = trace_image(&shapes(), &Preset::SixColors.settings(), &job()).unwrap();
+    let j = Job::with_share(0.7);
+    let image = t.render_unless(1.0, &j).unwrap();
+    assert_eq!(image, t.render(1.0));
+    assert_eq!(j.progress.load(Ordering::Relaxed), 1000);
+    let j = Job::with_share(0.7);
+    j.cancel.store(true, Ordering::Relaxed);
+    assert!(t.render_unless(1.0, &j).is_none());
+}
+
 #[test]
 fn presets_are_valid() {
     for p in Preset::ALL {
