@@ -13,19 +13,19 @@ mod smart_rows;
 mod type_sections;
 
 /// Height of the panel headings ("Properties", "Layers").
-const HEADING_HEIGHT: f32 = 42.0;
+const HEADING_HEIGHT: f32 = 28.0;
 /// Blend mode and opacity of the active layer, under the Layers heading.
-const BLEND_ROW: f32 = 36.0;
+const BLEND_ROW: f32 = 30.0;
 /// The row of locks, under the blend mode and opacity.
-const LOCK_ROW: f32 = 30.0;
+const LOCK_ROW: f32 = 26.0;
 /// Row of the layers list.
-const ROW_HEIGHT: f32 = 44.0;
-const ROW_GAP: f32 = 2.0;
+const ROW_HEIGHT: f32 = 24.0;
+const ROW_GAP: f32 = 1.0;
 /// Rows shown before the list scrolls.
-const VISIBLE_ROWS: usize = 5;
+const VISIBLE_ROWS: usize = 12;
 /// Below this panel height, the list shows this many rows before scrolling.
 const SHORT_PANEL: f32 = 650.0;
-const SHORT_VISIBLE_ROWS: usize = 3;
+const SHORT_VISIBLE_ROWS: usize = 6;
 /// Below this panel height, the locks go up into the Layers heading and the
 /// Properties give up more room, for the list.
 const COMPACT_PANEL: f32 = 450.0;
@@ -36,9 +36,13 @@ const PROPERTIES_NATURAL: &str = "side-properties-natural";
 /// Room the Properties keep above the Layers, when the panel has it.
 const PROPERTIES_MIN: f32 = 160.0;
 /// Buttons under the list, with their top border.
-const FOOTER_HEIGHT: f32 = 41.0;
+const FOOTER_HEIGHT: f32 = 28.0;
 /// Gap between the fields of a row.
-const GAP: f32 = 8.0;
+const GAP: f32 = 4.0;
+/// Narrowest X, Y, W or H field on a row of four.
+const QUARTER_FIELD: f32 = 54.0;
+/// Gap between the Properties block and the Layers block.
+const BLOCK_GAP: f32 = ui_kit::chrome::GAP;
 /// Coordinates accepted by the X / Y fields.
 const MAX_OFFSET: i64 = 2 * MAX_DIMENSION as i64;
 
@@ -48,6 +52,7 @@ impl AtelierApp {
         let shown = self.doc.as_ref().map(|d| (shown_rows(d), d));
         let Some((n, sub)) = shown.map(|(rows, d)| (rows.len(), smart_rows::height(d, &rows)))
         else {
+            paint_block(ui, full);
             heading_bar(ui, &t!("panel-properties"), |_| {});
             let rest = Rect::from_min_max(ui.cursor().min, full.max);
             ui.painter().hline(rest.x_range(), rest.top() + 0.5, line());
@@ -64,7 +69,7 @@ impl AtelierApp {
         // a tall one more, as many as the Properties leave room for.
         let compact = full.height() < COMPACT_PANEL;
         let lock_row = if compact { 0.0 } else { LOCK_ROW };
-        let fixed = HEADING_HEIGHT + BLEND_ROW + lock_row + 6.0 + FOOTER_HEIGHT;
+        let fixed = BLOCK_GAP + HEADING_HEIGHT + BLEND_ROW + lock_row + 4.0 + FOOTER_HEIGHT;
         let visible = if full.height() < SHORT_PANEL {
             SHORT_VISIBLE_ROWS
         } else {
@@ -99,19 +104,22 @@ impl AtelierApp {
         } else {
             PROPERTIES_MIN
         };
-        let split = (full.bottom() - layers_height)
+        // `split`: the middle of the gap between the two blocks.
+        let split = (full.bottom() - layers_height + BLOCK_GAP / 2.0)
             .max(full.top() + props_min)
-            .min(full.bottom() - layers_min)
+            .min(full.bottom() - layers_min + BLOCK_GAP / 2.0)
             .max(full.top());
         // The list first: a double-click there focuses the Name field in
         // the same frame.
-        let mut layers = ui.new_child(
-            UiBuilder::new().max_rect(Rect::from_min_max(pos2(full.left(), split), full.max)),
-        );
+        let layers_rect = Rect::from_min_max(pos2(full.left(), split + BLOCK_GAP / 2.0), full.max);
+        paint_block(ui, layers_rect);
+        let mut layers = ui.new_child(UiBuilder::new().max_rect(layers_rect));
         self.layers_section(&mut layers, compact);
-        let props_rect = Rect::from_min_max(full.min, pos2(full.right(), split));
+        let props_rect =
+            Rect::from_min_max(full.min, pos2(full.right(), split - BLOCK_GAP / 2.0));
+        paint_block(ui, props_rect);
         let mut props = ui.new_child(UiBuilder::new().max_rect(props_rect));
-        props.set_clip_rect(props_rect.intersect(ui.clip_rect()));
+        props.set_clip_rect(props_rect.shrink(1.0).intersect(ui.clip_rect()));
         // Their scroll bar shows while they overflow.
         props.spacing_mut().scroll.dormant_handle_opacity = 0.6;
         self.properties(&mut props);
@@ -139,7 +147,8 @@ impl AtelierApp {
         if response.drag_started()
             && let Some(press) = ui.input(|i| i.pointer.press_origin())
         {
-            ui.data_mut(|d| d.insert_temp(start_id, (full.bottom() - split, press.y)));
+            let height = full.bottom() - split + BLOCK_GAP / 2.0;
+            ui.data_mut(|d| d.insert_temp(start_id, (height, press.y)));
         }
         let layout = &mut self.workspace.layout;
         if response.double_clicked() {
@@ -158,16 +167,13 @@ impl AtelierApp {
         if response.drag_stopped() {
             self.workspace.save_layout();
         }
+        // The gap between the blocks: lit while it is being dragged.
         if response.hovered() || response.dragged() {
-            ui.painter().hline(
-                full.x_range(),
-                split + 0.5,
-                egui::Stroke::new(2.0, color::ACCENT),
+            let gap = Rect::from_x_y_ranges(
+                full.x_range().shrink(10.0),
+                split - 1.0..=split + 1.0,
             );
-        } else {
-            // A grip in the middle, so that the border can be found.
-            let grip = Rect::from_center_size(pos2(full.center().x, split + 3.0), vec2(28.0, 2.0));
-            ui.painter().rect_filled(grip, 1.0, color::LINE_HOVER);
+            ui.painter().rect_filled(gap, 1.0, color::ACCENT);
         }
     }
 
@@ -479,28 +485,42 @@ impl AtelierApp {
 
         section(ui, Some(&title), |ui| {
             ui.add_enabled_ui(!locked, |ui| {
-                let half = (ui.available_width() - GAP) / 2.0;
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = GAP;
-                    ui_kit::number_field(ui, "X", &mut x, -MAX_OFFSET..=MAX_OFFSET, "", half);
-                    ui_kit::number_field(ui, "Y", &mut y, -MAX_OFFSET..=MAX_OFFSET, "", half);
-                });
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = GAP;
-                    // Resampling: without a pending transform, applied
-                    // once the value is final.
-                    let size = 1..=MAX_DIMENSION;
+                // X, Y, W, H on one row; on two in a narrow panel.
+                let one_row = ui.available_width() >= 4.0 * QUARTER_FIELD + 3.0 * GAP;
+                let n = if one_row { 4.0 } else { 2.0 };
+                let cell = (ui.available_width() - (n - 1.0) * GAP) / n;
+                let position = |ui: &mut Ui, x: &mut i64, y: &mut i64| {
+                    ui_kit::number_field(ui, "X", x, -MAX_OFFSET..=MAX_OFFSET, "", cell);
+                    ui_kit::number_field(ui, "Y", y, -MAX_OFFSET..=MAX_OFFSET, "", cell);
+                };
+                // Resampling: without a pending transform, applied once the
+                // value is final.
+                let size = |ui: &mut Ui, w: &mut u32, h: &mut u32| {
+                    let range = 1..=MAX_DIMENSION;
                     let (w_label, h_label) = (t!("optbar-width-short"), t!("optbar-height-short"));
-                    deferred(ui, Id::new("side_w"), &mut w, pending, |ui, v| {
-                        ui_kit::number_field(ui, &w_label, v, size.clone(), "", half)
+                    deferred(ui, Id::new("side_w"), w, pending, |ui, v| {
+                        ui_kit::number_field(ui, &w_label, v, range.clone(), "", cell)
                     });
-                    deferred(ui, Id::new("side_h"), &mut h, pending, |ui, v| {
-                        ui_kit::number_field(ui, &h_label, v, size.clone(), "", half)
+                    deferred(ui, Id::new("side_h"), h, pending, |ui, v| {
+                        ui_kit::number_field(ui, &h_label, v, range.clone(), "", cell)
                     });
-                });
+                };
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = GAP;
-                    let field = ui.available_width() - 3.0 * (28.0 + GAP);
+                    position(ui, &mut x, &mut y);
+                    if one_row {
+                        size(ui, &mut w, &mut h);
+                    }
+                });
+                if !one_row {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = GAP;
+                        size(ui, &mut w, &mut h);
+                    });
+                }
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = GAP;
+                    let field = ui.available_width() - 3.0 * (ui_kit::ICON_BUTTON + GAP);
                     deferred(
                         ui,
                         Id::new("side_angle"),
@@ -590,34 +610,36 @@ impl AtelierApp {
     /// `compact`: the locks in the heading, not on a row of their own.
     fn layers_section(&mut self, ui: &mut Ui, compact: bool) {
         let rect = ui.max_rect();
-        ui.painter().rect_filled(rect, 0.0, color::LAYERS);
-        ui.painter().hline(rect.x_range(), rect.top() + 0.5, line());
         let Some(n) = self.doc.as_ref().map(|d| d.layers.len()) else {
             return;
         };
         heading_bar(ui, &t!("panel-layers"), |ui| {
-            ui.spacing_mut().item_spacing.x = 8.0;
+            ui.spacing_mut().item_spacing.x = 6.0;
             if compact {
                 // Four locks, as the row lays them out.
-                let locks = vec2(4.0 * 28.0 + 3.0 * 2.0, ui.available_height());
+                let side = ui_kit::ICON_BUTTON;
+                let locks = vec2(4.0 * side + 3.0 * 2.0, ui.available_height());
                 ui.allocate_ui_with_layout(
                     locks,
                     egui::Layout::left_to_right(egui::Align::Center),
                     |ui| self.lock_row(ui, false),
                 );
             }
-            let count = if compact {
-                n.to_string()
-            } else {
-                t!("side-layer-count", count = n)
-            };
+            // The count, as a small pill (its tooltip says it in words).
             let tip = t!("side-layer-count", count = n);
-            ui.label(
-                egui::RichText::new(count)
-                    .font(ui_kit::mono(12.0))
-                    .color(color::LABEL),
-            )
-            .on_hover_text(tip);
+            let galley = ui.painter().layout_no_wrap(
+                n.to_string(),
+                ui_kit::mono(10.0),
+                color::MUTED,
+            );
+            let (pill, response) =
+                ui.allocate_exact_size(vec2(galley.size().x + 12.0, 16.0), Sense::hover());
+            ui.painter().rect_filled(pill, 8.0, color::BG0);
+            ui.painter()
+                .galley(pill.center() - galley.size() / 2.0, galley, color::MUTED);
+            response
+                .on_hover_text(&tip)
+                .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, &tip));
         });
         // Right under the heading (not after its spacing): the list starts
         // below it.
@@ -626,7 +648,7 @@ impl AtelierApp {
         let blend = Rect::from_x_y_ranges(rect.x_range(), rect.top() + HEADING_HEIGHT..=locks);
         self.blend_row(&mut ui.new_child(UiBuilder::new().max_rect(blend)));
         if !compact {
-            let row = Rect::from_x_y_ranges(rect.x_range(), locks..=top).shrink2(vec2(14.0, 1.0));
+            let row = Rect::from_x_y_ranges(rect.x_range(), locks..=top).shrink2(vec2(6.0, 1.0));
             self.lock_row(
                 &mut ui.new_child(
                     UiBuilder::new()
@@ -638,15 +660,15 @@ impl AtelierApp {
         }
         let footer = Rect::from_min_max(pos2(rect.left(), rect.bottom() - FOOTER_HEIGHT), rect.max);
         let list = Rect::from_min_max(
-            pos2(rect.left() + 6.0, top),
-            pos2(rect.right() - 6.0, (footer.top() - 6.0).max(top)),
+            pos2(rect.left() + 4.0, top),
+            pos2(rect.right() - 4.0, (footer.top() - 4.0).max(top)),
         );
         self.layer_rows(&mut ui.new_child(UiBuilder::new().max_rect(list)));
         ui.painter()
             .hline(footer.x_range(), footer.top() + 0.5, line());
         let mut buttons = ui.new_child(
             UiBuilder::new()
-                .max_rect(footer.shrink2(vec2(8.0, 6.0)).translate(vec2(0.0, 0.5)))
+                .max_rect(footer.shrink2(vec2(6.0, 3.0)).translate(vec2(0.0, 0.5)))
                 .layout(egui::Layout::left_to_right(egui::Align::Center)),
         );
         self.layer_buttons(&mut buttons);
@@ -697,7 +719,7 @@ impl AtelierApp {
         let row = Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), BLEND_ROW));
         let mut child = ui.new_child(
             UiBuilder::new()
-                .max_rect(row.shrink2(vec2(14.0, 4.0)))
+                .max_rect(row.shrink2(vec2(6.0, 4.0)))
                 .layout(egui::Layout::left_to_right(egui::Align::Center)),
         );
         let hovered = child
@@ -825,12 +847,12 @@ impl AtelierApp {
                         } else {
                             Color32::TRANSPARENT
                         };
-                        painter.rect_filled(rect, 8.0, fill);
+                        painter.rect_filled(rect, 5.0, fill);
 
                         // Visibility (Alt + click: this one only).
                         let eye = Rect::from_min_size(
-                            pos2(rect.left() + 4.0, rect.center().y - 14.0),
-                            Vec2::splat(28.0),
+                            pos2(rect.left() + 2.0, rect.center().y - 10.0),
+                            Vec2::splat(20.0),
                         );
                         // Shown, but in a hidden group: its eye dimmed.
                         let (glyph, fg) = match layer.visible {
@@ -851,7 +873,7 @@ impl AtelierApp {
                         // Nesting: indentation, groups' disclosure, clipping arrow.
                         let mut x = eye.right() + layer.depth as f32 * INDENT;
                         let caret =
-                            Rect::from_min_size(pos2(x, rect.center().y - 9.0), Vec2::splat(18.0));
+                            Rect::from_min_size(pos2(x, rect.center().y - 8.0), Vec2::splat(16.0));
                         if let LayerKind::Group { expanded } = layer.kind {
                             let glyph = if expanded {
                                 icon::CARET_DOWN
@@ -878,16 +900,16 @@ impl AtelierApp {
                                 pos2(x + 6.0, rect.center().y),
                                 Align2::CENTER_CENTER,
                                 icon::ARROW_ELBOW_LEFT_DOWN,
-                                FontId::proportional(13.0),
+                                FontId::proportional(12.0),
                                 color::MUTED,
                             );
-                            x += 14.0;
+                            x += 13.0;
                         }
 
                         // Thumbnail, and the mask's with the chain between them.
                         let thumb = Rect::from_min_size(
-                            pos2(x + 2.0, rect.center().y - 13.0),
-                            vec2(38.0, 26.0),
+                            pos2(x + 2.0, rect.center().y - THUMB.y / 2.0),
+                            THUMB,
                         );
                         let clipped = painter.with_clip_rect(thumb.intersect(painter.clip_rect()));
                         draw_thumb(&clipped, thumb, layer, *thumb_tex);
@@ -899,8 +921,8 @@ impl AtelierApp {
                         let mut chain_rect = None;
                         if let Some(m) = &layer.mask {
                             let chain = Rect::from_min_size(
-                                pos2(thumb.right(), rect.center().y - 8.0),
-                                vec2(14.0, 16.0),
+                                pos2(thumb.right(), rect.center().y - 7.0),
+                                vec2(12.0, 14.0),
                             );
                             let mr =
                                 Rect::from_min_size(pos2(chain.right(), thumb.top()), thumb.size());
@@ -909,12 +931,12 @@ impl AtelierApp {
                                     chain.center(),
                                     Align2::CENTER_CENTER,
                                     icon::LINK_SIMPLE,
-                                    FontId::proportional(11.0),
+                                    FontId::proportional(10.0),
                                     color::LABEL,
                                 );
                             }
                             let clipped = painter.with_clip_rect(mr.intersect(painter.clip_rect()));
-                            clipped.rect_filled(mr, 4.0, Color32::from_gray(m.default));
+                            clipped.rect_filled(mr, 3.0, Color32::from_gray(m.default));
                             if let Some(tex) = mask_tex {
                                 let uv = Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0));
                                 clipped.image(
@@ -925,7 +947,7 @@ impl AtelierApp {
                                 );
                             }
                             if !m.enabled {
-                                let stroke = UiStroke::new(2.0, Color32::from_rgb(0xe5, 0x48, 0x4d));
+                                let stroke = UiStroke::new(1.5, Color32::from_rgb(0xe5, 0x48, 0x4d));
                                 clipped.line_segment([mr.left_top(), mr.right_bottom()], stroke);
                                 clipped.line_segment([mr.left_bottom(), mr.right_top()], stroke);
                             }
@@ -939,11 +961,11 @@ impl AtelierApp {
                         }
 
                         // Lock (shown when locked: a click unlocks), styles.
-                        let mut right = rect.right() - 6.0;
+                        let mut right = rect.right() - 4.0;
                         if layer.locked || layer.locks.any() {
                             let lock = Rect::from_min_size(
-                                pos2(right - 24.0, rect.center().y - 12.0),
-                                Vec2::splat(24.0),
+                                pos2(right - 20.0, rect.center().y - 10.0),
+                                Vec2::splat(20.0),
                             );
                             // Lock All shows solid, a partial lock hollow.
                             let (tip, tint) = if layer.locked {
@@ -971,46 +993,46 @@ impl AtelierApp {
                                 // filled weight).
                                 painter.rect_filled(
                                     Rect::from_center_size(
-                                        lock.center() + vec2(0.0, 1.6),
-                                        vec2(8.0, 6.0),
+                                        lock.center() + vec2(0.0, 1.4),
+                                        vec2(7.0, 5.0),
                                     ),
                                     1.0,
                                     tint,
                                 );
                             }
-                            right = lock.left() - 4.0;
+                            right = lock.left() - 2.0;
                         } else if let Some(g) = doc.lock_group(i) {
                             // Locked with its group: dimmed, the group unlocks.
                             let lock = Rect::from_min_size(
-                                pos2(right - 24.0, rect.center().y - 12.0),
-                                Vec2::splat(24.0),
+                                pos2(right - 20.0, rect.center().y - 10.0),
+                                Vec2::splat(20.0),
                             );
                             painter.text(
                                 lock.center(),
                                 Align2::CENTER_CENTER,
                                 icon::LOCK_SIMPLE,
-                                FontId::proportional(13.0),
+                                FontId::proportional(12.0),
                                 color::DISABLED,
                             );
                             let tip = t!("tools6-panel-group-lock-tip", group = doc.layers[g].name.as_str());
                             ui.interact(lock, Id::new(("side_group_lock", layer.id)), Sense::hover())
                                 .on_hover_text(tip);
-                            right = lock.left() - 4.0;
+                            right = lock.left() - 2.0;
                         }
                         if layer.effects.any() {
                             let fx = painter.text(
                                 pos2(right - 2.0, rect.center().y),
                                 Align2::RIGHT_CENTER,
                                 "fx",
-                                ui_kit::bold(11.0),
-                                color::MUTED,
+                                ui_kit::bold(10.0),
+                                color::LABEL,
                             );
-                            right = fx.left() - 6.0;
+                            right = fx.left() - 4.0;
                         }
 
-                        // Name and kind.
+                        // Name, on one line (the kind in the tooltip).
                         let text = Rect::from_min_max(
-                            pos2(right_of_thumbs + 10.0, rect.top()),
+                            pos2(right_of_thumbs + 7.0, rect.top()),
                             pos2(right, rect.bottom()),
                         );
                         let name_color = if !layer.visible || list_drag == Some(i) {
@@ -1024,41 +1046,34 @@ impl AtelierApp {
                         } else {
                             kind
                         };
-                        // Too long, the name and kind end with "…" (the tooltip
-                        // shows the name whole).
-                        let line = |s: String, font: FontId, color: Color32| {
-                            let mut job = egui::text::LayoutJob::single_section(
-                                s,
-                                egui::TextFormat::simple(font, color),
-                            );
-                            job.wrap =
-                                egui::text::TextWrapping::truncate_at_width(text.width().max(0.0));
-                            painter.layout_job(job)
+                        // Too long, the name ends with "…" (the tooltip shows
+                        // it whole).
+                        let font = if layer.is_group() {
+                            ui_kit::bold(ui_kit::TEXT_SIZE)
+                        } else {
+                            FontId::proportional(ui_kit::TEXT_SIZE)
                         };
-                        let name_galley = line(
+                        let mut job = egui::text::LayoutJob::single_section(
                             layer.name.clone(),
-                            ui_kit::medium(ui_kit::TEXT_SIZE),
-                            name_color,
+                            egui::TextFormat::simple(font, name_color),
                         );
+                        job.wrap = egui::text::TextWrapping::truncate_at_width(text.width().max(0.0));
+                        let name_galley = painter.layout_job(job);
                         let name_elided = name_galley.elided;
-                        let kind_galley = line(kind, FontId::proportional(11.0), color::LABEL);
                         let text_painter = painter.with_clip_rect(text.intersect(painter.clip_rect()));
-                        let name_y = rect.center().y - 7.0 - name_galley.size().y / 2.0;
+                        let name_y = rect.center().y - name_galley.size().y / 2.0;
                         let name_rect =
                             Rect::from_min_size(pos2(text.left(), name_y), name_galley.size());
                         text_painter.galley(pos2(text.left(), name_y), name_galley, name_color);
-                        let kind_y = rect.center().y + 9.0 - kind_galley.size().y / 2.0;
-                        text_painter.galley(pos2(text.left(), kind_y), kind_galley, color::LABEL);
 
                         let tip = layer_row_tip(ui.ctx());
-                        let row = if name_elided {
-                            row.on_hover_ui(|ui| {
+                        let row = row.on_hover_ui(|ui| {
+                            if name_elided {
                                 ui.label(egui::RichText::new(&layer.name).strong());
-                                ui.label(tip);
-                            })
-                        } else {
-                            row.on_hover_text(tip)
-                        };
+                            }
+                            ui.label(egui::RichText::new(&kind).color(color::LABEL));
+                            ui.label(tip);
+                        });
                         let modifiers = ui.input(|inp| inp.modifiers);
                         let at = row.interact_pointer_pos();
                         let on = |r: Option<Rect>| {
@@ -1132,7 +1147,7 @@ impl AtelierApp {
                             ui,
                             doc,
                             i,
-                            (rect.left() + 4.0, thumb.left()),
+                            (rect.left() + 2.0, thumb.left()),
                             filter_masks.get(&i).copied(),
                             &mut filter_rows,
                             &mut click,
@@ -1173,7 +1188,7 @@ impl AtelierApp {
             if let Some((r, _)) = group {
                 let stroke = UiStroke::new(2.0, color::ACCENT);
                 ui.painter()
-                    .rect_stroke(r, 8.0, stroke, egui::StrokeKind::Inside);
+                    .rect_stroke(r, 5.0, stroke, egui::StrokeKind::Inside);
                 ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
             }
             if let Some(gap) = gap {
@@ -1192,7 +1207,7 @@ impl AtelierApp {
                 let x = rows
                     .first()
                     .map_or(ui.min_rect().x_range(), |(r, _)| r.x_range());
-                let x = (x.min + 50.0 + depth as f32 * INDENT).min(x.max)..=x.max;
+                let x = (x.min + 40.0 + depth as f32 * INDENT).min(x.max)..=x.max;
                 ui.painter().hline(x, y, UiStroke::new(2.0, color::ACCENT));
                 ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
             }
@@ -1535,7 +1550,9 @@ pub(super) enum RowPart {
 const CLIP_LINE: f32 = 4.0;
 
 /// Indentation of one level of group in the list.
-const INDENT: f32 = 16.0;
+const INDENT: f32 = 14.0;
+/// A layer's thumbnail in the list (and its mask's).
+const THUMB: Vec2 = vec2(18.0, 14.0);
 
 /// A group holding layer `i` is hidden.
 fn hidden_above(doc: &Document, i: usize) -> bool {
@@ -1553,23 +1570,23 @@ fn shown_rows(doc: &Document) -> Vec<usize> {
 /// Thumbnail of a layer's row: its pixels, or what it is.
 fn draw_thumb(painter: &egui::Painter, thumb: Rect, layer: &Layer, tex: Option<egui::TextureId>) {
     let glyph = |painter: &egui::Painter, g: &str| {
-        painter.rect_filled(thumb, 4.0, ui_kit::color::THUMB_EMPTY);
+        painter.rect_filled(thumb, 3.0, ui_kit::color::THUMB_EMPTY);
         painter.text(
             thumb.center(),
             Align2::CENTER_CENTER,
             g,
-            FontId::proportional(15.0),
+            FontId::proportional(11.0),
             color::TEXT,
         );
     };
     match &layer.kind {
         LayerKind::Pixels if layer.text.is_some() => {
-            painter.rect_filled(thumb, 4.0, ui_kit::color::THUMB_EMPTY);
+            painter.rect_filled(thumb, 3.0, ui_kit::color::THUMB_EMPTY);
             painter.text(
                 thumb.center(),
                 Align2::CENTER_CENTER,
                 "T",
-                ui_kit::bold(14.0),
+                ui_kit::bold(10.0),
                 color::TEXT,
             );
         }
@@ -1592,13 +1609,13 @@ fn draw_thumb(painter: &egui::Painter, thumb: Rect, layer: &Layer, tex: Option<e
         ),
         LayerKind::Adjustment(a) => glyph(painter, adjustment_icon(a.kind())),
         LayerKind::Fill(Fill::Solid(c)) => {
-            painter.rect_filled(thumb, 4.0, Color32::from_rgb(c[0], c[1], c[2]));
+            painter.rect_filled(thumb, 3.0, Color32::from_rgb(c[0], c[1], c[2]));
         }
         LayerKind::Fill(Fill::Gradient(g)) => {
             super::gradient_editor::paint_ramp(painter, thumb, &g.gradient, [0; 3], [255; 3], true);
         }
         LayerKind::Fill(Fill::Pattern(p)) => {
-            super::patterns_ui::paint_tile(painter, thumb, &p.pattern, 4.0);
+            super::patterns_ui::paint_tile(painter, thumb, &p.pattern, 3.0);
         }
     }
 }
@@ -1606,11 +1623,11 @@ fn draw_thumb(painter: &egui::Painter, thumb: Rect, layer: &Layer, tex: Option<e
 /// Border of a thumbnail: white and thick when the tools edit it.
 fn thumb_frame(painter: &egui::Painter, r: Rect, targeted: bool) {
     let stroke = if targeted {
-        UiStroke::new(2.0, Color32::WHITE)
+        UiStroke::new(1.5, Color32::WHITE)
     } else {
         UiStroke::new(1.0, color::LINE_HOVER)
     };
-    painter.rect_stroke(r, 4.0, stroke, StrokeKind::Inside);
+    painter.rect_stroke(r, 3.0, stroke, StrokeKind::Inside);
 }
 
 /// `w` × `h` fitted in `r`, centered.
@@ -1720,24 +1737,48 @@ fn kind_label(layer: &Layer) -> String {
     }
 }
 
-/// Panel heading, 42 px: title on the left, `right` aligned on the right.
+/// A floating block of the side panel.
+fn paint_block(ui: &Ui, rect: Rect) {
+    ui.painter().rect(
+        rect,
+        color::PANEL_RADIUS,
+        color::BG2,
+        panel_line(),
+        egui::StrokeKind::Inside,
+    );
+}
+
+/// Panel heading, 28 px, with a line under it: title on the left (as a
+/// raised tab), `right` aligned on the right.
 fn heading_bar(ui: &mut Ui, title: &str, right: impl FnOnce(&mut Ui)) {
     let (rect, response) =
         ui.allocate_exact_size(vec2(ui.available_width(), HEADING_HEIGHT), Sense::hover());
     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, title));
-    ui.painter().text(
-        pos2(rect.left() + 14.0, rect.center().y),
-        Align2::LEFT_CENTER,
-        title,
-        ui_kit::bold(ui_kit::TEXT_SIZE),
+    let galley = ui.painter().layout_no_wrap(
+        title.to_owned(),
+        ui_kit::medium(ui_kit::TEXT_SIZE),
         color::TEXT,
     );
+    let tab = Rect::from_min_size(
+        pos2(rect.left() + 4.0, rect.center().y - 11.0),
+        vec2(galley.size().x + 16.0, 22.0),
+    );
+    ui.painter().rect_filled(tab, 6.0, color::RAISED);
+    ui.painter()
+        .galley(tab.center() - galley.size() / 2.0, galley, color::TEXT);
+    ui.painter()
+        .hline(rect.x_range(), rect.bottom() - 0.5, panel_line());
     let mut child = ui.new_child(
         UiBuilder::new()
-            .max_rect(rect.shrink2(vec2(10.0, 0.0)))
+            .max_rect(rect.shrink2(vec2(6.0, 0.0)))
             .layout(egui::Layout::right_to_left(egui::Align::Center)),
     );
     right(&mut child);
+}
+
+/// Line between the parts of a block.
+fn panel_line() -> UiStroke {
+    UiStroke::new(1.0, color::PANEL_LINE)
 }
 
 /// Small grey label (layer kind in the Properties heading).
@@ -1758,14 +1799,14 @@ fn section(ui: &mut Ui, title: Option<&str>, add: impl FnOnce(&mut Ui)) {
         .hline(ui.max_rect().x_range(), top + 0.5, line());
     egui::Frame::new()
         .inner_margin(Margin {
-            left: 14,
-            right: 14,
-            top: 12,
-            bottom: 14,
+            left: 8,
+            right: 8,
+            top: 6,
+            bottom: 8,
         })
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.spacing_mut().item_spacing = vec2(GAP, 10.0);
+            ui.spacing_mut().item_spacing = vec2(GAP, 5.0);
             if let Some(title) = title {
                 ui_kit::section(ui, title);
             }
@@ -2214,12 +2255,12 @@ fn deferred<N: egui::emath::Numeric + Send + Sync>(
 fn row_icon(ui: &mut Ui, rect: Rect, id: Id, glyph: &str, fg: Color32, tip: &str) -> Response {
     let response = ui.interact(rect, id, Sense::click());
     let fg = if response.hovered() {
-        ui.painter().rect_filled(rect, 6.0, color::BG3);
+        ui.painter().rect_filled(rect, 4.0, color::BG3);
         color::TEXT
     } else {
         fg
     };
-    let size = if rect.width() < 26.0 { 13.0 } else { 16.0 };
+    let size = if rect.width() < 18.0 { 11.0 } else { 13.0 };
     ui.painter().text(
         rect.center(),
         Align2::CENTER_CENTER,

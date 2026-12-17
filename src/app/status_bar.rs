@@ -106,7 +106,7 @@ impl AtelierApp {
                         open = keys::shortcut(ui.ctx(), &SHORTCUT_OPEN)
                     );
                     let (s, color) = message.unwrap_or((welcome, muted));
-                    text(ui, s, egui::FontId::proportional(12.0), color);
+                    text(ui, s, egui::FontId::proportional(11.0), color);
                 });
             });
             return;
@@ -121,7 +121,7 @@ impl AtelierApp {
             let pointer = self.hover_pixel.map_or(String::new(), |(x, y)| {
                 format!("x {} · y {}", signed(x as f32), signed(y as f32))
             });
-            text(ui, pointer, ui_kit::mono(12.0), ui_kit::color::LABEL);
+            text(ui, pointer, ui_kit::mono(11.0), ui_kit::color::LABEL);
             // Color under the pointer (all visible layers), like the Info panel.
             if let Some([r, g, b, _]) = self.hover_pixel.and_then(|(x, y)| doc.color_at(x, y)) {
                 let rgb = t!(
@@ -130,41 +130,41 @@ impl AtelierApp {
                     g = g.to_string(),
                     b = b.to_string()
                 );
-                text(ui, rgb, ui_kit::mono(12.0), ui_kit::color::LABEL);
+                text(ui, rgb, ui_kit::mono(11.0), ui_kit::color::LABEL);
                 let (chip, _) = ui.allocate_exact_size(Vec2::splat(12.0), Sense::hover());
                 ui_kit::color_chip(ui.painter(), chip.center(), Color32::from_rgb(r, g, b));
             }
             ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                 ui.set_clip_rect(ui.max_rect().intersect(ui.clip_rect()));
-                text(ui, size, ui_kit::mono(12.0), muted);
+                text(ui, size, ui_kit::mono(11.0), muted);
                 text(
                     ui,
                     super::canvas::zoom_label(self.zoom),
-                    ui_kit::mono(12.0),
+                    ui_kit::mono(11.0),
                     muted,
                 );
-                let (sep, _) = ui.allocate_exact_size(vec2(1.0, 14.0), Sense::hover());
+                let (sep, _) = ui.allocate_exact_size(vec2(1.0, 12.0), Sense::hover());
                 ui.painter().rect_filled(sep, 0.0, ui_kit::color::LINE);
                 // A selection being computed: said while it lasts (what
                 // waits for it then shows this frame).
                 if select_busy {
-                    ui.add(egui::Spinner::new().size(12.0).color(muted));
+                    ui.add(egui::Spinner::new().size(10.0).color(muted));
                     if message.is_none() {
                         let s = t!("sel-status-working");
-                        text(ui, s, egui::FontId::proportional(12.0), muted);
+                        text(ui, s, egui::FontId::proportional(11.0), muted);
                         return;
                     }
                 }
                 if let Some((s, color)) = message {
-                    text(ui, s, egui::FontId::proportional(12.0), color);
+                    text(ui, s, egui::FontId::proportional(11.0), color);
                     return;
                 }
                 // As many hints as fit, whole.
                 for (key, what) in hints {
-                    let font = egui::FontId::proportional(12.0);
+                    let font = egui::FontId::proportional(11.0);
                     let painter = ui.painter();
                     let width = painter
-                        .layout_no_wrap(key.clone(), ui_kit::mono(11.0), muted)
+                        .layout_no_wrap(key.clone(), ui_kit::mono(10.0), muted)
                         .size()
                         .x
                         + painter

@@ -32,13 +32,15 @@ fn click(h: &mut Harness<'static, AtelierApp>, at: Pos2) {
 
 /// The foreground and background squares at the bottom of the tool bar.
 fn color_square(h: &Harness<'static, AtelierApp>, foreground: bool) -> Pos2 {
-    // Tool bar: 8 px margin, colors (40 px) then the Quick Mask button
-    // (6 + 22 px) above a 12 px margin and the 28 px status bar.
-    let bottom = h.ctx.content_rect().bottom() - 28.0 - 12.0 - 68.0;
+    // Tool rail: 4 px gap, border and 3 px margin; colors (30 px) then the
+    // Quick Mask button (4 + 20 px) above a 6 px margin, the border, the
+    // gap and the status bar.
+    let bars = ui_kit::chrome::STATUS_BAR + ui_kit::chrome::GAP;
+    let top = h.ctx.content_rect().bottom() - bars - 1.0 - 6.0 - 54.0;
     if foreground {
-        pos2(8.0 + 11.0, bottom + 11.0)
+        pos2(8.0 + 9.0, top + 9.0)
     } else {
-        pos2(8.0 + 25.0, bottom + 27.0)
+        pos2(8.0 + 19.0, top + 20.0)
     }
 }
 

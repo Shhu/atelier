@@ -127,6 +127,8 @@ mod transform_tests;
 mod type_tests;
 mod type_tool;
 #[cfg(test)]
+mod ui_look_tests;
+#[cfg(test)]
 mod ui_tests;
 #[cfg(test)]
 mod ui9_tests;
@@ -4452,15 +4454,19 @@ impl AtelierApp {
         self.update_title(&ctx);
 
         use ui_kit::color;
-        // Panels draw their own separator line on their inner edge.
+        // The panels float on the ground, as rounded blocks with a gap
+        // between them (see `ui_kit::chrome`).
+        ui.painter()
+            .rect_filled(ctx.content_rect(), 0.0, color::GROUND);
         let full_screen = self.workspace.screen == workspace::ScreenMode::Full;
         let title_bar = (!full_screen).then(|| egui::Panel::top("title_bar")
-            .exact_size(40.0)
+            .exact_size(ui_kit::chrome::TITLE_BAR)
+            .show_separator_line(false)
             .frame(
                 egui::Frame::new()
                     .fill(color::TITLE)
                     .inner_margin(egui::Margin {
-                        left: 10,
+                        left: 8,
                         right: 0,
                         top: 0,
                         bottom: 0,
@@ -4475,38 +4481,37 @@ impl AtelierApp {
         dialogs::set_panels_hidden(&ctx, !chrome);
         if chrome {
             egui::Panel::top("options_bar")
-                .frame(
-                    egui::Frame::new()
-                        .fill(color::OPTIONS)
-                        .inner_margin(egui::Margin::symmetric(12, 8)),
-                )
+                .show_separator_line(false)
+                .frame(ui_kit::chrome::block(color::OPTIONS, 8).inner_margin(egui::Margin::symmetric(10, 2)).outer_margin(egui::Margin::symmetric(ui_kit::chrome::GAP as i8, 0)))
                 .show(ui, |ui| self.options_bar_rows(ui));
         }
         if !full_screen {
             egui::Panel::bottom("status_bar")
-                .exact_size(28.0)
+                .exact_size(ui_kit::chrome::STATUS_BAR)
+                .show_separator_line(false)
                 .frame(
                     egui::Frame::new()
                         .fill(color::TITLE)
-                        .inner_margin(egui::Margin::symmetric(12, 0)),
+                        .inner_margin(egui::Margin::symmetric(10, 0)),
                 )
                 .show(ui, |ui| self.status_bar(ui));
         }
         // Two columns of tools when one doesn't fit.
-        let tool_columns = toolbar::columns(ui.available_height());
+        let tool_columns = toolbar::columns(ui.available_height() - 2.0 * ui_kit::chrome::GAP);
         if chrome {
             egui::Panel::left("toolbar")
                 .resizable(false)
-                .exact_size(toolbar::width(tool_columns))
+                .show_separator_line(false)
+                .exact_size(toolbar::width(tool_columns) + 2.0 * ui_kit::chrome::GAP)
                 .frame(
-                    egui::Frame::new()
-                        .fill(color::BG1)
+                    ui_kit::chrome::block(color::BG1, color::PANEL_RADIUS)
                         .inner_margin(egui::Margin {
-                            left: 8,
-                            right: 8,
-                            top: 8,
-                            bottom: 12,
-                        }),
+                            left: 3,
+                            right: 3,
+                            top: 5,
+                            bottom: 6,
+                        })
+                        .outer_margin(ui_kit::chrome::GAP as i8),
                 )
                 .show(ui, |ui| self.toolbar(ui, tool_columns));
         }
@@ -4521,16 +4526,51 @@ impl AtelierApp {
                 .side_width
                 .min(room)
                 .max(workspace::SIDE_MIN);
+            let margin = egui::Margin {
+                left: if chrome { 0 } else { ui_kit::chrome::GAP as i8 },
+                right: ui_kit::chrome::GAP as i8,
+                top: ui_kit::chrome::GAP as i8,
+                bottom: ui_kit::chrome::GAP as i8,
+            };
             let side = egui::Panel::right("side_panel")
                 .resizable(false)
-                .exact_size(side_width)
-                .frame(egui::Frame::new().fill(color::BG2))
+                .show_separator_line(false)
+                .exact_size(side_width + margin.sum().x)
+                .frame(egui::Frame::new().outer_margin(margin))
                 .show(ui, |ui| self.right_panel(ui));
-            self.side_panel_grip(ui, side.response.rect);
+            let outer = side.response.rect;
+            let block = Rect::from_x_y_ranges(
+                outer.left() + f32::from(margin.left)..=outer.right() - f32::from(margin.right),
+                outer.top() + f32::from(margin.top)..=outer.bottom() - f32::from(margin.bottom),
+            );
+            self.side_panel_grip(ui, block);
         }
         // Where dialogs and floating panels go: around the canvas area.
         dialogs::set_work_area(&ctx, ui.available_rect_before_wrap());
-        egui::CentralPanel::no_frame().show(ui, |ui| self.canvas(ui));
+        // The canvas: a block too, but for the image alone on the screen.
+        let floating = !full_screen || chrome;
+        let canvas_margin = egui::Margin {
+            left: if chrome { 0 } else { ui_kit::chrome::GAP as i8 },
+            right: if self.side_shown() { 0 } else { ui_kit::chrome::GAP as i8 },
+            top: ui_kit::chrome::GAP as i8,
+            bottom: ui_kit::chrome::GAP as i8,
+        };
+        let canvas_frame = if floating {
+            egui::Frame::new().outer_margin(canvas_margin)
+        } else {
+            egui::Frame::new()
+        };
+        let canvas_rect = egui::CentralPanel::no_frame()
+            .frame(canvas_frame)
+            .show(ui, |ui| {
+                let rect = ui.max_rect();
+                self.canvas(ui);
+                rect
+            })
+            .inner;
+        if floating {
+            ui_kit::chrome::round_corners(ui.painter(), canvas_rect, color::PANEL_RADIUS);
+        }
 
         // Closing the window with unsaved changes: asks for each document,
         // one after the other (see `confirm_window`). A change computed

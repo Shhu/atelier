@@ -13,7 +13,7 @@ use super::*;
 use crate::i18n::t;
 
 /// Window buttons, as wide as Windows'.
-const WINDOW_BUTTON_WIDTH: f32 = 46.0;
+const WINDOW_BUTTON_WIDTH: f32 = 40.0;
 /// Width of the window border that resizes it.
 const RESIZE_BORDER: f32 = 5.0;
 /// Length of the corners' grip along each border.
@@ -86,8 +86,8 @@ impl AtelierApp {
                     ui.set_min_width(200.0);
                     // A menu taller than the window scrolls, rather than
                     // covering the menu bar.
-                    // (It opens under the title bar, 40 px high.)
-                    let below = ui.ctx().content_rect().height() - 40.0;
+                    // (It opens under the title bar.)
+                    let below = ui.ctx().content_rect().height() - ui_kit::chrome::TITLE_BAR;
                     scrolling_menu(ui, title, below - 24.0, |ui| {
                         explained_menu_entries(ui, entries, action, &why);
                     });
@@ -140,7 +140,7 @@ impl AtelierApp {
                 // icon, then goes; then undo and redo go (they are in the
                 // Edit menu): the menus never get covered.
                 ui.spacing_mut().item_spacing.x = 2.0;
-                if ui.available_width() >= 2.0 * 28.0 + 2.0 + 16.0 {
+                if ui.available_width() >= 2.0 * ui_kit::ICON_BUTTON + 2.0 + 16.0 {
                     let can_redo = self.doc.as_ref().is_some_and(Document::can_redo);
                     let redo = ui_kit::icon_button(ui, icon::ARROW_U_UP_RIGHT, "", can_redo);
                     let redo_key = keys::shortcut(&ctx, &SHORTCUT_REDO);
@@ -173,9 +173,9 @@ const MENU_SPACING: f32 = 1.0;
 /// Empty title bar always left to drag the window by.
 const DRAG_ROOM: f32 = 24.0;
 /// Room taken by the logo and the space after it.
-const LOGO_ROOM: f32 = 22.0 + 4.0 + 8.0;
+const LOGO_ROOM: f32 = 20.0 + 4.0 + 8.0;
 /// Padding of the menu titles, at most and at least.
-const MENU_PADDING: std::ops::RangeInclusive<f32> = 3.0..=9.0;
+const MENU_PADDING: std::ops::RangeInclusive<f32> = 3.0..=7.0;
 /// Padding below which the logo goes first.
 const LOGO_PADDING: f32 = 4.0;
 /// Title of the menu holding the menus that don't fit.
@@ -225,7 +225,7 @@ fn fit_menu_bar(width: f32, titles: &[f32], more: f32) -> MenuBarFit {
     }
 }
 
-/// The app icon, 22 px; loaded once into a texture.
+/// The app icon, 20 px; loaded once into a texture.
 fn logo(ui: &mut egui::Ui) {
     let id = egui::Id::new("title_logo");
     let texture = ui.ctx().data_mut(|d| d.get_temp::<TextureHandle>(id));
@@ -236,8 +236,8 @@ fn logo(ui: &mut egui::Ui) {
     });
     ui.add(
         egui::Image::new(&texture)
-            .fit_to_exact_size(Vec2::splat(22.0))
-            .corner_radius(6),
+            .fit_to_exact_size(Vec2::splat(20.0))
+            .corner_radius(5),
     );
 }
 
@@ -266,7 +266,8 @@ fn load_logo(ctx: &egui::Context) -> TextureHandle {
 /// Menu titles: frameless, muted text that lights up on hover.
 fn menu_bar_style(style: &mut egui::Style) {
     use ui_kit::color;
-    style.spacing.button_padding = vec2(9.0, 0.0);
+    style.spacing.button_padding = vec2(7.0, 0.0);
+    style.spacing.interact_size.y = 24.0;
     let w = &mut style.visuals.widgets;
     for (state, fill, text) in [
         (&mut w.inactive, Color32::TRANSPARENT, color::MUTED),
@@ -286,40 +287,40 @@ fn menu_style(style: &mut egui::Style) {
     // A menu is as wide as its widest row: no row wraps.
     style.wrap_mode = Some(egui::TextWrapMode::Extend);
     style.spacing.button_padding = vec2(8.0, 3.0);
-    style.spacing.interact_size.y = 26.0;
-    style.spacing.item_spacing.y = 1.0;
+    style.spacing.interact_size.y = 24.0;
+    style.spacing.item_spacing.y = 0.0;
     style.visuals.widgets.hovered.weak_bg_fill = ui_kit::color::BG3;
     style.visuals.widgets.active.weak_bg_fill = ui_kit::color::BG3;
     style.visuals.widgets.open.weak_bg_fill = ui_kit::color::BG3;
 }
 
 /// "Search commands, tools…" field that opens the palette, centered in
-/// `free`: up to 380 px wide; only its icon and key when the placeholder
+/// `free`: up to 300 px wide; only its icon and key when the placeholder
 /// doesn't fit whole; nothing when even that doesn't fit.
 fn search_button(ui: &mut egui::Ui, free: Rect) -> Option<egui::Response> {
     use ui_kit::color;
     let painter = ui.painter().clone();
     let key = painter.layout_no_wrap(
         keys::shortcut(ui.ctx(), &SHORTCUT_PALETTE),
-        ui_kit::mono(11.0),
+        ui_kit::mono(10.0),
         color::MUTED,
     );
     let placeholder = painter.layout_no_wrap(
         t!("palette-placeholder"),
-        FontId::proportional(13.0),
+        FontId::proportional(ui_kit::TEXT_SIZE),
         color::LABEL,
     );
-    // Icon, then the key chip at the right end.
-    let compact = 10.0 + 16.0 + 10.0 + key.size().x + 10.0 + 6.0;
+    // Icon, then the key at the right end.
+    let compact = 8.0 + 12.0 + 6.0 + key.size().x + 8.0 + 4.0;
     let full = compact + placeholder.size().x + 10.0;
     let width = if free.width() >= full {
-        free.width().min(380.0)
+        free.width().min(full.max(300.0))
     } else if free.width() >= compact {
         compact
     } else {
         return None;
     };
-    let rect = Rect::from_center_size(free.center(), vec2(width, 28.0));
+    let rect = Rect::from_center_size(free.center(), vec2(width, 24.0));
     let response = ui.interact(rect, ui.id().with("search"), Sense::click());
     let border = if response.hovered() {
         color::LINE_HOVER
@@ -335,26 +336,16 @@ fn search_button(ui: &mut egui::Ui, free: Rect) -> Option<egui::Response> {
     );
     let y = rect.center().y;
     painter.text(
-        pos2(rect.left() + 10.0, y),
+        pos2(rect.left() + 8.0, y),
         Align2::LEFT_CENTER,
         icon::MAGNIFYING_GLASS,
-        FontId::proportional(16.0),
+        FontId::proportional(12.0),
         color::LABEL,
     );
-    let key_rect = Rect::from_min_max(
-        pos2(rect.right() - 6.0 - key.size().x - 10.0, y - 9.0),
-        pos2(rect.right() - 6.0, y + 9.0),
-    );
-    painter.rect(
-        key_rect,
-        4.0,
-        color::BG1,
-        UiStroke::new(1.0, color::KBD_LINE),
-        StrokeKind::Inside,
-    );
-    painter.galley(key_rect.center() - key.size() / 2.0, key, color::MUTED);
+    let key_at = pos2(rect.right() - 8.0 - key.size().x, y - key.size().y / 2.0);
+    painter.galley(key_at, key, color::MUTED);
     if width >= full {
-        let left = rect.left() + 10.0 + 16.0 + 10.0;
+        let left = rect.left() + 8.0 + 12.0 + 6.0;
         painter.galley(
             pos2(left, y - placeholder.size().y / 2.0),
             placeholder,
@@ -513,7 +504,7 @@ mod tests {
     fn a_narrow_bar_drops_the_logo_then_folds_the_last_menus() {
         let titles = [40.0; 9];
         let wide = fit_menu_bar(800.0, &titles, 12.0);
-        assert_eq!((wide.logo, wide.shown, wide.padding), (true, 9, 9.0));
+        assert_eq!((wide.logo, wide.shown, wide.padding), (true, 9, 7.0));
         // 360 of text: 72 px of padding with the logo is too little.
         let no_logo = fit_menu_bar(360.0 + 72.0 + 10.0, &titles, 12.0);
         assert!(!no_logo.logo && no_logo.shown == 9, "{no_logo:?}");

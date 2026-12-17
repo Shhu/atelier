@@ -1653,7 +1653,7 @@ fn a_press_that_closes_a_menu_reaches_no_panel() {
                 .filter(|l| m.areas().visible_last_frame(l))
                 .filter_map(|l| m.area_rect(l.id))
                 // Under the title bar.
-                .find(|r| (30.0..=60.0).contains(&r.top()))
+                .find(|r| (ui_kit::chrome::TITLE_BAR - 10.0..=60.0).contains(&r.top()))
         })
         .expect("the Edit menu");
     for pos in [menu.center(), window] {

@@ -10,7 +10,7 @@ use super::*;
 use crate::app::smart_ui::{Command, filter_name};
 
 /// Height of the smart filters' rows.
-const SUB_ROW: f32 = 26.0;
+const SUB_ROW: f32 = 22.0;
 
 /// The smart filters' rows of a frame, to place a dragged one.
 #[derive(Default)]
@@ -92,7 +92,7 @@ pub(super) fn filter_rows(
 
 /// An eye of the column, on or off.
 fn eye(ui: &mut Ui, rect: Rect, id: Id, on: bool, dimmed: bool) -> Response {
-    let r = Rect::from_min_size(pos2(rect.left(), rect.center().y - 11.0), vec2(28.0, 22.0));
+    let r = Rect::from_min_size(pos2(rect.left(), rect.center().y - 10.0), vec2(20.0, 20.0));
     let (glyph, fg) = match (on, dimmed) {
         (true, false) => (icon::EYE, color::MUTED),
         _ => (icon::EYE_SLASH, color::DISABLED),
@@ -120,7 +120,7 @@ fn header_row(
     let (rect, row) = ui.allocate_exact_size(vec2(ui.available_width(), SUB_ROW), Sense::click());
     let painter = ui.painter().clone();
     if ui.rect_contains_pointer(rect) {
-        painter.rect_filled(rect, 6.0, color::BG3);
+        painter.rect_filled(rect, 5.0, color::BG3);
     }
     let eye_rect = Rect::from_min_max(
         pos2(shown.eyes, rect.top()),
@@ -141,7 +141,7 @@ fn header_row(
     }
     let mut x = shown.left;
     if let Some(m) = &s.filter_mask {
-        let thumb = Rect::from_min_size(pos2(x, rect.center().y - 10.0), vec2(30.0, 20.0));
+        let thumb = Rect::from_min_size(pos2(x, rect.center().y - 8.0), vec2(24.0, 16.0));
         let clipped = painter.with_clip_rect(thumb.intersect(painter.clip_rect()));
         clipped.rect_filled(thumb, 3.0, Color32::from_gray(m.default));
         if let Some(tex) = mask_tex {
@@ -184,7 +184,7 @@ fn header_row(
         pos2(x, rect.center().y),
         Align2::LEFT_CENTER,
         t!("smart-filters"),
-        FontId::proportional(12.0),
+        FontId::proportional(ui_kit::TEXT_SIZE),
         if s.filters_enabled {
             color::TEXT
         } else {
@@ -262,7 +262,7 @@ fn filter_row(
     out.rows.push((rect, i, k));
     let painter = ui.painter().clone();
     if ui.rect_contains_pointer(rect) {
-        painter.rect_filled(rect, 6.0, color::BG3);
+        painter.rect_filled(rect, 5.0, color::BG3);
     }
     let select = |c: &mut Option<_>| *c = Some((i, RowPart::Name, Modifiers::NONE));
     let eye_rect = Rect::from_min_max(
@@ -307,7 +307,7 @@ fn filter_row(
         &painter,
         pos2(text.left(), rect.center().y),
         &name,
-        FontId::proportional(12.0),
+        FontId::proportional(ui_kit::TEXT_SIZE),
         fg,
         text.width(),
     );

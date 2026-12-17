@@ -6,13 +6,14 @@ use super::*;
 use crate::i18n::t;
 
 /// A tool slot, the gap between slots, a section's line (with its gaps).
-const SLOT: f32 = 36.0;
-const SLOT_GAP: f32 = 2.0;
-const SECTION_LINE: f32 = 11.0;
+const SLOT: f32 = ui_kit::TOOL_BUTTON;
+const SLOT_GAP: f32 = 1.0;
+const SECTION_LINE: f32 = 7.0;
 /// The colors, then the Quick Mask button under them.
-const COLORS: f32 = 40.0 + 6.0 + 22.0;
-/// The panel's margins (top 8, bottom 12), the colors and the gap above them.
-const CHROME: f32 = 8.0 + 12.0 + COLORS + 8.0;
+const COLORS: f32 = 30.0 + 4.0 + 20.0;
+/// The rail's margins and border (top 6, bottom 7), the colors and the gap
+/// above them.
+const CHROME: f32 = 6.0 + 7.0 + COLORS + 6.0;
 
 /// A line before each section: selection, painting, paths and text, view.
 fn starts_section(group: &[Tool]) -> bool {
@@ -57,9 +58,10 @@ pub(super) fn columns(height: f32) -> usize {
     }
 }
 
-/// The tool bar's width for `columns` of tools.
+/// The tool rail's width for `columns` of tools (its margins and border
+/// included).
 pub(super) fn width(columns: usize) -> f32 {
-    16.0 + SLOT * columns as f32 + 4.0 * (columns as f32 - 1.0)
+    8.0 + SLOT * columns as f32 + 2.0 * (columns as f32 - 1.0)
 }
 
 impl AtelierApp {
@@ -72,26 +74,26 @@ impl AtelierApp {
         ui.scope_builder(
             egui::UiBuilder::new().max_rect(colors).layout(centered),
             |ui| {
-                ui.spacing_mut().item_spacing.y = 6.0;
+                ui.spacing_mut().item_spacing.y = 4.0;
                 self.colors(ui);
                 self.quick_mask_button(ui);
             },
         );
         let mut tools =
-            ui.new_child(egui::UiBuilder::new().max_rect(tools.with_max_y(tools.bottom() - 8.0)));
+            ui.new_child(egui::UiBuilder::new().max_rect(tools.with_max_y(tools.bottom() - 6.0)));
         // The scroll bar stays visible while there is more to see.
         tools.spacing_mut().scroll.dormant_handle_opacity = 0.6;
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
             .show(&mut tools, |ui| {
-                ui.spacing_mut().item_spacing = vec2(4.0, SLOT_GAP);
+                ui.spacing_mut().item_spacing = vec2(2.0, SLOT_GAP);
                 for (line, row) in rows(columns) {
                     if line {
                         let (rect, _) = ui.allocate_exact_size(
-                            vec2(width(columns) - 16.0, SECTION_LINE),
+                            vec2(width(columns) - 8.0, SECTION_LINE - SLOT_GAP),
                             Sense::hover(),
                         );
-                        let line = Rect::from_center_size(rect.center(), vec2(22.0, 1.0));
+                        let line = Rect::from_center_size(rect.center(), vec2(18.0, 1.0));
                         ui.painter().rect_filled(line, 0.0, ui_kit::color::LINE);
                     }
                     ui.horizontal(|ui| {
@@ -131,9 +133,9 @@ impl AtelierApp {
     /// otherwise a click picks one and a press elsewhere closes it. Returns
     /// whether the slot's press opened the menu (its release isn't a click).
     fn group_menu(&mut self, ui: &mut egui::Ui, slot: &egui::Response, group: &[Tool]) -> bool {
-        let corner = slot.rect.right_bottom() - vec2(4.0, 4.0);
+        let corner = slot.rect.right_bottom() - vec2(3.0, 3.0);
         ui.painter().add(egui::Shape::convex_polygon(
-            vec![corner, corner - vec2(4.0, 0.0), corner - vec2(0.0, 4.0)],
+            vec![corner, corner - vec2(3.5, 0.0), corner - vec2(0.0, 3.5)],
             ui_kit::color::MUTED,
             UiStroke::NONE,
         ));
@@ -207,12 +209,12 @@ impl AtelierApp {
     /// Overlapping foreground and background colors (each opens the
     /// picker), swap (X) and default colors (D), like Photoshop.
     fn colors(&mut self, ui: &mut egui::Ui) {
-        let (area, _) = ui.allocate_exact_size(vec2(36.0, 40.0), Sense::hover());
+        let (area, _) = ui.allocate_exact_size(vec2(28.0, 30.0), Sense::hover());
         let at = |x: f32, y: f32, size: f32| {
             Rect::from_min_size(area.min + vec2(x, y), Vec2::splat(size))
         };
 
-        let background = at(14.0, 16.0, 22.0);
+        let background = at(11.0, 12.0, 16.0);
         let key = keys::shortcut(ui.ctx(), &SHORTCUT_FILL_SECONDARY);
         color_square(ui, background, &mut self.secondary, false).on_hover_ui(|ui| {
             ui.label(t!("panel-background"));
@@ -221,7 +223,7 @@ impl AtelierApp {
                 ui_kit::kbd(ui, &key);
             });
         });
-        let foreground = at(0.0, 0.0, 22.0);
+        let foreground = at(1.0, 1.0, 16.0);
         let key = keys::shortcut(ui.ctx(), &SHORTCUT_FILL_PRIMARY);
         color_square(ui, foreground, &mut self.primary, true).on_hover_ui(|ui| {
             ui.label(t!("panel-foreground"));
@@ -232,7 +234,7 @@ impl AtelierApp {
         });
 
         // Swap, in the free top right corner.
-        let swap = at(23.0, -1.0, 14.0);
+        let swap = at(19.0, -1.0, 10.0);
         let response = ui.interact(swap, ui.id().with("swap-colors"), Sense::click());
         let color = if response.hovered() {
             ui_kit::color::TEXT
@@ -243,7 +245,7 @@ impl AtelierApp {
             swap.center(),
             egui::Align2::CENTER_CENTER,
             icon::ARROWS_LEFT_RIGHT,
-            egui::FontId::proportional(12.0),
+            egui::FontId::proportional(10.0),
             color,
         );
         let name = t!("panel-swap-colors");
@@ -253,7 +255,7 @@ impl AtelierApp {
         }
 
         // Default colors, in the free bottom left corner: black over white.
-        let reset = at(0.0, 27.0, 12.0);
+        let reset = at(0.0, 20.0, 10.0);
         let response = ui.interact(reset, ui.id().with("default-colors"), Sense::click());
         let ring = UiStroke::new(
             1.0,
@@ -264,8 +266,8 @@ impl AtelierApp {
             },
         );
         let painter = ui.painter();
-        let white = Rect::from_min_size(reset.min + vec2(4.0, 4.0), Vec2::splat(8.0));
-        let black = Rect::from_min_size(reset.min, Vec2::splat(8.0));
+        let white = Rect::from_min_size(reset.min + vec2(3.0, 3.0), Vec2::splat(7.0));
+        let black = Rect::from_min_size(reset.min, Vec2::splat(7.0));
         painter.rect(white, 2.0, Color32::WHITE, ring, StrokeKind::Inside);
         painter.rect(black, 2.0, Color32::BLACK, ring, StrokeKind::Inside);
         let name = t!("panel-default-colors");
@@ -283,7 +285,7 @@ fn color_square(ui: &mut egui::Ui, rect: Rect, color: &mut Color32, front: bool)
     let response = ui.interact(rect, ui.id().with(("color-square", front)), Sense::click());
     let painter = ui.painter();
     if front {
-        painter.rect_filled(rect.expand(2.0), 7.0, ui_kit::color::BG1);
+        painter.rect_filled(rect.expand(2.0), 6.0, ui_kit::color::BG1);
     }
     let border = if response.hovered() {
         ui_kit::color::MUTED
@@ -292,7 +294,7 @@ fn color_square(ui: &mut egui::Ui, rect: Rect, color: &mut Color32, front: bool)
     };
     painter.rect(
         rect,
-        5.0,
+        4.0,
         *color,
         UiStroke::new(1.0, border),
         StrokeKind::Inside,
