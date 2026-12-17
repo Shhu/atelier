@@ -184,7 +184,7 @@ pub(super) fn levels_for(zoom: f32) -> usize {
 /// band when there are few pixels).
 fn band_rows(w: usize, h: usize) -> usize {
     const MIN_BAND: usize = 1 << 16;
-    let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
+    let threads = rayon::current_num_threads();
     h.div_ceil(threads).max(MIN_BAND.div_ceil(w.max(1))).max(1)
 }
 
@@ -198,15 +198,13 @@ fn in_bands<T: Send>(
     f: impl Fn(usize, &mut [T]) + Sync,
 ) {
     let rows = band_rows(w, h);
-    if rows >= h {
+    if rows >= h || crate::mask_ops::in_pool() {
         return f(0, out);
     }
-    std::thread::scope(|s| {
-        for (k, band) in out.chunks_mut(rows * per_row).enumerate() {
-            let f = &f;
-            s.spawn(move || f(k * rows, band));
-        }
-    });
+    use rayon::prelude::*;
+    out.par_chunks_mut(rows * per_row)
+        .enumerate()
+        .for_each(|(k, band)| f(k * rows, band));
 }
 
 /// Area `[x, y, w, h]` of an image, for the GPU (premultiplied colors).
@@ -462,8 +460,9 @@ fn from_snap(snap: &[Snap]) -> Vec<compose::blend::Px> {
 }
 
 /// Composites the tiles still to do for at most this long per frame, the
-/// rest on the next ones (the view stays responsive).
-const TILE_BUDGET: std::time::Duration = std::time::Duration::from_millis(30);
+/// rest on the next ones: the frame, with its layout and drawing, stays
+/// within a 60 Hz display's 16 ms.
+const TILE_BUDGET: std::time::Duration = std::time::Duration::from_millis(11);
 
 /// Below this many layer pixels, a new level's reductions are made at
 /// once (see [`view_for`]).
@@ -1163,7 +1162,7 @@ impl AtelierApp {
             })
             .collect();
         todo.sort_by_key(|(_, _, k)| *k);
-        let threads = std::thread::available_parallelism().map_or(1, |t| t.get());
+        let threads = rayon::current_num_threads();
         #[cfg(test)]
         let threads = TEST_THREADS.with(std::cell::Cell::get).unwrap_or(threads);
         let near = |&(tx, ty): &(i64, i64)| {
@@ -1347,7 +1346,7 @@ fn coarse_tiles(
         return None;
     }
     let plan = compose::plan(layers, canvas, &mut compose::Sampled(coarse), opts);
-    let threads = std::thread::available_parallelism().map_or(1, |t| t.get());
+    let threads = rayon::current_num_threads();
     let tiles = work
         .chunks(threads)
         .flat_map(|batch| run_batch(&plan, batch, channel, lut))

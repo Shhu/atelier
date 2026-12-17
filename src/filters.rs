@@ -831,19 +831,9 @@ fn cancelled(flag: &Option<Arc<AtomicBool>>) -> bool {
 /// Runs `f(first_row, band)` on bands of whole rows (`row` elements each)
 /// of `data`, in parallel for large data.
 pub fn par_rows<T: Send>(data: &mut [T], row: usize, f: impl Fn(usize, &mut [T]) + Sync) {
-    let rows = data.len() / row.max(1);
-    let n = threads().min(rows);
-    if n <= 1 || data.len() < 1 << 14 {
-        return f(0, data);
-    }
-    let per = rows.div_ceil(n);
-    let f = &f;
     let flag = cancel_flag();
-    std::thread::scope(|s| {
-        for (i, band) in data.chunks_mut(per * row).enumerate() {
-            let flag = flag.clone();
-            s.spawn(move || cancellable(flag, || f(i * per, band)));
-        }
+    crate::mask_ops::par_rows_min(data, row, 1 << 14, |first, band| {
+        cancellable(flag.clone(), || f(first, band))
     });
 }
 
@@ -868,22 +858,24 @@ fn par_columns<T: Send>(
             blocks[b].push(segment);
         }
     }
-    let per = blocks.len().div_ceil(threads().max(1));
+    // Blocks of columns as tasks of their own (a column of blocks is a few
+    // hundred kilobytes): see `mask_ops::MAX_BAND_BYTES`.
+    let per = blocks.len().div_ceil(threads().max(1) * 8);
     let mut blocks: Vec<(usize, Vec<&mut [T]>)> = blocks.into_iter().enumerate().collect();
     let f = &f;
     let flag = cancel_flag();
-    std::thread::scope(|s| {
-        for group in blocks.chunks_mut(per) {
-            let flag = flag.clone();
-            s.spawn(move || {
-                cancellable(flag, || {
-                    for (b, segments) in group.iter_mut() {
-                        f(*b * block, segments)
-                    }
-                })
-            });
-        }
-    });
+    let run = |group: &mut [(usize, Vec<&mut [T]>)]| {
+        cancellable(flag.clone(), || {
+            for (b, segments) in group.iter_mut() {
+                f(*b * block, segments)
+            }
+        })
+    };
+    if blocks.len() <= per || crate::mask_ops::in_pool() {
+        return run(&mut blocks);
+    }
+    use rayon::prelude::*;
+    blocks.par_chunks_mut(per).for_each(run);
 }
 
 // ------------------------------------------------------------ blurs

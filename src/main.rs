@@ -123,6 +123,8 @@ fn main() -> eframe::Result {
         Box::new(|cc| Ok(Box::new(app::AtelierApp::new(cc, path)))),
     )
     .inspect_err(system::startup_failed);
+    // The last settings changed, on the disk.
+    store::flush();
     // Restart Now after an update: the new version, once this one is gone.
     update::relaunch_now();
     result

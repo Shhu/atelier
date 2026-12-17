@@ -7,31 +7,82 @@
 use std::sync::OnceLock;
 
 use image::{GrayImage, RgbaImage, imageops};
+use rayon::prelude::*;
 
 use crate::document::PixelRect;
 use crate::pixel_ops::distance_field;
 
-/// Number of worker threads.
+/// Number of worker threads (those of the shared pool).
 fn threads() -> usize {
-    static THREADS: OnceLock<usize> = OnceLock::new();
-    *THREADS.get_or_init(|| std::thread::available_parallelism().map_or(1, |n| n.get()))
+    rayon::current_num_threads()
 }
+
+/// Whether this thread is one of the pool's, already doing a share of a
+/// larger task: the parallel loops it starts run on it alone. Waiting for
+/// their parts, it would take up other tasks meanwhile, which could need
+/// a lock it holds.
+pub fn in_pool() -> bool {
+    rayon::current_thread_index().is_some()
+}
+
+/// Smallest band (bytes) [`par_rows`] hands to a task: less is done on the
+/// calling thread, the hand-over costing more than the work.
+const MIN_BAND_BYTES: usize = 1 << 15;
+
+/// Bands past this size (bytes) are cut further, up to [`MAX_BANDS`] per
+/// thread: work asked meanwhile by another thread (the frame, while a
+/// filter runs aside) waits for a band to finish, not a core's share.
+const MAX_BAND_BYTES: usize = 1 << 18;
+const MAX_BANDS: usize = 8;
 
 /// Runs `f(first_row, band)` on bands of whole rows (`row` elements each)
 /// of `data`, in parallel for large data.
 pub fn par_rows<T: Send>(data: &mut [T], row: usize, f: impl Fn(usize, &mut [T]) + Sync) {
-    let rows = data.len() / row.max(1);
-    let n = threads().min(rows);
-    if n <= 1 || data.len() < 1 << 15 {
+    par_rows_min(data, row, MIN_BAND_BYTES, f)
+}
+
+/// [`par_rows`] with bands of at least `min_bytes` (as long as there are
+/// enough rows), on the shared pool of threads: no thread is started.
+pub fn par_rows_min<T: Send>(
+    data: &mut [T],
+    row: usize,
+    min_bytes: usize,
+    f: impl Fn(usize, &mut [T]) + Sync,
+) {
+    let row = row.max(1);
+    let rows = data.len() / row;
+    let bytes = std::mem::size_of_val(data);
+    let n = threads()
+        .max(bytes / MAX_BAND_BYTES)
+        .min(threads() * MAX_BANDS)
+        .min(rows)
+        .min(bytes / min_bytes.max(1));
+    if n <= 1 || in_pool() {
         return f(0, data);
     }
     let per = rows.div_ceil(n);
     let f = &f;
-    std::thread::scope(|s| {
-        for (i, band) in data.chunks_mut(per * row).enumerate() {
-            s.spawn(move || f(i * per, band));
-        }
+    data.par_chunks_mut(per * row)
+        .enumerate()
+        .for_each(|(i, band)| f(i * per, band));
+}
+
+/// A copy of `image`, made on all the cores: a large one is mostly fresh
+/// memory to touch, which one core does slowly (tens of milliseconds for
+/// 24 megapixels).
+pub fn par_clone(image: &RgbaImage) -> RgbaImage {
+    let (w, h) = image.dimensions();
+    if image.as_raw().len() < 1 << 22 {
+        return image.clone();
+    }
+    // Zeroed by the system, untouched until copied into.
+    let mut data = vec![0u8; image.as_raw().len()];
+    let row = w as usize * 4;
+    let src = image.as_raw();
+    par_rows_min(&mut data, row, 1 << 20, |first, band| {
+        band.copy_from_slice(&src[first * row..first * row + band.len()]);
     });
+    RgbaImage::from_raw(w, h, data).expect("size")
 }
 
 /// Runs `f` on parts of `0..n` in parallel; their results, in order.
@@ -40,21 +91,15 @@ pub fn par_collect<T: Send>(
     f: impl Fn(std::ops::Range<usize>) -> Vec<T> + Sync,
 ) -> Vec<T> {
     let parts = threads().min(n);
-    if parts <= 1 {
+    if parts <= 1 || in_pool() {
         return f(0..n);
     }
     let per = n.div_ceil(parts);
-    let f = &f;
-    std::thread::scope(|s| {
-        let parts: Vec<_> = (0..n)
-            .step_by(per)
-            .map(|a| s.spawn(move || f(a..(a + per).min(n))))
-            .collect();
-        parts
-            .into_iter()
-            .flat_map(|p| p.join().expect("a worker panicked"))
-            .collect()
-    })
+    let parts: Vec<Vec<T>> = (0..n.div_ceil(per))
+        .into_par_iter()
+        .map(|p| f(p * per..((p + 1) * per).min(n)))
+        .collect();
+    parts.into_iter().flatten().collect()
 }
 
 // ------------------------------------------------------------ Modify
@@ -784,6 +829,67 @@ pub fn resize(mask: &GrayImage, w: u32, h: u32) -> GrayImage {
 mod tests {
     use super::*;
     use image::Luma;
+
+    /// The parallel loops run on a pool of threads kept from call to call
+    /// (starting a thread per core at each call cost more than the work of
+    /// a medium shape), each row once, and small work stays on the caller.
+    #[test]
+    fn parallel_loops_reuse_their_threads() {
+        use std::collections::HashSet;
+        use std::sync::Mutex;
+        let seen = Mutex::new(HashSet::new());
+        let note = || {
+            seen.lock().unwrap().insert(std::thread::current().id());
+        };
+        let mut data = vec![0u32; 1 << 20];
+        for _ in 0..40 {
+            par_rows(&mut data, 1024, |first, band| {
+                note();
+                for (i, line) in band.chunks_exact_mut(1024).enumerate() {
+                    line[0] += (first + i) as u32;
+                }
+            });
+            crate::filters::par_rows(&mut data, 1024, |_, _| note());
+            crate::pixel_ops::par_bands(&mut data, 1024, |_| note());
+            crate::compose::parallel(64, |_| note());
+            let rows = par_collect(1000, |r| {
+                note();
+                r.collect::<Vec<_>>()
+            });
+            assert_eq!(rows, (0..1000).collect::<Vec<_>>());
+        }
+        let rows = data.chunks_exact(1024).enumerate();
+        assert!(rows.into_iter().all(|(i, l)| l[0] == 40 * i as u32));
+        // The pool's threads and this one (other tests may share the pool).
+        let threads = seen.lock().unwrap().len();
+        assert!(threads <= rayon::current_num_threads() + 1, "{threads} threads");
+        // Small work: here.
+        let here = std::thread::current().id();
+        let mut small = vec![0u8; 4096];
+        par_rows(&mut small, 64, |_, _| {
+            assert_eq!(std::thread::current().id(), here);
+        });
+        // Within a share of a larger task: on its thread (it takes up no
+        // other task while it would wait).
+        use rayon::prelude::*;
+        (0..8).into_par_iter().for_each(|_| {
+            let here = std::thread::current().id();
+            let mut big = vec![0u8; 1 << 22];
+            par_rows(&mut big, 4096, |_, _| {
+                assert_eq!(std::thread::current().id(), here);
+            });
+        });
+    }
+
+    #[test]
+    fn a_parallel_copy_is_the_same() {
+        let image = RgbaImage::from_fn(1500, 900, |x, y| {
+            image::Rgba([x as u8, y as u8, (x ^ y) as u8, 7])
+        });
+        assert!(par_clone(&image) == image);
+        let small = RgbaImage::from_pixel(3, 2, image::Rgba([1, 2, 3, 4]));
+        assert!(par_clone(&small) == small);
+    }
 
     /// A `w` × `h` mask selecting the rectangle (x0, y0) – (x1, y1).
     fn rect_mask(w: u32, h: u32, x0: u32, y0: u32, x1: u32, y1: u32) -> GrayImage {

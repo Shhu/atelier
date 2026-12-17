@@ -53,8 +53,7 @@ pub fn mix(from: [u8; 4], to: [u8; 4], coverage: u8) -> [u8; 4] {
 
 /// Number of worker threads for the pixel loops.
 pub fn threads() -> usize {
-    static THREADS: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
-    *THREADS.get_or_init(|| std::thread::available_parallelism().map_or(1, |n| n.get()))
+    rayon::current_num_threads()
 }
 
 thread_local! {
@@ -63,26 +62,22 @@ thread_local! {
     static SERIAL: Cell<bool> = const { Cell::new(false) };
 }
 
-/// From now on, the pixel loops of this thread run on it alone (see
+/// Runs `f`, the pixel loops it starts staying on this thread (see
 /// [`SERIAL`]).
-pub fn run_serially() {
-    SERIAL.with(|s| s.set(true));
+pub fn serially<R>(f: impl FnOnce() -> R) -> R {
+    let before = SERIAL.with(|s| s.replace(true));
+    let out = f();
+    SERIAL.with(|s| s.set(before));
+    out
 }
 
 /// Runs `f` on bands of whole rows (`row` elements each) of `data`, in
 /// parallel for large data.
 pub fn par_bands<T: Send>(data: &mut [T], row: usize, f: impl Fn(&mut [T]) + Sync) {
-    let rows = data.len() / row.max(1);
-    let n = threads().min(rows);
-    if n <= 1 || data.len() < 1 << 16 || SERIAL.with(Cell::get) {
+    if data.len() < 1 << 16 || SERIAL.with(Cell::get) {
         return f(data);
     }
-    let f = &f;
-    std::thread::scope(|s| {
-        for band in data.chunks_mut(rows.div_ceil(n) * row) {
-            s.spawn(move || f(band));
-        }
-    });
+    crate::mask_ops::par_rows_min(data, row, 1 << 14, |_, band| f(band));
 }
 
 /// Runs `f` on each pixel of `image` (RGBA bytes), in parallel.
@@ -814,21 +809,15 @@ fn par_histograms(
     band: impl Fn(std::ops::Range<u32>) -> [[u64; 256]; 4] + Sync,
 ) -> [[u64; 256]; 4] {
     let n = (threads() as u32).min(rows.div_ceil(64)).max(1);
-    if n == 1 || SERIAL.with(Cell::get) {
+    if n == 1 || SERIAL.with(Cell::get) || crate::mask_ops::in_pool() {
         return band(0..rows);
     }
     let per = rows.div_ceil(n);
-    let band = &band;
-    let parts: Vec<[[u64; 256]; 4]> = std::thread::scope(|s| {
-        let handles: Vec<_> = (0..rows)
-            .step_by(per as usize)
-            .map(|y| s.spawn(move || band(y..(y + per).min(rows))))
-            .collect();
-        handles
-            .into_iter()
-            .map(|h| h.join().expect("histogram band"))
-            .collect()
-    });
+    use rayon::prelude::*;
+    let parts: Vec<[[u64; 256]; 4]> = (0..rows.div_ceil(per))
+        .into_par_iter()
+        .map(|i| band(i * per..((i + 1) * per).min(rows)))
+        .collect();
     let mut sums = [[0u64; 256]; 4];
     for part in parts {
         for (s, p) in sums.iter_mut().zip(part) {

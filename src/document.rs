@@ -502,6 +502,16 @@ impl Layer {
         self.image = Arc::new(image);
     }
 
+    /// [`Self::replace_pixels`] with pixels shared with another owner (a
+    /// history step).
+    pub fn replace_shared_pixels(&mut self, image: Arc<RgbaImage>) {
+        self.text = None;
+        self.shape = None;
+        self.smart = None;
+        self.rev = next_rev();
+        self.image = image;
+    }
+
     /// Puts back pixels the layer had (`rev` their revision) at `offset`:
     /// a layer enlarged for a dialog's preview, the dialog cancelled.
     pub fn put_back_pixels(&mut self, image: Arc<RgbaImage>, offset: (i64, i64), rev: u64) {
@@ -3190,11 +3200,19 @@ impl Document {
         } else if src.w > 0 && src.h > 0 && layer.has_pixels() {
             let lx = (src.x - layer.offset.0).max(0) as u32;
             let ly = (src.y - layer.offset.1).max(0) as u32;
-            let region = image::imageops::crop_imm(layer.image(), lx, ly, src.w, src.h).to_image();
+            // The whole layer: read from it, not from a copy.
+            let pixels = layer.shared_image();
+            let region = if src == layer.rect() {
+                std::borrow::Cow::Borrowed(&*pixels)
+            } else {
+                std::borrow::Cow::Owned(
+                    image::imageops::crop_imm(&*pixels, lx, ly, src.w, src.h).to_image(),
+                )
+            };
             let scaled = if size == region.dimensions() {
                 region
             } else {
-                crate::pixel_ops::resize(&region, size.0, size.1, filter)
+                std::borrow::Cow::Owned(crate::pixel_ops::resize(&region, size.0, size.1, filter))
             };
             if rotating {
                 // The center of the element stays in place. A half pixel is
@@ -3206,7 +3224,13 @@ impl Document {
                 layer.offset = (at.0 + dx, at.1 + dy);
                 layer.replace_pixels(rotated);
             } else {
-                layer.replace_pixels(scaled);
+                match scaled {
+                    // The same pixels, moved.
+                    std::borrow::Cow::Borrowed(_) => {
+                        layer.replace_shared_pixels(Arc::clone(&pixels))
+                    }
+                    std::borrow::Cow::Owned(image) => layer.replace_pixels(image),
+                }
                 layer.offset = at;
             }
         } else {
@@ -3375,6 +3399,26 @@ mod tests {
         let flat = doc.flatten();
         assert_eq!(flat.dimensions(), (4, 6));
         assert!(flat.pixels().all(|p| *p == RED));
+    }
+
+    /// A whole layer moved, or scaled, is read from its pixels, not from a
+    /// copy of them; only moved, it keeps them.
+    #[test]
+    fn a_whole_layer_moved_keeps_its_pixels() {
+        let mut doc = Document::new(RgbaImage::new(40, 30), None);
+        doc.add_layer("l".into(), RgbaImage::from_pixel(10, 6, RED), (4, 2));
+        let before = doc.active_layer().shared_image();
+        let src = doc.active_layer().rect();
+        let place = Placement {
+            at: (20, 10),
+            size: (10, 6),
+            angle: 0.0,
+        };
+        doc.transform_active(src, place, FilterType::Nearest, false);
+        assert!(Arc::ptr_eq(&doc.active_layer().shared_image(), &before));
+        assert_eq!(doc.active_layer().offset, (20, 10));
+        assert!(doc.undo());
+        assert_eq!(doc.active_layer().offset, (4, 2));
     }
 
     #[test]

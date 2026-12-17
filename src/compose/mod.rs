@@ -11,7 +11,6 @@ pub mod pattern;
 pub mod styles;
 
 use std::ops::Range;
-use std::sync::atomic::{AtomicUsize, Ordering};
 
 use image::{Luma, Rgba, RgbaImage};
 
@@ -242,30 +241,20 @@ pub fn in_bands(image: &mut RgbaImage, f: impl Fn(u32, &mut [u8]) + Sync) {
     });
 }
 
-/// Runs `f(0..n)` on all the cores (each index once); the pixel loops of
-/// those threads stay on them.
+/// Runs `f(0..n)` on all the cores (each index once, on the shared pool
+/// of threads); the pixel loops of those calls stay on their thread.
 pub fn parallel(n: usize, f: impl Fn(usize) + Sync) {
-    let threads = std::thread::available_parallelism()
-        .map_or(1, |t| t.get())
-        .min(n);
-    if threads <= 1 {
+    use rayon::prelude::*;
+    if n <= 1 || rayon::current_num_threads() <= 1 {
         return (0..n).for_each(f);
     }
-    let next = AtomicUsize::new(0);
-    std::thread::scope(|s| {
-        for _ in 0..threads {
-            s.spawn(|| {
-                crate::pixel_ops::run_serially();
-                loop {
-                    let i = next.fetch_add(1, Ordering::Relaxed);
-                    if i >= n {
-                        break;
-                    }
-                    f(i);
-                }
-            });
-        }
-    });
+    if crate::mask_ops::in_pool() {
+        return crate::pixel_ops::serially(|| (0..n).for_each(f));
+    }
+    (0..n)
+        .into_par_iter()
+        .with_max_len(1)
+        .for_each(|i| crate::pixel_ops::serially(|| f(i)));
 }
 
 fn draw_node(node: &Node, ctx: &Ctx, buf: &mut Buf, clip: bool) {

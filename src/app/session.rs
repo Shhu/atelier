@@ -766,8 +766,10 @@ impl AtelierApp {
         }
         if let Ok(json) = serde_json::to_vec_pretty(&now) {
             // Whole or not at all, through a temporary file of this
-            // window's own: a crash midway leaves the last one.
-            let _ = crate::store::write(file, &json);
+            // window's own: a crash midway leaves the last one. On the
+            // writer thread: a tool or colour change never waits for the
+            // disk.
+            crate::store::write_later(file.to_path_buf(), json);
         }
         self.session_saved = Some(now);
     }
@@ -835,14 +837,17 @@ mod tests {
         a.primary = Color32::from_rgb(1, 2, 3);
         a.wand_tolerance = 0.25;
         a.write_session(&file);
+        crate::store::flush();
         assert!(file.exists());
         assert!(!file.with_extension("json.tmp").exists());
         // Unchanged: not written again.
         std::fs::remove_file(&file).unwrap();
         a.write_session(&file);
+        crate::store::flush();
         assert!(!file.exists());
         a.session_saved = None;
         a.write_session(&file);
+        crate::store::flush();
 
         let mut next = app();
         let b = next.state_mut();
@@ -859,6 +864,30 @@ mod tests {
             c.read_session(&file);
             assert_eq!((c.tool, c.primary, c.wand_tolerance), (fresh.tool, fresh.primary, fresh.wand_tolerance));
         }
+    }
+
+    /// A change of tool or colour never waits for the disk: the frame
+    /// hands the settings to the writer thread (which only keeps the
+    /// latest) and goes on, even while that thread is stuck.
+    #[test]
+    fn settings_are_written_off_the_frame() {
+        let file = crate::testing::test_dir("session-later").join("tools.json");
+        let mut h = app();
+        let a = h.state_mut();
+        let gate = crate::store::WRITER_GATE.lock().unwrap();
+        for (i, tool) in [Tool::Brush, Tool::Eraser, Tool::Gradient].into_iter().enumerate() {
+            a.set_tool(tool);
+            a.primary = Color32::from_rgb(i as u8, 0, 0);
+            a.write_session(&file);
+        }
+        // The disk held up: nothing written yet, the frame went on.
+        assert!(!file.exists());
+        drop(gate);
+        crate::store::flush();
+        let mut next = app();
+        let b = next.state_mut();
+        b.read_session(&file);
+        assert_eq!((b.tool, b.primary), (Tool::Gradient, Color32::from_rgb(2, 0, 0)));
     }
 
     #[test]

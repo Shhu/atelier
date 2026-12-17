@@ -104,7 +104,7 @@ impl ViewSettings {
             return;
         }
         if let Ok(json) = serde_json::to_vec_pretty(self) {
-            let _ = crate::store::write(&settings_file(), &json);
+            crate::store::write_later(settings_file(), json);
         }
     }
 

@@ -128,6 +128,13 @@ struct Part {
     op: PathOp,
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Tests: coverage values combined by the rasterizations of this
+    /// thread.
+    static MIXED: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
 /// Rasterizes the parts over `window` (`style` for all), by bands.
 fn rasterize(parts: &[Part], style: Style, window: PixelRect) -> GrayImage {
     let mut out = GrayImage::new(window.w, window.h);
@@ -135,6 +142,8 @@ fn rasterize(parts: &[Part], style: Style, window: PixelRect) -> GrayImage {
     if w == 0 || window.h == 0 {
         return out;
     }
+    #[cfg(test)]
+    let mixed = std::sync::atomic::AtomicU64::new(0);
     par_rows(out.as_mut(), w, |y0, band| {
         let rect = PixelRect {
             y: window.y + y0 as i64,
@@ -152,21 +161,31 @@ fn rasterize(parts: &[Part], style: Style, window: PixelRect) -> GrayImage {
             };
             let cov = render(&part.cmds, style, area);
             let (ox, oy) = ((area.x - rect.x) as usize, (area.y - rect.y) as usize);
-            for (y, line) in band.chunks_exact_mut(w).enumerate() {
-                let inside = y >= oy && y < oy + area.h as usize;
-                for (x, a) in line.iter_mut().enumerate() {
-                    let b = if inside && x >= ox && x < ox + area.w as usize {
-                        cov[(y - oy) * area.w as usize + x - ox]
-                    } else if op == PathOp::Intersect {
-                        0
-                    } else {
-                        continue;
-                    };
+            let (aw, ah) = (area.w as usize, area.h as usize);
+            // Outside its box, a component leaves the coverage as it is,
+            // but for an intersection, which clears it.
+            if op == PathOp::Intersect {
+                band[..oy * w].fill(0);
+                band[(oy + ah) * w..].fill(0);
+            }
+            #[cfg(test)]
+            mixed.fetch_add((aw * ah) as u64, std::sync::atomic::Ordering::Relaxed);
+            for (line, cov) in band[oy * w..(oy + ah) * w]
+                .chunks_exact_mut(w)
+                .zip(cov.chunks_exact(aw))
+            {
+                if op == PathOp::Intersect {
+                    line[..ox].fill(0);
+                    line[ox + aw..].fill(0);
+                }
+                for (a, &b) in line[ox..ox + aw].iter_mut().zip(cov) {
                     *a = mix(op, *a, b);
                 }
             }
         }
     });
+    #[cfg(test)]
+    MIXED.with(|m| m.set(m.get() + mixed.into_inner()));
     out
 }
 
@@ -256,6 +275,39 @@ mod tests {
 
     fn total(m: &GrayImage) -> f64 {
         m.as_raw().iter().map(|&v| v as f64 / 255.0).sum()
+    }
+
+    /// Each component is combined over its own box, not over the whole
+    /// band of rows it touches (a traced layer's thousands of small
+    /// components each scanned whole bands); an intersection still clears
+    /// what is outside it.
+    #[test]
+    fn components_are_combined_over_their_own_box() {
+        let squares: Vec<SubPath> = (0..2000)
+            .map(|k| {
+                let (x, y) = ((k % 50) as f32 * 40.0 + 3.0, (k / 50) as f32 * 40.0 + 3.0);
+                square(x, y, x + 8.0, y + 8.0)
+            })
+            .collect();
+        let path = Path { subpaths: squares };
+        let before = MIXED.with(|m| m.get());
+        let m = fill_coverage(&path, window(0, 0, 2000, 1600));
+        let mixed = MIXED.with(|m| m.get()) - before;
+        // 2000 boxes of 8 × 8 (9 × 9 with the edges): not 2000 bands.
+        assert!(mixed <= 2000 * 10 * 10, "{mixed}");
+        assert!((total(&m) - 2000.0 * 64.0).abs() < 1.0);
+        assert_eq!(m.get_pixel(7, 7).0[0], 255);
+        assert_eq!(m.get_pixel(20, 20).0[0], 0);
+        // A small square intersected with a large one: only it is left.
+        let mut small = square(10.0, 10.0, 20.0, 20.0);
+        small.op = PathOp::Intersect;
+        let path = Path {
+            subpaths: vec![square(0.0, 0.0, 100.0, 100.0), small],
+        };
+        let m = fill_coverage(&path, window(0, 0, 120, 120));
+        assert!((total(&m) - 100.0).abs() < 0.5, "{}", total(&m));
+        assert_eq!(m.get_pixel(50, 50).0[0], 0);
+        assert_eq!(m.get_pixel(15, 15).0[0], 255);
     }
 
     #[test]

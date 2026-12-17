@@ -92,11 +92,18 @@ impl StrokeMap {
         let rows = ((size.y / cell).ceil() as usize).max(1);
         let mut cells = vec![Vec::new(); cols * rows];
         let at = |v: f32, o: f32, n: usize| (((v - o) / cell).floor().max(0.0) as usize).min(n - 1);
+        // Each piece in the cells it passes within `reach` of (in each
+        // direction): a row of cells gets the part of the piece within the
+        // reach of its band, widened by the reach (a long diagonal piece
+        // crosses a few cells per row, not its whole box).
         for (i, p) in pieces.iter().enumerate() {
-            let (x0, x1) = (p.a.x.min(p.b.x) - reach, p.a.x.max(p.b.x) + reach);
             let (y0, y1) = (p.a.y.min(p.b.y) - reach, p.a.y.max(p.b.y) + reach);
             for y in at(y0, origin.y, rows)..=at(y1, origin.y, rows) {
-                for x in at(x0, origin.x, cols)..=at(x1, origin.x, cols) {
+                let top = origin.y + y as f32 * cell - reach;
+                let Some((xa, xb)) = x_within(p.a, p.b, top, top + cell + 2.0 * reach) else {
+                    continue;
+                };
+                for x in at(xa - reach, origin.x, cols)..=at(xb + reach, origin.x, cols) {
                     cells[y * cols + x].push(i as u32);
                 }
             }
@@ -141,6 +148,26 @@ impl StrokeMap {
         }
         best.map(|(along, side, _)| (along, side))
     }
+}
+
+/// The span of x of the part of segment `a`–`b` between heights `top` and
+/// `bottom`, if any.
+fn x_within(a: Pt, b: Pt, top: f32, bottom: f32) -> Option<(f32, f32)> {
+    let dy = b.y - a.y;
+    let (t0, t1) = if dy.abs() < 1e-6 {
+        if a.y < top || a.y > bottom {
+            return None;
+        }
+        (0.0, 1.0)
+    } else {
+        let (u, v) = ((top - a.y) / dy, (bottom - a.y) / dy);
+        (u.min(v).max(0.0), u.max(v).min(1.0))
+    };
+    if t0 > t1 {
+        return None;
+    }
+    let (xa, xb) = (a.x + (b.x - a.x) * t0, a.x + (b.x - a.x) * t1);
+    Some((xa.min(xb), xa.max(xb)))
 }
 
 #[cfg(test)]
@@ -245,6 +272,58 @@ mod tests {
             g.reverse = true;
         }
         assert!(gray(&reversed, 12, 30) > 240);
+    }
+
+    /// A piece is listed in the cells it passes near, not in every cell of
+    /// its box (a star's long diagonal pieces filled whole rectangles of
+    /// cells: seconds and hundreds of megabytes per render); points near
+    /// the outline are located as before.
+    #[test]
+    fn pieces_are_listed_only_near_where_they_pass() {
+        let star = |points: usize| {
+            let anchors: Vec<Anchor> = (0..points * 2)
+                .map(|i| {
+                    let a = i as f32 / (points * 2) as f32 * std::f32::consts::TAU;
+                    let r = if i % 2 == 0 { 2000.0 } else { 200.0 };
+                    Anchor::corner(pt(2100.0 + r * a.cos(), 2100.0 + r * a.sin()))
+                })
+                .collect();
+            Path {
+                subpaths: vec![SubPath::new(anchors, true)],
+            }
+        };
+        let reach = 4.5;
+        let path = star(50);
+        let m = StrokeMap::new(&path, reach);
+        let length: f32 = m.pieces.iter().map(|p| p.a.dist(p.b)).sum();
+        let entries: usize = m.cells.iter().map(Vec::len).sum();
+        // A few cells per row crossed, per piece (its box: 2 million).
+        let bound = (length / m.cell * 6.0) as usize + m.pieces.len() * 9;
+        assert!(entries <= bound, "{entries} entries, {bound} expected at most");
+        // Near the outline: the nearest piece of all.
+        let mut checked = 0;
+        for k in 0..4000 {
+            let piece = &m.pieces[(k * 7919) % m.pieces.len()];
+            let t = (k % 97) as f32 / 96.0;
+            let side = ((k % 13) as f32 / 12.0 - 0.5) * 2.0 * reach;
+            let d = piece.b - piece.a;
+            let n = pt(-d.y, d.x) * (1.0 / d.dist(pt(0.0, 0.0)).max(1e-6));
+            let p = piece.a + d * t + n * side;
+            let nearest = m
+                .pieces
+                .iter()
+                .map(|q| {
+                    let e = q.b - q.a;
+                    let l2 = e.dot(e);
+                    let s = if l2 > 0.0 { ((p - q.a).dot(e) / l2).clamp(0.0, 1.0) } else { 0.0 };
+                    p.dist(q.a + e * s)
+                })
+                .fold(f32::INFINITY, f32::min);
+            let (_, found) = m.locate(p).expect("near the outline");
+            assert!((found.abs() - nearest).abs() < 1e-3, "{p:?}: {found} vs {nearest}");
+            checked += 1;
+        }
+        assert_eq!(checked, 4000);
     }
 
     #[test]
