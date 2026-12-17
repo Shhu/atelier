@@ -240,7 +240,13 @@ impl AtelierApp {
                         Some(&SHORTCUT_FREE_TRANSFORM),
                         Action::Transform(transform::Command::Free),
                     ),
-                    Submenu(t!("xform-menu"), self.transform_menu(has_doc)),
+                    Submenu(
+                        t!("xform-menu"),
+                        self.transform_menu(has_doc)
+                            .into_iter()
+                            .chain(self.vop_transform_entries())
+                            .collect(),
+                    ),
                 ]
                 .into_iter()
                 .chain(self.color_edit_entries())
@@ -468,6 +474,9 @@ impl AtelierApp {
                         None,
                         Action::Rasterize,
                     ),
+                    Submenu(t!("vop-menu-path"), self.vop_path_menu()),
+                    Submenu(t!("vop-menu-repeat"), self.vop_repeat_menu()),
+                    Submenu(t!("vop-menu-blend"), self.vop_blend_menu()),
                     Separator,
                     Item(
                         t!("core-menu-group-layers"),

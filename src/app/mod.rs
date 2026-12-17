@@ -135,8 +135,11 @@ mod ui11_tests;
 #[cfg(test)]
 mod vector_tests;
 #[cfg(test)]
+mod vector_ops_tests;
+#[cfg(test)]
 mod view_tests;
 mod vector_tools;
+mod vector_ops;
 mod welcome;
 mod workspace;
 
@@ -866,6 +869,8 @@ enum Action {
     Color(color_ui::Command),
     /// File › Open Recent, the Window menu's workspace, the Help menu.
     Workspace(workspace::Command),
+    /// Offset Path, Outline Stroke, Transform Each, Repeat, Blend.
+    VectorOps(vector_ops::Command),
 }
 
 /// Work to run on the app once something it waits for is done.
@@ -1108,6 +1113,8 @@ pub struct AtelierApp {
     /// Computed preview: fingerprint (layer, pixels, position, gap) → boxes of
     /// the elements in canvas coordinates.
     split_preview: Option<(u64, Vec<Rect>)>,
+    /// Offset Path, Transform Each, Repeat, Blend: dialog and settings.
+    vop: vector_ops::VectorOps,
 
     zoom: f32,
     pan: Vec2,
@@ -1746,6 +1753,7 @@ impl AtelierApp {
             split_open: false,
             split_gap: 12,
             split_preview: None,
+            vop: Default::default(),
             zoom: 1.0,
             pan: Vec2::ZERO,
             fit_pending: Some(1.0),
@@ -2956,6 +2964,7 @@ impl AtelierApp {
             Action::Artboard(command) => self.artboard_command(command),
             Action::Color(command) => self.color_command(command),
             Action::Workspace(command) => self.workspace_command(command),
+            Action::VectorOps(command) => self.vector_ops_command(command),
         }
     }
 
@@ -4139,6 +4148,14 @@ fn document_shortcuts() -> Vec<(KeyboardShortcut, Action)> {
             workspace::SHORTCUT_SHORTCUTS,
             Action::Workspace(workspace::Command::Shortcuts),
         ),
+        (
+            vector_ops::SHORTCUT_TRANSFORM_EACH,
+            Action::VectorOps(vector_ops::Command::TransformEach),
+        ),
+        (
+            vector_ops::SHORTCUT_MAKE_BLEND,
+            Action::VectorOps(vector_ops::Command::MakeBlend),
+        ),
     ]
 }
 
@@ -4599,6 +4616,7 @@ impl AtelierApp {
         self.automate_windows(&ctx);
         self.channels_window(&ctx);
         self.vector_windows(&ctx);
+        self.vector_ops_window(&ctx);
         self.new_guide_window(&ctx);
         self.grid_preferences_window(&ctx);
         self.color_windows(&ctx);
