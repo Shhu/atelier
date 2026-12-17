@@ -209,7 +209,7 @@ impl AtelierApp {
     /// Overlapping foreground and background colors (each opens the
     /// picker), swap (X) and default colors (D), like Photoshop.
     fn colors(&mut self, ui: &mut egui::Ui) {
-        let (area, _) = ui.allocate_exact_size(vec2(28.0, 30.0), Sense::hover());
+        let (area, _) = ui.allocate_exact_size(vec2(28.0, 34.0), Sense::hover());
         let at = |x: f32, y: f32, size: f32| {
             Rect::from_min_size(area.min + vec2(x, y), Vec2::splat(size))
         };
@@ -234,8 +234,10 @@ impl AtelierApp {
         });
 
         // Swap, in the free top right corner.
+        // Small glyphs, 16 px targets (they overlap the squares' corners).
+        let target = |r: Rect| Rect::from_center_size(r.center(), Vec2::splat(16.0));
         let swap = at(19.0, -1.0, 10.0);
-        let response = ui.interact(swap, ui.id().with("swap-colors"), Sense::click());
+        let response = ui.interact(target(swap), ui.id().with("swap-colors"), Sense::click());
         let color = if response.hovered() {
             ui_kit::color::TEXT
         } else {
@@ -256,7 +258,7 @@ impl AtelierApp {
 
         // Default colors, in the free bottom left corner: black over white.
         let reset = at(0.0, 20.0, 10.0);
-        let response = ui.interact(reset, ui.id().with("default-colors"), Sense::click());
+        let response = ui.interact(target(reset), ui.id().with("default-colors"), Sense::click());
         let ring = UiStroke::new(
             1.0,
             if response.hovered() {

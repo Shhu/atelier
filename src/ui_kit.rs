@@ -1017,9 +1017,12 @@ pub fn text_field(
     );
     frameless(&mut child);
     claim_first_field(&child, id);
+    // The field's whole height takes the clicks, not only its line.
     let output = egui::TextEdit::singleline(text)
         .id(id)
         .frame(egui::Frame::NONE)
+        .min_size(vec2(0.0, edit_rect.height()))
+        .vertical_align(egui::Align::Center)
         .desired_width(edit_rect.width())
         .font(FontId::proportional(TEXT_SIZE))
         .show(&mut child);
@@ -1292,7 +1295,8 @@ pub fn segmented<T: PartialEq + Copy>(
     for (i, ((option, label, tip), w)) in options.iter().zip(widths).enumerate() {
         let r = Rect::from_min_size(pos2(x, rect.top() + 2.0), vec2(w, CONTROL_HEIGHT - 4.0));
         x += w + 1.0;
-        let mut response = ui.interact(r, group.id.with(i), Sense::click());
+        // The whole height of the frame takes the clicks.
+        let mut response = ui.interact(r.expand2(vec2(0.0, 2.0)), group.id.with(i), Sense::click());
         let selected = *value == *option;
         let name = spoken_name(label, tip);
         response.widget_info(|| {
@@ -1333,7 +1337,7 @@ pub fn toggles(ui: &mut Ui, options: &mut [(&mut bool, &str, FontId, &str)]) -> 
             pos2(rect.left() + 2.0 + 25.0 * i as f32, rect.top() + 2.0),
             vec2(24.0, CONTROL_HEIGHT - 4.0),
         );
-        let response = ui.interact(r, group.id.with(i), Sense::click());
+        let response = ui.interact(r.expand2(vec2(0.0, 2.0)), group.id.with(i), Sense::click());
         let on = **value;
         // Their labels are single letters or glyphs: the tooltip names them.
         let name = if tip.is_empty() { *label } else { *tip };
@@ -1418,9 +1422,11 @@ fn paint_check(painter: &Painter, r: Rect, on: bool, hovered: bool) {
     }
 }
 
-/// On/off switch, 26 × 16.
+/// On/off switch, 26 × 16 (a 26 × 22 target).
 pub fn switch(ui: &mut Ui, value: &mut bool, tip: &str) -> Response {
-    let (rect, mut response) = ui.allocate_exact_size(vec2(26.0, 16.0), Sense::click());
+    // A 22 px target around the 16 px track.
+    let (target, mut response) = ui.allocate_exact_size(vec2(26.0, 22.0), Sense::click());
+    let rect = Rect::from_center_size(target.center(), vec2(26.0, 16.0));
     if response.clicked() {
         *value = !*value;
         response.mark_changed();

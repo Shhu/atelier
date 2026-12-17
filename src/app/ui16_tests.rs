@@ -441,3 +441,42 @@ fn controls_holding_the_keyboard_show_a_ring() {
         assert!(ring(&h), "{kind}: a ring once focused");
     }
 }
+
+// ---- Hit targets ---------------------------------------------------------------
+
+/// Interactive widgets lower or narrower than `min` points.
+fn small(h: &H, min: f32) -> Vec<String> {
+    let roles = [Role::Button, Role::CheckBox, Role::ComboBox, Role::SpinButton, Role::TextInput, Role::Switch];
+    h.query_all(by().predicate(move |n| roles.contains(&n.role())))
+        .filter(|n| n.rect().width() < min || n.rect().height() < min)
+        .map(|n| format!("{:?} {:?} {:?}", n.accesskit_node().role(), n.accesskit_node().label(), n.rect().size()))
+        .collect()
+}
+
+/// Swap and Default colors were 10 × 10 targets, text fields took clicks
+/// on their 15 px line only, segmented buttons and switches were 20 and
+/// 16 px high.
+#[test]
+fn small_controls_have_big_enough_targets() {
+    let h = app(1280.0, 720.0);
+    for name in [t!("panel-swap-colors"), t!("panel-default-colors")] {
+        let r = h.get_by_label(&name).rect();
+        assert!(r.width() >= 16.0 && r.height() >= 16.0, "{name}: {r:?}");
+    }
+    let mut h = app(1280.0, 720.0);
+    h.state_mut().run(Action::NewDocument);
+    h.run_steps(4);
+    let found = small(&h, 22.0);
+    let fields: Vec<_> = found.iter().filter(|s| s.contains("TextInput") || s.contains("CheckBox")).collect();
+    assert!(fields.is_empty(), "New Document: {fields:?}");
+    let mut h = app(1280.0, 720.0);
+    h.state_mut().run(Action::Workspace(workspace::Command::Shortcuts));
+    h.run_steps(4);
+    let fields: Vec<_> = small(&h, 22.0).into_iter().filter(|s| s.contains("TextInput")).collect();
+    assert!(fields.is_empty(), "Shortcuts: {fields:?}");
+    // The effect switches of the Properties.
+    let mut h = app(1280.0, 720.0);
+    on_shapes(&mut h);
+    let switches: Vec<_> = small(&h, 22.0).into_iter().filter(|s| s.contains("CheckBox") && s.contains("26.0")).collect();
+    assert!(switches.is_empty(), "switches: {switches:?}");
+}
