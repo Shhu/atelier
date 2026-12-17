@@ -183,7 +183,7 @@ impl AtelierApp {
     /// in Quick Mask Mode.
     pub(super) fn quick_mask_button(&mut self, ui: &mut egui::Ui) {
         let on = self.doc.as_ref().is_some_and(|d| d.quick_mask().is_some());
-        let (rect, response) = ui.allocate_exact_size(vec2(28.0, 22.0), Sense::click());
+        let (rect, response) = ui.allocate_exact_size(vec2(26.0, 20.0), Sense::click());
         let enabled = self.doc.is_some();
         let painter = ui.painter();
         let hovered = enabled && response.hovered();
@@ -200,12 +200,12 @@ impl AtelierApp {
             (false, true) => ui_kit::color::MUTED,
             (false, false) => ui_kit::color::DISABLED,
         };
-        let frame = Rect::from_center_size(rect.center(), vec2(16.0, 12.0));
+        let frame = Rect::from_center_size(rect.center(), vec2(14.0, 11.0));
         painter.rect_stroke(frame, 2.0, UiStroke::new(1.0, ink), StrokeKind::Inside);
         if on {
-            painter.circle_filled(frame.center(), 3.5, ink);
+            painter.circle_filled(frame.center(), 3.0, ink);
         } else {
-            painter.circle_stroke(frame.center(), 3.5, UiStroke::new(1.0, ink));
+            painter.circle_stroke(frame.center(), 3.0, UiStroke::new(1.0, ink));
         }
         let tip = t!("sel-menu-quick-mask");
         // Painted: a named toggle for screen readers.
