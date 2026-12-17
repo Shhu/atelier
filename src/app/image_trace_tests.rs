@@ -277,6 +277,28 @@ fn trace_makes_the_layers_off_the_ui_thread() {
     assert_eq!(composite.get_pixel(110, 50).0, [0, 0, 0, 255]);
 }
 
+/// Layers that would need more memory than is free aren't made: the
+/// window comes back, for other settings.
+#[test]
+fn layers_needing_more_memory_than_is_free_are_not_made() {
+    let mut h = app(picture(), false);
+    h.state_mut().run(Action::ImageTrace);
+    settle(&mut h, traced_shown);
+    crate::document::set_test_free_memory(Some(10_000));
+    h.key_press(egui::Key::Enter);
+    settle(&mut h, |a| a.image_trace.window.is_some());
+    crate::document::set_test_free_memory(None);
+    assert_eq!(doc(&h).layers.len(), 1);
+    // A few hundred kilobytes: about 0 GB.
+    let said = t!("trc-status-low-memory", memory = "0");
+    assert_eq!(h.state().status.to_string(), said);
+    assert!(!doc(&h).can_undo());
+    // With the memory: made.
+    h.key_press(egui::Key::Enter);
+    settle(&mut h, |a| !a.image_trace.busy());
+    assert_eq!(doc(&h).layers.len(), 4);
+}
+
 /// The layer's pixels are shared with the window, not copied.
 #[test]
 fn the_window_shares_the_layers_pixels() {

@@ -69,7 +69,15 @@ pub(super) fn render_shape(
     offset: (i64, i64),
     limit: PixelRect,
 ) -> (Shape, (i64, i64), RgbaImage) {
-    let mut area = shape.extent().map_or(
+    let area = shape_area(&shape, offset, limit);
+    shape.translate(pt(-area.x as f32, -area.y as f32));
+    let image = shape.render(PixelRect { x: 0, y: 0, ..area });
+    (shape, (offset.0 + area.x, offset.1 + area.y), image)
+}
+
+/// The pixels (layer coordinates) [`render_shape`] renders `shape` over.
+pub(super) fn shape_area(shape: &Shape, offset: (i64, i64), limit: PixelRect) -> PixelRect {
+    let area = shape.extent().map_or(
         PixelRect {
             x: 0,
             y: 0,
@@ -80,11 +88,9 @@ pub(super) fn render_shape(
     );
     if area.w as u64 * area.h as u64 > MAX_LAYER_PIXELS {
         let local = limit.translate(-offset.0, -offset.1);
-        area = intersect(area, local).unwrap_or(PixelRect { w: 0, h: 0, ..area });
+        return intersect(area, local).unwrap_or(PixelRect { w: 0, h: 0, ..area });
     }
-    shape.translate(pt(-area.x as f32, -area.y as f32));
-    let image = shape.render(PixelRect { x: 0, y: 0, ..area });
-    (shape, (offset.0 + area.x, offset.1 + area.y), image)
+    area
 }
 
 /// Sine and cosine of a clockwise turn of `degrees`, exact for the

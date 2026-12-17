@@ -13,7 +13,7 @@ use rayon::prelude::*;
 
 use super::geom::{Anchor, Cubic, Path, PathOp, Pt, SubPath, cubic_at, pt};
 use super::raster::fill_coverage;
-use super::trace::contours;
+use super::trace::contours_unless;
 use crate::document::PixelRect;
 use crate::pixel_ops::resize_unless;
 
@@ -25,6 +25,8 @@ pub const MAX_COLORS: u32 = 64;
 pub const MAX_NOISE: u32 = 100;
 /// No color: transparent, or white ignored.
 const EMPTY: u16 = u16::MAX;
+/// Colors outlined at once.
+const AT_ONCE: usize = 8;
 /// Pixels the colors are chosen from, at most.
 const SAMPLE: usize = 120_000;
 
@@ -392,29 +394,36 @@ pub fn trace_image(image: &RgbaImage, settings: &Settings, job: &Job) -> Option<
         let f = (n as f32 / 1e6).min(1.0);
         job.report(phase::DESPECKLED + (1.0 - phase::DESPECKLED) * f);
     };
-    let colors: Vec<Option<TracedColor>> = order
-        .par_iter()
-        .enumerate()
-        .map(|(k, &i)| {
-            if job.cancelled() {
-                return None;
-            }
-            // Its pixels; stacked: those of the colors above it too.
-            let inside = |l: u16| {
-                l != EMPTY
-                    && match s.method {
-                        Method::Abutting => l as usize == i,
-                        Method::Overlapping => rank[l as usize] >= k,
-                    }
-            };
-            let mut path = outline(&labels, w, h, inside, &fit, job, share, &tick)?;
-            path.map(|p| pt(p.x * sx, p.y * sy));
-            Some(TracedColor {
-                color: palette[i],
-                path,
+    // A few colors at a time, each fitting its contours in parallel: the
+    // contours of all of them at once would take much memory.
+    let mut colors: Vec<Option<TracedColor>> = Vec::with_capacity(order.len());
+    for (c, chunk) in order.chunks(AT_ONCE).enumerate() {
+        let part: Vec<Option<TracedColor>> = chunk
+            .par_iter()
+            .enumerate()
+            .map(|(j, &i)| {
+                let k = c * AT_ONCE + j;
+                if job.cancelled() {
+                    return None;
+                }
+                // Its pixels; stacked: those of the colors above it too.
+                let inside = |l: u16| {
+                    l != EMPTY
+                        && match s.method {
+                            Method::Abutting => l as usize == i,
+                            Method::Overlapping => rank[l as usize] >= k,
+                        }
+                };
+                let mut path = outline(&labels, w, h, inside, &fit, job, share, &tick)?;
+                path.map(|p| pt(p.x * sx, p.y * sy));
+                Some(TracedColor {
+                    color: palette[i],
+                    path,
+                })
             })
-        })
-        .collect();
+            .collect();
+        colors.extend(part);
+    }
     if job.cancelled() {
         return None;
     }
@@ -794,23 +803,27 @@ fn outline(
         image::Luma([if inside(l) { 255 } else { 0 }])
     });
     let origin = pt(x0 as f32, y0 as f32);
-    let loops = contours(&mask);
+    let loops = contours_unless(&mask, &job.cancel)?;
     drop(mask);
     // The box scanned and the contours found: a tenth of its share.
     let found = share / 10;
     tick(found);
-    let each = (share - found) / loops.len().max(1) as u64;
-    let mut ticked = found;
-    let mut parts: Vec<(f32, SubPath)> = Vec::new();
-    for points in loops {
-        if job.cancelled() {
-            return None;
-        }
-        tick(each);
-        ticked += each;
-        parts.extend(fitted(&points, fit, origin));
+    let n = loops.len() as u64;
+    let each = (share - found) / n.max(1);
+    let mut parts: Vec<(f32, SubPath)> = loops
+        .into_par_iter()
+        .filter_map(|points| {
+            if job.cancelled() {
+                return None;
+            }
+            tick(each);
+            fitted(&points, fit, origin)
+        })
+        .collect();
+    if job.cancelled() {
+        return None;
     }
-    tick(share - ticked);
+    tick(share - found - each * n);
     // An enclosing outline before what it encloses: a hole cuts only what
     // is below it, and the islands in it come after.
     parts.sort_by(|a, b| b.0.total_cmp(&a.0));

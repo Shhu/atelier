@@ -3,7 +3,7 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use super::vectors::render_shape;
+use super::vectors::{render_shape, shape_area};
 use super::*;
 
 /// A shape layer made on another thread: its shape (layer coordinates),
@@ -12,6 +12,18 @@ pub struct TracedLayer {
     shape: Shape,
     offset: (i64, i64),
     image: RgbaImage,
+}
+
+/// The memory [`traced_layers`] takes for `shapes`: their renderings.
+pub fn traced_bytes(shapes: &[Shape], limit: PixelRect) -> u64 {
+    shapes
+        .iter()
+        .map(|s| {
+            let a = shape_area(s, (0, 0), limit);
+            // The rendering, and its coverage while it is made.
+            a.w as u64 * a.h as u64 * 5
+        })
+        .sum()
 }
 
 /// `shapes` (canvas coordinates) as shape layers rendered within `limit`

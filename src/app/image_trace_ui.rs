@@ -15,7 +15,7 @@ use image::RgbaImage;
 
 use super::dialogs::{DialogSpec, Track, block, floating_dialog, gap_between_blocks, slider_row};
 use super::*;
-use crate::document::{TracedLayer, traced_layers};
+use crate::document::{TracedLayer, traced_bytes, traced_layers};
 use crate::vector::image_trace::{
     self, Job, MAX_COLORS, MAX_NOISE, Method, Mode, Preset, Settings, Traced,
 };
@@ -46,10 +46,11 @@ enum Goal {
     /// The preview: rendered at the size traced, brought to the layer's.
     Preview,
     /// The shape layers: the traced paths moved by `offset`, rendered
-    /// within `limit`.
+    /// within `limit`, unless they need more than `free` bytes.
     Layers {
         offset: (i64, i64),
         limit: crate::document::PixelRect,
+        free: u64,
     },
 }
 
@@ -77,6 +78,8 @@ enum Outcome {
 enum Product {
     Preview(RgbaImage),
     Layers(Arc<Traced>, Vec<TracedLayer>),
+    /// The layers would need these bytes, more than is free.
+    TooLarge(u64),
 }
 
 /// The order the window's thread takes next (the latest wins), or the
@@ -229,9 +232,13 @@ fn work(source: &RgbaImage, order: Order, traced: impl Fn(&Arc<Traced>)) -> Opti
             let image = crate::pixel_ops::resize_unless(&image, size.0, size.1, filter, &job.cancel);
             Some(Product::Preview(image?))
         }
-        Goal::Layers { offset, limit } => {
+        Goal::Layers {
+            offset,
+            limit,
+            free,
+        } => {
             let o = pt(offset.0 as f32, offset.1 as f32);
-            let shapes = t
+            let shapes: Vec<Shape> = t
                 .colors
                 .iter()
                 .map(|c| Shape {
@@ -241,6 +248,10 @@ fn work(source: &RgbaImage, order: Order, traced: impl Fn(&Arc<Traced>)) -> Opti
                     live: None,
                 })
                 .collect();
+            let need = traced_bytes(&shapes, limit);
+            if need > free {
+                return Some(Product::TooLarge(need));
+            }
             let layers = traced_layers(shapes, limit, &job.cancel, &|f| job.report_after(f))?;
             Some(Product::Layers(t, layers))
         }
@@ -655,6 +666,7 @@ impl AtelierApp {
             let goal = Goal::Layers {
                 offset: window.offset,
                 limit: doc.traced_limit(),
+                free: crate::document::free_memory(),
             };
             window.order(goal, now, ctx);
             self.image_trace.applying = Some(window);
@@ -674,6 +686,14 @@ impl AtelierApp {
                 let a = self.image_trace.applying.take().expect("applying");
                 self.end_layer_preview();
                 self.add_traced(&a, &traced, layers);
+            }
+            Some(Ok(Some(Product::TooLarge(need)))) => {
+                // Back to the window, for other settings.
+                let mut a = self.image_trace.applying.take().expect("applying");
+                a.pending = None;
+                self.image_trace.window = Some(a);
+                let gb = i18n::short_decimal(need as f64 / 1e9);
+                self.status_cannot(t!("trc-status-low-memory", memory = gb));
             }
             Some(Ok(_)) => {
                 self.image_trace.applying = None;
