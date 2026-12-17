@@ -143,7 +143,9 @@ fn the_layers_list_stays_usable_in_a_low_window() {
         "no row of its own"
     );
     let screen = h.ctx.content_rect();
-    let heading = h.get_by_label(&t!("panel-layers")).rect();
+    // (In the Layers' tab strip, right of their tab.)
+    let tab = h.get_by_label(&t!("panel-layers")).rect();
+    let heading = Rect::from_x_y_ranges(tab.left()..=screen.right(), tab.y_range().expand(3.0));
     let lock = t!("layers8-lock-position");
     let button = h.get_by_label(&lock).rect();
     assert!(heading.contains_rect(button), "{button:?} in {heading:?}");

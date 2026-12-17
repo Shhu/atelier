@@ -1013,7 +1013,7 @@ fn channels_thumbnails_are_first_reduced_off_the_ui_thread() {
     let mut doc = Document::new(solid(4000, 3000, [255, 255, 255, 255]), None);
     doc.add_layer("a".into(), solid(4000, 3000, [0, 90, 0, 120]), (0, 0));
     let mut h = app_with(doc, Tool::Hand, 2048);
-    h.state_mut().channels.open = true;
+    h.state_mut().run(Action::Channels);
     h.run_steps(1);
     assert_eq!(h.state().channel_thumbs_state(), (false, true));
     let start = std::time::Instant::now();

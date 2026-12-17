@@ -29,7 +29,7 @@ pub(super) const SHORTCUT_ACTIONS: KeyboardShortcut =
     KeyboardShortcut::new(Modifiers::ALT, Key::F9);
 
 /// Rows of the tree.
-const ROW: f32 = 26.0;
+const ROW: f32 = 24.0;
 /// Width of the two toggle columns (step on, dialog).
 const TOGGLE: f32 = 20.0;
 
@@ -1737,7 +1737,8 @@ impl AtelierApp {
     pub(super) fn automate_command(&mut self, command: Command) {
         match command {
             Command::Panel => {
-                super::workspace::toggle_panel(&mut self.workspace, &mut self.actions.open);
+                self.actions.open =
+                    super::workspace::toggle_panel(&mut self.workspace, Panel::Actions);
             }
             Command::Batch => self.open_batch(),
             Command::ImageProcessor => self.open_image_processor(),
@@ -1761,29 +1762,21 @@ impl AtelierApp {
     pub(super) fn actions_windows(&mut self, ctx: &egui::Context) {
         self.actions_message_window(ctx);
         self.actions_dialog_window(ctx);
-        if self.actions.open {
-            self.actions_panel_window(ctx);
-        }
     }
 
-    fn actions_panel_window(&mut self, ctx: &egui::Context) {
+    /// The Actions panel.
+    pub(super) fn actions_panel(&mut self, ui: &mut egui::Ui) {
         let mut click: Option<PanelClick> = None;
-        let pos = dialogs::panel_pos(ctx, "actions");
         let recording = self.actions.recording;
         let playing = self.actions.playing();
         let has_doc = self.doc.is_some();
         let button_mode = self.actions.button_mode;
         let selected = self.actions.selected;
         let saving = self.actions.saving;
-        let out = floating_dialog(
-            ctx,
-            DialogSpec {
-                modal: false,
-                footer: false,
-                width: 300.0,
-                resize: Some(ROW * 12.0 + 34.0),
-                ..DialogSpec::new("actions", t!("actions-title"), pos)
-            },
+        super::dock_ui::panel_body(
+            ui,
+            super::dock::Panel::Actions,
+            Some(ROW * 12.0 + 34.0),
             |ui| {
                 ui.spacing_mut().item_spacing.y = 2.0;
                 // The actions file couldn't be read: nothing is saved in it.
@@ -1879,9 +1872,6 @@ impl AtelierApp {
                 });
             },
         );
-        if out.cancel {
-            self.actions.open = false;
-        }
         if let Some(click) = click {
             self.panel_click(click);
         }

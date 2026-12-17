@@ -4,7 +4,7 @@
 //! the dialogs of those commands (Alt + their buttons).
 
 use super::dialogs::{
-    DialogSpec, Track, block, floating_dialog, gap_between_blocks, panel_pos, slider_row,
+    DialogSpec, Track, block, floating_dialog, gap_between_blocks, slider_row,
 };
 use super::select_menu::Then;
 use super::*;
@@ -16,7 +16,7 @@ use crate::vector::raster::{fill_coverage, pixel_box};
 use crate::vector::{Path as VPath, trace};
 
 /// Row of the list.
-const ROW: f32 = 40.0;
+const ROW: f32 = 24.0;
 
 /// Commands of the Paths panel.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -439,14 +439,15 @@ impl AtelierApp {
         self.sync_selection();
     }
 
-    /// The Paths panel and its dialog.
+    /// The Paths panel's dialogs.
     pub(super) fn vector_windows(&mut self, ctx: &egui::Context) {
         self.path_dialog_window(ctx);
         self.figure_dialog_window(ctx);
         self.path_edit_window(ctx);
-        if !self.vector.panel.open {
-            return;
-        }
+    }
+
+    /// The Paths panel.
+    pub(super) fn paths_panel(&mut self, ui: &mut egui::Ui) {
         let Some(doc) = &self.doc else {
             return;
         };
@@ -470,14 +471,10 @@ impl AtelierApp {
         let mut command: Option<(PathCommand, bool)> = None;
         let mut renamed: Option<(usize, String)> = None;
         let rename = &mut self.vector.panel.rename;
-        let out = floating_dialog(
-            ctx,
-            DialogSpec {
-                modal: false,
-                footer: false,
-                width: 282.0,
-                ..DialogSpec::new("paths", t!("vector-paths-title"), panel_pos(ctx, "paths"))
-            },
+        dock_ui::panel_body(
+            ui,
+            Panel::Paths,
+            None,
             |ui| {
                 ui.spacing_mut().item_spacing.y = 2.0;
                 if rows.is_empty() {
@@ -566,9 +563,6 @@ impl AtelierApp {
                 });
             },
         );
-        if out.cancel {
-            self.vector.panel.open = false;
-        }
         if let Some((i, name)) = renamed
             && let Some(doc) = &mut self.doc
             && doc
@@ -782,7 +776,7 @@ fn path_row(
     } else if response.hovered() {
         painter.rect_filled(rect, 6.0, ui_kit::color::BG3);
     }
-    let thumb = Rect::from_min_size(rect.min + vec2(6.0, 5.0), vec2(40.0, 30.0));
+    let thumb = Rect::from_min_size(rect.min + vec2(6.0, 2.0), vec2(27.0, 20.0));
     painter.rect_filled(thumb, 3.0, ui_kit::color::THUMB_EMPTY);
     if let Some(b) = path
         .bounds()

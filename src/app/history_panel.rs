@@ -3,12 +3,13 @@
 //! step goes back (or forward) to it; the steps after it stay, greyed,
 //! until a new action replaces them.
 
-use super::dialogs::{DialogSpec, floating_dialog};
+use super::dock::Panel;
+use super::dock_ui;
 use super::*;
 use egui::{Align2, FontId, Response};
 
 /// Row of the list.
-const ROW: f32 = 28.0;
+const ROW: f32 = 24.0;
 
 #[derive(Default)]
 pub(super) struct HistoryPanel {
@@ -25,10 +26,7 @@ pub(super) struct HistoryPanel {
 }
 
 impl AtelierApp {
-    pub(super) fn history_window(&mut self, ctx: &egui::Context) {
-        if !self.history.open {
-            return;
-        }
+    pub(super) fn history_panel(&mut self, ui: &mut egui::Ui) {
         let Some(doc) = &self.doc else { return };
         let (names, done) = doc.history();
         let position = (doc.uid(), doc.history_step());
@@ -39,16 +37,10 @@ impl AtelierApp {
             true => t!("hist3-oldest-state"),
         };
         let mut target = None;
-        let pos = dialogs::panel_pos(ctx, "history");
-        let out = floating_dialog(
-            ctx,
-            DialogSpec {
-                modal: false,
-                footer: false,
-                width: 282.0,
-                resize: Some(ROW * 8.0),
-                ..DialogSpec::new("history", t!("xchg-history-title"), pos)
-            },
+        dock_ui::panel_body(
+            ui,
+            Panel::History,
+            Some(ROW * 8.0),
             |ui| {
                 egui::ScrollArea::vertical()
                     .auto_shrink([false, false])
@@ -69,9 +61,6 @@ impl AtelierApp {
             },
         );
         self.history.shown = Some(position);
-        if out.cancel {
-            self.history.open = false;
-        }
         if let Some(done) = target {
             self.go_to_history(done);
         }

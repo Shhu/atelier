@@ -2,7 +2,8 @@
 //! the selection's and the document's sizes, the Color Sampler points, the
 //! Ruler's measure.
 
-use super::dialogs::{DialogSpec, floating_dialog};
+use super::dock::Panel;
+use super::dock_ui;
 use super::*;
 use crate::i18n::t;
 
@@ -150,9 +151,8 @@ impl AtelierApp {
         Some((b.w, b.h))
     }
 
-    pub(super) fn info_window(&mut self, ctx: &egui::Context) {
-        // (Hidden by Tab or Full Screen: nothing to compute for.)
-        if !self.info.open || self.doc.is_none() || !self.chrome_shown() {
+    pub(super) fn info_panel(&mut self, ui: &mut egui::Ui) {
+        if self.doc.is_none() {
             return;
         }
         self.update_readings();
@@ -171,16 +171,10 @@ impl AtelierApp {
         let rows = 4 + 2 + 1 + samplers.len() + measure_rows;
         let lines = 2 + usize::from(!samplers.is_empty()) + usize::from(measure.is_some());
         let height = rows as f32 * ROW + lines as f32 * LINE;
-        let pos = dialogs::panel_pos(ctx, "info");
-        let out = floating_dialog(
-            ctx,
-            DialogSpec {
-                modal: false,
-                footer: false,
-                width: 282.0,
-                resize: Some(height),
-                ..DialogSpec::new("info", t!("panels8-info-title"), pos)
-            },
+        dock_ui::panel_body(
+            ui,
+            Panel::Info,
+            Some(height),
             |ui| {
                 let scroll = egui::ScrollArea::vertical().auto_shrink([false, false]);
                 scroll.show(ui, |ui| {
@@ -234,8 +228,5 @@ impl AtelierApp {
                 });
             },
         );
-        if out.cancel {
-            self.info.open = false;
-        }
     }
 }

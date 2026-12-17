@@ -8,6 +8,8 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 
 use super::dialogs::{DialogSpec, floating_dialog};
+use super::dock::{Dock, Panel};
+use super::dock_ui::DockUi;
 use super::keys;
 use super::*;
 use crate::i18n::t;
@@ -78,21 +80,19 @@ const REPOSITORY: &str = env!("CARGO_PKG_REPOSITORY");
 pub(super) const ISSUES_URL: &str = concat!(env!("CARGO_PKG_REPOSITORY"), "/issues");
 
 /// What the user arranged, kept from one session to the next.
-#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Debug)]
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
 #[serde(default)]
 pub(super) struct Layout {
     pub side_width: f32,
-    /// Share of the side panel's height given to the Layers part, as
-    /// dragged (a share, so that it suits any window); `None`: fitted to
-    /// the list.
-    pub layers_share: Option<f32>,
+    /// The panels: their groups, in the side column or floating.
+    pub dock: Dock,
 }
 
 impl Default for Layout {
     fn default() -> Self {
         Self {
             side_width: SIDE_WIDTH,
-            layers_share: None,
+            dock: Dock::default(),
         }
     }
 }
@@ -105,9 +105,10 @@ impl Layout {
         std::fs::read(settings_file())
             .ok()
             .and_then(|json| serde_json::from_slice::<Self>(&json).ok())
-            .map(|l| Self {
-                side_width: l.side_width.clamp(SIDE_MIN, SIDE_MAX),
-                layers_share: l.layers_share.map(|s| s.clamp(0.0, 1.0)),
+            .map(|mut l| {
+                l.side_width = l.side_width.clamp(SIDE_MIN, SIDE_MAX);
+                l.dock.mend();
+                l
             })
             .unwrap_or_default()
     }
@@ -128,6 +129,8 @@ fn settings_file() -> PathBuf {
 
 pub(super) struct Workspace {
     pub layout: Layout,
+    /// Tabs and groups being dragged, where they were drawn.
+    pub dock_ui: DockUi,
     /// Tab: the tool bar, options bar and side panel are hidden.
     pub hide_all: bool,
     /// Shift+Tab, Window › Layers or Properties: the side panel is hidden.
@@ -152,6 +155,7 @@ impl Default for Workspace {
     fn default() -> Self {
         Self {
             layout: Layout::load(),
+            dock_ui: DockUi::default(),
             hide_all: false,
             hide_side: false,
             screen: ScreenMode::Standard,
@@ -186,8 +190,11 @@ pub(super) enum Command {
     ClearRecent,
     /// Tab: every panel.
     TogglePanels,
-    /// Shift+Tab, Window › Layers / Properties: the side panel.
+    /// Shift+Tab: the side panel.
     ToggleSidePanel,
+    /// Window › Layers, Properties.
+    LayersPanel,
+    PropertiesPanel,
     /// Window › Info, Histogram, Navigator.
     Info,
     Histogram,
@@ -207,15 +214,25 @@ pub(super) enum Command {
     About,
 }
 
-/// Window › History, Channels…: shows or hides a floating panel. With the
-/// panels hidden (Tab), it shows them all again, that one open.
-pub(super) fn toggle_panel(workspace: &mut Workspace, open: &mut bool) {
+/// Window › History, Channels…: shows a panel (in front of its group,
+/// where it was if it was closed), or closes it when it is already in
+/// sight. With the panels hidden (Tab), it shows them all again, that one
+/// open. Says whether it is open.
+pub(super) fn toggle_panel(workspace: &mut Workspace, panel: Panel) -> bool {
+    let dock = &mut workspace.layout.dock;
+    let column_hidden = workspace.hide_side && dock.docked(panel);
     if workspace.hide_all {
         workspace.hide_all = false;
-        *open = true;
+        dock.open(panel);
+    } else if dock.in_front(panel) && !column_hidden {
+        dock.close(panel);
     } else {
-        *open = !*open;
+        dock.open(panel);
     }
+    if dock.docked(panel) {
+        workspace.hide_side = false;
+    }
+    dock.is_open(panel)
 }
 
 impl AtelierApp {
@@ -244,9 +261,19 @@ impl AtelierApp {
                     ws.hide_side = !ws.hide_side;
                 }
             }
-            Command::Info => toggle_panel(&mut self.workspace, &mut self.info.open),
-            Command::Histogram => toggle_panel(&mut self.workspace, &mut self.hist_panel.open),
-            Command::Navigator => toggle_panel(&mut self.workspace, &mut self.navigator.open),
+            Command::Info => self.info.open = toggle_panel(&mut self.workspace, Panel::Info),
+            Command::Histogram => {
+                self.hist_panel.open = toggle_panel(&mut self.workspace, Panel::Histogram);
+            }
+            Command::Navigator => {
+                self.navigator.open = toggle_panel(&mut self.workspace, Panel::Navigator);
+            }
+            Command::LayersPanel => {
+                toggle_panel(&mut self.workspace, Panel::Layers);
+            }
+            Command::PropertiesPanel => {
+                toggle_panel(&mut self.workspace, Panel::Properties);
+            }
             Command::ScreenMode(mode) => self.set_screen_mode(mode),
             Command::CycleScreenMode(back) => {
                 self.set_screen_mode(self.workspace.screen.next(back));
@@ -257,6 +284,7 @@ impl AtelierApp {
                 ws.hide_all = false;
                 ws.hide_side = false;
                 ws.layout = Layout::default();
+                ws.dock_ui.drag = None;
                 ws.save_layout();
                 // The floating panels go back to their first place.
                 super::dialogs::forget_panel_places(&self.ctx);
@@ -547,76 +575,45 @@ impl AtelierApp {
     }
 
     /// Window menu: every panel, in the alphabetical order of the
-    /// language, then hiding and resetting them.
+    /// language (checked when open), then hiding them and the workspace.
     pub(super) fn window_menu(&self) -> Vec<MenuEntry> {
-        use MenuEntry::{Check, Item, Separator};
-        let side = self.side_shown();
+        use MenuEntry::{Check, Item, Separator, Submenu};
+        let check = |panel: Panel, shortcut, action| {
+            // (Named as in the menus of before, for the panels that were.)
+            let label = match panel {
+                Panel::Channels => t!("xchg-menu-channels"),
+                Panel::History => t!("xchg-menu-history"),
+                Panel::Paths => t!("vector-menu-paths"),
+                Panel::Swatches => t!("uip-menu-swatches"),
+                _ => panel.title(),
+            };
+            Check(label, true, self.panel_open(panel), shortcut, action)
+        };
         let mut panels = vec![
-            Check(
-                t!("actions-title"),
-                true,
-                self.actions.open,
+            check(
+                Panel::Actions,
                 Some(&actions_panel::SHORTCUT_ACTIONS),
                 Action::Automate(actions_panel::Command::Panel),
             ),
-            Check(
-                t!("xchg-menu-channels"),
-                true,
-                self.channels.open,
-                None,
-                Action::Channels,
-            ),
-            Check(
-                t!("xchg-menu-history"),
-                true,
-                self.history.open,
-                None,
-                Action::History,
-            ),
-            Check(
-                t!("panels8-menu-histogram"),
-                true,
-                self.hist_panel.open,
-                None,
-                Action::Workspace(Command::Histogram),
-            ),
-            Check(
-                t!("panels8-menu-info"),
-                true,
-                self.info.open,
+            check(Panel::Channels, None, Action::Channels),
+            check(Panel::History, None, Action::History),
+            check(Panel::Histogram, None, Action::Workspace(Command::Histogram)),
+            check(
+                Panel::Info,
                 // An action given F8 keeps the key (see `keyboard`).
                 (!self.fn_key_has_action(8)).then_some(&SHORTCUT_INFO),
                 Action::Workspace(Command::Info),
             ),
-            Check(
-                t!("panels8-menu-navigator"),
-                true,
-                self.navigator.open,
-                None,
-                Action::Workspace(Command::Navigator),
+            check(
+                Panel::Layers,
+                // An action given F7 keeps the key.
+                (!self.fn_key_has_action(7)).then_some(&SHORTCUT_LAYERS),
+                Action::Workspace(Command::LayersPanel),
             ),
-            // One side panel holds both: one item, named for both.
-            Check(
-                t!("ui4-menu-layers-properties"),
-                true,
-                side,
-                Some(&SHORTCUT_SIDE_PANEL),
-                Action::Workspace(Command::ToggleSidePanel),
-            ),
-            Check(
-                t!("vector-menu-paths"),
-                true,
-                self.vector.panel.open,
-                None,
-                Action::Paths,
-            ),
-            Check(
-                t!("uip-menu-swatches"),
-                true,
-                self.colors.panel_open,
-                None,
-                Action::Swatches,
-            ),
+            check(Panel::Navigator, None, Action::Workspace(Command::Navigator)),
+            check(Panel::Paths, None, Action::Paths),
+            check(Panel::Properties, None, Action::Workspace(Command::PropertiesPanel)),
+            check(Panel::Swatches, None, Action::Swatches),
         ];
         let key = |e: &MenuEntry| match e {
             Check(label, ..) => super::palette::fold(label),
@@ -632,11 +629,14 @@ impl AtelierApp {
                 Some(&SHORTCUT_PANELS),
                 Action::Workspace(Command::TogglePanels),
             ),
-            Item(
-                t!("ui3-menu-reset-workspace"),
-                true,
-                None,
-                Action::Workspace(Command::ResetWorkspace),
+            Submenu(
+                t!("dock-menu-workspace"),
+                vec![Item(
+                    t!("ui3-menu-reset-workspace"),
+                    true,
+                    None,
+                    Action::Workspace(Command::ResetWorkspace),
+                )],
             ),
         ]);
         panels
@@ -1204,9 +1204,9 @@ mod tests {
         assert!(h.query_by_label(&layers).is_none());
         assert!(h.query_by_label(&Tool::Brush.name()).is_some());
         assert!(h.ctx.memory(|m| m.focused()).is_none());
-        // Window › Layers and Properties brings it back.
+        // Window › Layers brings it back.
         h.state_mut()
-            .run(Action::Workspace(Command::ToggleSidePanel));
+            .run(Action::Workspace(Command::LayersPanel));
         h.run_steps(2);
         assert!(h.query_by_label(&layers).is_some());
     }
@@ -1226,8 +1226,9 @@ mod tests {
                     _ => None,
                 })
                 .collect();
-            assert_eq!(labels.len(), 9);
-            assert!(labels.contains(&t!("ui4-menu-layers-properties")));
+            assert_eq!(labels.len(), 10);
+            assert!(labels.contains(&t!("panel-layers")));
+            assert!(labels.contains(&t!("panel-properties")));
             let mut sorted = labels.clone();
             sorted.sort_by_key(|l| super::super::palette::fold(l));
             assert_eq!(labels, sorted, "{}", lang.code());
@@ -1376,6 +1377,8 @@ mod tests {
     #[test]
     fn floating_panels_open_side_by_side() {
         let mut h = app([1366.0, 728.0], true);
+        // Channels floating (not beside the Layers).
+        h.state_mut().workspace.layout.dock.column[1].tabs.retain(|&p| p == Panel::Layers);
         h.state_mut().run(Action::History);
         h.run_steps(3);
         h.state_mut().run(Action::Channels);
@@ -1404,8 +1407,9 @@ mod tests {
     fn the_layers_split_is_dragged() {
         let mut h = app([1280.0, 800.0], true);
         let heading = h.get_by_label(&t!("panel-layers")).rect();
-        // The border is the top of the Layers heading.
-        let at = pos2(heading.center().x, heading.top() + 1.0);
+        // The border is the gap above the Layers' tab strip (their tab
+        // 3 px down in it).
+        let at = pos2(heading.center().x, heading.top() - 3.0 - ui_kit::chrome::GAP / 2.0);
         h.hover_at(at);
         h.run_steps(1);
         h.drag_at(at);
@@ -1414,23 +1418,25 @@ mod tests {
         h.run_steps(1);
         h.drop_at(at - vec2(0.0, 120.0));
         h.run_steps(2);
-        let dragged = h.state().workspace.layout.layers_share;
-        assert!(dragged.is_some(), "the split moved");
+        let dock = &h.state().workspace.layout.dock;
+        let layers = dock.find(Panel::Layers).map(|(loc, _)| dock.group(loc).share);
+        assert!(matches!(layers, Some(Some(_))), "the split moved: {layers:?}");
         let moved = h.get_by_label(&t!("panel-layers")).rect();
         assert!(moved.top() < heading.top() - 100.0, "{moved:?}");
     }
 
     /// A split dragged on a tall screen (most of the panel for the Layers)
-    /// still leaves the Properties readable in a small window.
+    /// still leaves the Properties their name field and a line in a small
+    /// window.
     #[test]
     fn a_saved_split_keeps_room_for_the_properties() {
         let mut h = app([1280.0, 720.0], true);
-        h.state_mut().workspace.layout.layers_share = Some(1.0);
+        h.state_mut().workspace.layout.dock.column[1].share = Some(1.0);
         h.run_steps(3);
         let properties = h.get_by_label(&t!("panel-properties")).rect();
         let layers = h.get_by_label(&t!("panel-layers")).rect();
         assert!(
-            layers.top() - properties.top() >= 160.0,
+            layers.top() - properties.top() >= 90.0,
             "{properties:?} {layers:?}"
         );
     }

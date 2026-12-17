@@ -4,7 +4,7 @@
 //! current colors, HSB, RGB, Lab, CMYK (working CMYK) and hex values, the
 //! out-of-gamut warning; a click on the image samples it.
 
-use super::dialogs::{DialogSpec, floating_dialog, panel_pos};
+use super::dialogs::{DialogSpec, floating_dialog};
 use super::keys;
 use super::*;
 use crate::color::{self, Hsb};
@@ -330,26 +330,15 @@ impl AtelierApp {
 
     /// Swatches panel (Window › Swatches): a click picks the foreground
     /// color, Ctrl+click the background; Alt+click deletes a swatch.
-    pub(super) fn swatches_window(&mut self, ctx: &egui::Context) {
-        if !self.colors.panel_open {
-            return;
-        }
+    pub(super) fn swatches_panel(&mut self, ui: &mut egui::Ui) {
         let mut chosen = None;
         let mut delete = None;
         let mut add = false;
         let swatches = &self.colors.swatches;
-        let out = floating_dialog(
-            ctx,
-            DialogSpec {
-                modal: false,
-                footer: false,
-                width: 282.0,
-                ..DialogSpec::new(
-                    "swatches",
-                    t!("uip-swatches-title"),
-                    panel_pos(ctx, "swatches"),
-                )
-            },
+        super::dock_ui::panel_body(
+            ui,
+            super::dock::Panel::Swatches,
+            None,
             |ui| {
                 ui.spacing_mut().item_spacing = Vec2::splat(CELL_GAP);
                 // Rows of swatches as high as a swatch.
@@ -405,9 +394,6 @@ impl AtelierApp {
         if add {
             let [r, g, b, _] = self.primary.to_srgba_unmultiplied();
             self.colors.swatches.add([r, g, b]);
-        }
-        if out.cancel {
-            self.colors.panel_open = false;
         }
     }
 }

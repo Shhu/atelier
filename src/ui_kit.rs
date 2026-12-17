@@ -930,9 +930,12 @@ pub fn text_field(
             .layout(egui::Layout::left_to_right(egui::Align::Center)),
     );
     frameless(&mut child);
+    // A long text stays within the field's border.
+    child.set_clip_rect(edit_rect.intersect(ui.clip_rect()));
     claim_first_field(&child, id);
     let output = egui::TextEdit::singleline(text)
         .id(id)
+        .clip_text(true)
         .frame(egui::Frame::NONE)
         .desired_width(edit_rect.width())
         .font(FontId::proportional(TEXT_SIZE))

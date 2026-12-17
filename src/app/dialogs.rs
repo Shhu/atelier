@@ -1137,7 +1137,9 @@ const NO_FIRST_FIELD: [&str; 26] = [
 ];
 
 /// The floating panels that Tab hides with the bars and the side panel.
-const HIDDEN_WITH_PANELS: [&str; 8] = [
+const HIDDEN_WITH_PANELS: [&str; 10] = [
+    "properties",
+    "layers",
     "history",
     "channels",
     "actions",
@@ -1164,6 +1166,8 @@ pub(super) fn forget_panel_places(ctx: &egui::Context) {
     ctx.data_mut(|d| {
         d.remove::<PanelPlaces>(panel_places_id());
         for id in [
+            "properties",
+            "layers",
             "history",
             "channels",
             "actions",
@@ -1181,6 +1185,9 @@ pub(super) fn forget_panel_places(ctx: &egui::Context) {
         }
     });
 }
+
+/// Draws a floating panel group's tab strip in the rect given.
+pub(super) type TabStrip<'a> = Box<dyn FnOnce(&mut egui::Ui, Rect) + 'a>;
 
 /// What a floating dialog looks like and offers.
 pub(super) struct DialogSpec<'a> {
@@ -1223,6 +1230,11 @@ pub(super) struct DialogSpec<'a> {
     /// A window that isn't modal whose first field (a filter) takes the
     /// keyboard when it opens.
     pub filter_field: bool,
+    /// A floating panel group: its tab strip, drawn in the (lower) header
+    /// instead of the title, in the room the header's buttons leave.
+    pub tabs: Option<TabStrip<'a>>,
+    /// Only its header shows.
+    pub collapsed: bool,
 }
 
 impl DialogSpec<'_> {
@@ -1246,6 +1258,8 @@ impl DialogSpec<'_> {
             resize: None,
             first_field: !NO_FIRST_FIELD.contains(&id),
             filter_field: false,
+            tabs: None,
+            collapsed: false,
         }
     }
 }
@@ -1257,6 +1271,10 @@ pub(super) struct DialogOutcome {
     pub cancel: bool,
     pub reset: bool,
     pub other: bool,
+    /// Its header was dragged (the window moved) this frame.
+    pub moved: bool,
+    /// Where it was shown.
+    pub rect: Option<Rect>,
 }
 
 /// Floating dialog: header (title, reset, close; drag it to move the
@@ -1285,7 +1303,28 @@ pub(super) fn floating_dialog(
         resize,
         first_field,
         filter_field,
+        tabs,
+        collapsed,
     } = spec;
+    // A panel group: a lower header (its tab strip), a tighter body.
+    let tabbed = tabs.is_some();
+    let header_height = if tabbed { TAB_HEADER } else { DIALOG_HEADER };
+    let body_margin = if tabbed {
+        egui::Margin {
+            left: 8,
+            right: 8,
+            top: 8,
+            bottom: 10,
+        }
+    } else {
+        egui::Margin {
+            left: 16,
+            right: 16,
+            top: 16,
+            bottom: 18,
+        }
+    };
+    let side_margins = f32::from(body_margin.left + body_margin.right);
     if !modal
         && HIDDEN_WITH_PANELS.contains(&id)
         && ctx.data(|d| d.get_temp::<bool>(panels_hidden_id()).unwrap_or(false))
@@ -1307,7 +1346,7 @@ pub(super) fn floating_dialog(
     // Between header, body and footer: two gaps of 8 px; the border: 2 px.
     // Without a footer, its room goes to the body.
     let footer_room = if footer { DIALOG_FOOTER + 8.0 } else { 0.0 };
-    let body_max = (screen.height() - DIALOG_HEADER - footer_room - 10.0).max(0.0);
+    let body_max = (screen.height() - header_height - footer_room - 10.0).max(0.0);
     // Its margins aside.
     let mut body_height = resize.map(|h| {
         resized_to
@@ -1317,7 +1356,7 @@ pub(super) fn floating_dialog(
     // A panel placed low (see `free_place`) is shortened to end in sight;
     // how much, for the next placing.
     if !modal && pivot.y() == egui::Align::Min {
-        let room = screen.bottom() - (pos.y + offset.y) - DIALOG_HEADER - footer_room - 44.0;
+        let room = screen.bottom() - (pos.y + offset.y) - header_height - footer_room - 44.0;
         let cut = body_height.map_or(0.0, |h| (h - room.max(MIN_PANEL_BODY)).max(0.0));
         body_height = body_height.map(|h| h - cut);
         ctx.data_mut(|d| d.insert_temp(id.with("cut"), cut));
@@ -1358,17 +1397,19 @@ pub(super) fn floating_dialog(
         ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
 
         // Header.
-        let (rect, response) = ui.allocate_exact_size(vec2(width, DIALOG_HEADER), Sense::drag());
+        let (rect, response) = ui.allocate_exact_size(vec2(width, header_height), Sense::drag());
         header = rect;
         header_drag = response.dragged();
         let painter = ui.painter();
-        painter.text(
-            pos2(rect.left() + 16.0, rect.center().y),
-            egui::Align2::LEFT_CENTER,
-            &title,
-            ui_kit::bold(ui_kit::TEXT_SIZE),
-            color::TEXT,
-        );
+        if !tabbed {
+            painter.text(
+                pos2(rect.left() + 16.0, rect.center().y),
+                egui::Align2::LEFT_CENTER,
+                &title,
+                ui_kit::bold(ui_kit::TEXT_SIZE),
+                color::TEXT,
+            );
+        }
         painter.hline(
             rect.x_range(),
             rect.bottom() - 0.5,
@@ -1380,7 +1421,12 @@ pub(super) fn floating_dialog(
                 .layout(egui::Layout::right_to_left(egui::Align::Center)),
         );
         buttons.spacing_mut().item_spacing.x = 2.0;
-        if ui_kit::icon_button(&mut buttons, icon::X, &t!("dialog-close-tip"), true).clicked() {
+        let close_tip = if tabbed {
+            t!("dock-close-group")
+        } else {
+            t!("dialog-close-tip")
+        };
+        if ui_kit::icon_button(&mut buttons, icon::X, &close_tip, true).clicked() {
             out.cancel = true;
         }
         if let Some(enabled) = reset {
@@ -1390,18 +1436,21 @@ pub(super) fn floating_dialog(
                 out.reset = true;
             }
         }
+        if let Some(tabs) = tabs {
+            // Its tabs, left of the buttons.
+            let strip = Rect::from_min_max(rect.min, pos2(buttons.min_rect().left() - 4.0, rect.max.y));
+            tabs(ui, strip);
+        }
 
         // Body.
+        if collapsed {
+            return;
+        }
         if let Some(height) = body_height {
             egui::Frame::new()
-                .inner_margin(egui::Margin {
-                    left: 16,
-                    right: 16,
-                    top: 16,
-                    bottom: 18,
-                })
+                .inner_margin(body_margin)
                 .show(ui, |ui| {
-                    ui.set_width(width - 32.0);
+                    ui.set_width(width - side_margins);
                     ui.set_height(height);
                     body(ui);
                 });
@@ -1447,14 +1496,9 @@ pub(super) fn floating_dialog(
                 .auto_shrink([false, true])
                 .show(ui, |ui| {
                     egui::Frame::new()
-                        .inner_margin(egui::Margin {
-                            left: 16,
-                            right: 16,
-                            top: 16,
-                            bottom: 18,
-                        })
+                        .inner_margin(body_margin)
                         .show(ui, |ui| {
-                            ui.set_width(width - 32.0);
+                            ui.set_width(width - side_margins);
                             body(ui);
                         });
                 });
@@ -1595,6 +1639,8 @@ pub(super) fn floating_dialog(
         .is_some_and(|p| header.contains(p));
     let dragged =
         header_drag || (from_header && ctx.dragged_id().is_some_and(|d| background.contains(&d)));
+    out.rect = Some(rect);
+    out.moved = dragged;
     if dragged {
         let delta = ctx.input(|i| i.pointer.delta());
         ctx.data_mut(|d| d.insert_temp(offset_id, offset + delta));
@@ -1623,6 +1669,8 @@ pub(super) fn dialog_body_room(ctx: &egui::Context) -> f32 {
 /// Room kept around dialogs, within the window.
 const DIALOG_MARGIN: f32 = 8.0;
 const DIALOG_HEADER: f32 = 44.0;
+/// Header of a floating panel group: its tab strip.
+const TAB_HEADER: f32 = 30.0;
 const DIALOG_FOOTER: f32 = 56.0;
 
 /// Footer button: 30 px high, at least 76 px wide.

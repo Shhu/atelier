@@ -7,7 +7,8 @@ use std::thread::JoinHandle;
 
 use image::RgbaImage;
 
-use super::dialogs::{DialogSpec, floating_dialog};
+use super::dock::Panel;
+use super::dock_ui;
 use super::*;
 use crate::compose;
 use crate::i18n::t;
@@ -34,7 +35,7 @@ pub(super) struct Navigator {
     failed: Option<u64>,
     settle: histogram_panel::Settle,
     /// A drag of the view box: from the view's center, in image pixels.
-    grab: Option<Vec2>,
+    pub(super) grab: Option<Vec2>,
     /// Where the picture is on screen (for the tests).
     #[cfg(test)]
     picture: Option<Rect>,
@@ -182,12 +183,12 @@ impl AtelierApp {
         }
     }
 
-    pub(super) fn navigator_window(&mut self, ctx: &egui::Context) {
-        // (Hidden by Tab or Full Screen: nothing to compute for.)
-        if !self.navigator.open || self.doc.is_none() || !self.chrome_shown() {
+    pub(super) fn navigator_panel(&mut self, ui: &mut egui::Ui) {
+        if self.doc.is_none() {
             self.navigator.grab = None;
             return;
         }
+        let ctx = &ui.ctx().clone();
         self.update_thumbnail(ctx);
         let Some(doc) = &self.doc else { return };
         let (w, h) = (doc.width() as f32, doc.height() as f32);
@@ -205,16 +206,10 @@ impl AtelierApp {
         #[cfg(test)]
         let mut picture = None;
         let center = self.view_center();
-        let pos = dialogs::panel_pos(ctx, "navigator");
-        let out = floating_dialog(
-            ctx,
-            DialogSpec {
-                modal: false,
-                footer: false,
-                width: 282.0,
-                resize: Some(HEIGHT + CONTROLS),
-                ..DialogSpec::new("navigator", t!("panels8-navigator-title"), pos)
-            },
+        dock_ui::panel_body(
+            ui,
+            Panel::Navigator,
+            Some(HEIGHT + CONTROLS),
             |ui| {
                 let room = (ui.available_height() - CONTROLS).max(40.0);
                 let scale = (ui.available_width() / w).min(room / h);
@@ -355,9 +350,6 @@ impl AtelierApp {
         }
         if let Some(target) = target {
             self.center_view_on(target);
-        }
-        if out.cancel {
-            self.navigator.open = false;
         }
     }
 }

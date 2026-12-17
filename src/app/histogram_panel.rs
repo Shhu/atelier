@@ -9,7 +9,8 @@ use std::thread::JoinHandle;
 
 use image::RgbaImage;
 
-use super::dialogs::{DialogSpec, floating_dialog};
+use super::dock::Panel;
+use super::dock_ui;
 use super::*;
 use crate::compose;
 use crate::i18n::t;
@@ -295,7 +296,7 @@ impl HistogramPanel {
         self.job.as_ref().is_some_and(|j| !j.thread.is_finished())
     }
 
-    fn stop(&mut self) {
+    pub(super) fn stop(&mut self) {
         if let Some(job) = &self.job {
             job.cancel.store(true, Ordering::Relaxed);
         }
@@ -451,12 +452,12 @@ impl AtelierApp {
         }
     }
 
-    pub(super) fn histogram_window(&mut self, ctx: &egui::Context) {
-        // (Hidden by Tab or Full Screen: nothing to compute for.)
-        if !self.hist_panel.open || self.doc.is_none() || !self.chrome_shown() {
+    pub(super) fn histogram_panel(&mut self, ui: &mut egui::Ui) {
+        if self.doc.is_none() {
             self.hist_panel.stop();
             return;
         }
+        let ctx = &ui.ctx().clone();
         self.update_histogram(ctx);
         let fresh = self.hist_panel.fresh;
         let counts = self.hist_panel.shown.as_ref().map(|s| Arc::clone(&s.1));
@@ -466,16 +467,10 @@ impl AtelierApp {
         let adjustment = self.doc.as_ref().is_some_and(|d| {
             matches!(d.active_layer().kind, crate::document::LayerKind::Adjustment(_))
         });
-        let pos = dialogs::panel_pos(ctx, "histogram");
-        let out = floating_dialog(
-            ctx,
-            DialogSpec {
-                modal: false,
-                footer: false,
-                width: 282.0,
-                resize: Some(BODY),
-                ..DialogSpec::new("histogram", t!("panels8-histogram-title"), pos)
-            },
+        dock_ui::panel_body(
+            ui,
+            Panel::Histogram,
+            Some(BODY),
             |ui| {
                 let scroll = egui::ScrollArea::vertical().auto_shrink([false, false]);
                 scroll.show(ui, |ui| {
@@ -561,10 +556,6 @@ impl AtelierApp {
         );
         self.hist_panel.channel = channel;
         self.hist_panel.source = source;
-        if out.cancel {
-            self.hist_panel.open = false;
-            self.hist_panel.stop();
-        }
     }
 }
 

@@ -1577,7 +1577,7 @@ mod tests {
             assert!(
                 matches!(
                     first(lang, q),
-                    Some(Action::Workspace(workspace::Command::ToggleSidePanel))
+                    Some(Action::Workspace(workspace::Command::LayersPanel))
                 ),
                 "{q}: {:?}",
                 first(lang, q)

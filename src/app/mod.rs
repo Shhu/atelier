@@ -86,6 +86,10 @@ mod render_tests;
 mod retouch_tests;
 mod retouch_tools;
 mod right_panel;
+mod dock;
+#[cfg(test)]
+mod dock_tests;
+mod dock_ui;
 mod rulers;
 mod view_turn;
 #[cfg(test)]
@@ -186,6 +190,7 @@ use crate::selection::SelectMode;
 use crate::snap::{Snap, SnapTargets, snap};
 use crate::text::TextEngine;
 use crate::ui_kit::{self, Kind, icon};
+use dock::Panel;
 use render::ShownPreview;
 
 const MIN_ZOOM: f32 = 0.02;
@@ -2989,14 +2994,16 @@ impl AtelierApp {
             }
             Action::View(command) => self.view_command(command),
             Action::Swatches => {
-                workspace::toggle_panel(&mut self.workspace, &mut self.colors.panel_open);
+                self.colors.panel_open = workspace::toggle_panel(&mut self.workspace, Panel::Swatches);
             }
-            Action::History => workspace::toggle_panel(&mut self.workspace, &mut self.history.open),
+            Action::History => {
+                self.history.open = workspace::toggle_panel(&mut self.workspace, Panel::History);
+            }
             Action::Channels => {
-                workspace::toggle_panel(&mut self.workspace, &mut self.channels.open);
+                self.channels.open = workspace::toggle_panel(&mut self.workspace, Panel::Channels);
             }
             Action::Paths => {
-                workspace::toggle_panel(&mut self.workspace, &mut self.vector.panel.open);
+                self.vector.panel.open = workspace::toggle_panel(&mut self.workspace, Panel::Paths);
             }
             Action::Path(command, dialog) => self.path_command(command, dialog),
             Action::Smart(command) => self.smart_command(command),
@@ -3339,7 +3346,7 @@ impl AtelierApp {
         if let Some(action) = action {
             // An action given F7 or F8 keeps it over the panel.
             let panel_key = match action {
-                Action::Workspace(workspace::Command::ToggleSidePanel) => Some(7),
+                Action::Workspace(workspace::Command::LayersPanel) => Some(7),
                 Action::Workspace(workspace::Command::Info) => Some(8),
                 _ => None,
             };
@@ -4204,7 +4211,7 @@ fn document_shortcuts() -> Vec<(KeyboardShortcut, Action)> {
         (SHORTCUT_NEW_LAYER_ALT, Action::NewLayer),
         (
             workspace::SHORTCUT_LAYERS,
-            Action::Workspace(workspace::Command::ToggleSidePanel),
+            Action::Workspace(workspace::Command::LayersPanel),
         ),
         (
             workspace::SHORTCUT_SHORTCUTS,
@@ -4240,10 +4247,6 @@ impl AtelierApp {
         }
         if *s == SHORTCUT_NEW_LAYER {
             twins.push(SHORTCUT_NEW_LAYER_ALT);
-        }
-        // F7, unless an action has it.
-        if *s == workspace::SHORTCUT_SIDE_PANEL && !self.fn_key_has_action(7) {
-            twins.push(workspace::SHORTCUT_LAYERS);
         }
         twins
     }
@@ -4556,6 +4559,7 @@ impl AtelierApp {
         // Tab hides the bars and panels around the canvas, floating ones too.
         let chrome = self.chrome_shown();
         dialogs::set_panels_hidden(&ctx, !chrome);
+        self.dock_begin();
         if chrome {
             egui::Panel::top("options_bar")
                 .show_separator_line(false)
@@ -4614,7 +4618,7 @@ impl AtelierApp {
                 .show_separator_line(false)
                 .exact_size(side_width + margin.sum().x)
                 .frame(egui::Frame::new().outer_margin(margin))
-                .show(ui, |ui| self.right_panel(ui));
+                .show(ui, |ui| self.dock_column(ui));
             let outer = side.response.rect;
             let block = Rect::from_x_y_ranges(
                 outer.left() + f32::from(margin.left)..=outer.right() - f32::from(margin.right),
@@ -4711,14 +4715,9 @@ impl AtelierApp {
         self.select_windows(&ctx);
         self.palette_window(&ctx);
         self.gradient_editor_window(&ctx);
-        self.swatches_window(&ctx);
-        self.history_window(&ctx);
-        self.info_window(&ctx);
-        self.histogram_window(&ctx);
-        self.navigator_window(&ctx);
+        self.dock_floats(&ctx);
         self.actions_windows(&ctx);
         self.automate_windows(&ctx);
-        self.channels_window(&ctx);
         self.vector_windows(&ctx);
         self.vector_ops_window(&ctx);
         self.new_guide_window(&ctx);
@@ -4730,6 +4729,7 @@ impl AtelierApp {
         self.updates_frame(&ctx);
         // Last: it may open over another dialog.
         self.color_picker_window(&ctx);
+        self.dock_end(&ctx);
         titlebar::resize_grips(&ctx);
         self.keep_focus_on_text(&ctx);
         self.settle_selection();

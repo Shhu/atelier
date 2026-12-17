@@ -13,7 +13,7 @@ mod smart_rows;
 mod type_sections;
 
 /// Height of the panel headings ("Properties", "Layers").
-const HEADING_HEIGHT: f32 = 28.0;
+pub(super) const HEADING_HEIGHT: f32 = 28.0;
 /// Blend mode and opacity of the active layer, under the Layers heading.
 const BLEND_ROW: f32 = 30.0;
 /// The row of locks, under the blend mode and opacity.
@@ -21,20 +21,16 @@ const LOCK_ROW: f32 = 26.0;
 /// Row of the layers list.
 const ROW_HEIGHT: f32 = 24.0;
 const ROW_GAP: f32 = 1.0;
-/// Rows shown before the list scrolls.
-const VISIBLE_ROWS: usize = 12;
-/// Below this panel height, the list shows this many rows before scrolling.
-const SHORT_PANEL: f32 = 650.0;
-const SHORT_VISIBLE_ROWS: usize = 6;
-/// Below this panel height, the locks go up into the Layers heading and the
-/// Properties give up more room, for the list.
+/// Rows the list shows at least before scrolling.
+const MIN_VISIBLE_ROWS: usize = 6;
+/// Height the Properties keep above a long list or a dragged split, at
+/// least (their tab strip included): their name field and a line.
+const PROPERTIES_KEEP: f32 = 90.0;
+/// Below this panel height, the locks go up into the Layers heading, for
+/// the list.
 const COMPACT_PANEL: f32 = 450.0;
-/// Room the Properties keep in such a panel.
-const COMPACT_PROPERTIES_MIN: f32 = 110.0;
 /// Temp data: the Properties' height, unscrolled.
 const PROPERTIES_NATURAL: &str = "side-properties-natural";
-/// Room the Properties keep above the Layers, when the panel has it.
-const PROPERTIES_MIN: f32 = 160.0;
 /// Buttons under the list, with their top border.
 const FOOTER_HEIGHT: f32 = 28.0;
 /// Gap between the fields of a row.
@@ -42,44 +38,36 @@ const GAP: f32 = 4.0;
 /// Narrowest X, Y, W or H field on a row of four.
 const QUARTER_FIELD: f32 = 54.0;
 /// Gap between the Properties block and the Layers block.
-const BLOCK_GAP: f32 = ui_kit::chrome::GAP;
+pub(super) const BLOCK_GAP: f32 = ui_kit::chrome::GAP;
 /// Coordinates accepted by the X / Y fields.
 const MAX_OFFSET: i64 = 2 * MAX_DIMENSION as i64;
 
 impl AtelierApp {
-    pub(super) fn right_panel(&mut self, ui: &mut Ui) {
-        let full = ui.max_rect();
-        let shown = self.doc.as_ref().map(|d| (shown_rows(d), d));
-        let Some((n, sub)) = shown.map(|(rows, d)| (rows.len(), smart_rows::height(d, &rows)))
-        else {
-            paint_block(ui, full);
-            heading_bar(ui, &t!("panel-properties"), |_| {});
-            let rest = Rect::from_min_max(ui.cursor().min, full.max);
-            ui.painter().hline(rest.x_range(), rest.top() + 0.5, line());
-            ui.painter().text(
-                rest.center(),
-                Align2::CENTER_CENTER,
-                t!("panel-no-image"),
-                FontId::proportional(ui_kit::TEXT_SIZE),
-                color::LABEL,
-            );
-            return;
-        };
-        // A low panel lists fewer rows before scrolling, for the Properties;
-        // a tall one more, as many as the Properties leave room for.
+    /// What the Layers panel wants of a column `full` high: its height
+    /// fitted to the list, its least height (heading, one row, buttons),
+    /// and whether it is compact (the locks in its heading). Heights
+    /// include the tab strip.
+    pub(super) fn layers_room(&self, ui: &Ui, full: Rect) -> (f32, f32, bool) {
         let compact = full.height() < COMPACT_PANEL;
         let lock_row = if compact { 0.0 } else { LOCK_ROW };
-        let fixed = BLOCK_GAP + HEADING_HEIGHT + BLEND_ROW + lock_row + 4.0 + FOOTER_HEIGHT;
-        let visible = if full.height() < SHORT_PANEL {
-            SHORT_VISIBLE_ROWS
-        } else {
-            let natural = ui
-                .data(|d| d.get_temp::<f32>(Id::new(PROPERTIES_NATURAL)))
-                .unwrap_or(f32::INFINITY);
-            let room = full.height() - natural - fixed + ROW_GAP;
-            VISIBLE_ROWS.max((room / (ROW_HEIGHT + ROW_GAP)).floor().max(0.0) as usize)
+        let fixed = HEADING_HEIGHT + BLEND_ROW + lock_row + 4.0 + FOOTER_HEIGHT;
+        let Some((n, sub)) = self.doc.as_ref().map(|d| {
+            let rows = shown_rows(d);
+            (rows.len(), smart_rows::height(d, &rows))
+        }) else {
+            return (fixed + ROW_HEIGHT, fixed + ROW_HEIGHT, compact);
         };
-        // Not while the pointer is over the panel: a click on a layer whose
+        // The list takes the larger share: as many rows as leave the
+        // Properties their height, at most a seventh of the column (at least
+        // `PROPERTIES_KEEP`); they scroll in what is left (and can be
+        // collapsed, or the border dragged).
+        let natural = ui
+            .data(|d| d.get_temp::<f32>(Id::new(PROPERTIES_NATURAL)))
+            .map_or(f32::INFINITY, |h| h + HEADING_HEIGHT);
+        let keep = natural.min((full.height() / 7.0).max(PROPERTIES_KEEP));
+        let room = full.height() - keep - BLOCK_GAP - fixed + ROW_GAP;
+        let visible = MIN_VISIBLE_ROWS.max((room / (ROW_HEIGHT + ROW_GAP)).floor().max(0.0) as usize);
+        // Not while the pointer is over the column: a click on a layer whose
         // Properties are taller would move the rows under it.
         let id = Id::new("side-visible-rows");
         let over = ui.rect_contains_pointer(full);
@@ -91,92 +79,40 @@ impl AtelierApp {
         let rows = n.clamp(1, visible) as f32;
         let most = visible as f32 * (ROW_HEIGHT + ROW_GAP) - ROW_GAP;
         let list_height = (rows * ROW_HEIGHT + (rows - 1.0) * ROW_GAP + sub).min(most);
-        // The Layers part: as dragged (a share of the panel), or fitted to
-        // the list.
-        let dragged = self.workspace.layout.layers_share;
-        let layers_height = dragged.map_or(list_height + fixed, |share| share * full.height());
-        // Properties scroll: when the panel is short, they give up room
-        // first, down to the layers' heading, one row and their buttons;
-        // otherwise they keep a few lines whatever the split.
-        let layers_min = ROW_HEIGHT + fixed;
-        let props_min = if compact {
-            COMPACT_PROPERTIES_MIN
-        } else {
-            PROPERTIES_MIN
-        };
-        // `split`: the middle of the gap between the two blocks.
-        let split = (full.bottom() - layers_height + BLOCK_GAP / 2.0)
-            .max(full.top() + props_min)
-            .min(full.bottom() - layers_min + BLOCK_GAP / 2.0)
-            .max(full.top());
-        // The list first: a double-click there focuses the Name field in
-        // the same frame.
-        let layers_rect = Rect::from_min_max(pos2(full.left(), split + BLOCK_GAP / 2.0), full.max);
-        paint_block(ui, layers_rect);
-        let mut layers = ui.new_child(UiBuilder::new().max_rect(layers_rect));
-        self.layers_section(&mut layers, compact);
-        let props_rect =
-            Rect::from_min_max(full.min, pos2(full.right(), split - BLOCK_GAP / 2.0));
-        paint_block(ui, props_rect);
-        let mut props = ui.new_child(UiBuilder::new().max_rect(props_rect));
-        props.set_clip_rect(props_rect.shrink(1.0).intersect(ui.clip_rect()));
-        // Their scroll bar shows while they overflow.
-        props.spacing_mut().scroll.dormant_handle_opacity = 0.6;
-        self.properties(&mut props);
-        self.layers_splitter(ui, full, split, layers_min, props_min);
+        (list_height + fixed, ROW_HEIGHT + fixed, compact)
     }
 
-    /// The border between Properties and Layers: dragging it gives one
-    /// more room (kept for the next sessions); a double click fits the
-    /// Layers to their list again.
-    fn layers_splitter(
-        &mut self,
-        ui: &mut Ui,
-        full: Rect,
-        split: f32,
-        layers_min: f32,
-        props_min: f32,
-    ) {
-        let rect = Rect::from_x_y_ranges(full.x_range(), split - 3.0..=split + 3.0);
-        let response = ui
-            .interact(rect, Id::new("layers-splitter"), Sense::click_and_drag())
-            .on_hover_cursor(egui::CursorIcon::ResizeVertical);
-        // From the height and the pointer at the press: past a limit, the
-        // border comes back with the pointer.
-        let start_id = Id::new("layers-splitter-start");
-        if response.drag_started()
-            && let Some(press) = ui.input(|i| i.pointer.press_origin())
-        {
-            let height = full.bottom() - split + BLOCK_GAP / 2.0;
-            ui.data_mut(|d| d.insert_temp(start_id, (height, press.y)));
-        }
-        let layout = &mut self.workspace.layout;
-        if response.double_clicked() {
-            layout.layers_share = None;
-            self.workspace.save_layout();
-        } else if response.dragged()
-            && let Some((start, press)) = ui.data(|d| d.get_temp::<(f32, f32)>(start_id))
-            && let Some(pointer) = ui.input(|i| i.pointer.interact_pos())
-        {
-            ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeVertical);
-            let most = (full.height() - props_min).max(layers_min);
-            let height = start - (pointer.y - press);
-            let share = height.clamp(layers_min, most) / full.height().max(1.0);
-            layout.layers_share = Some(share.clamp(0.0, 1.0));
-        }
-        if response.drag_stopped() {
-            self.workspace.save_layout();
-        }
-        // The gap between the blocks: lit while it is being dragged.
-        if response.hovered() || response.dragged() {
-            let gap = Rect::from_x_y_ranges(
-                full.x_range().shrink(10.0),
-                split - 1.0..=split + 1.0,
+    /// Least height of the Properties panel in the column, its tab strip
+    /// included.
+    pub(super) fn properties_min() -> f32 {
+        PROPERTIES_KEEP
+    }
+
+    /// The Properties panel (in its group's body).
+    pub(super) fn properties_panel(&mut self, ui: &mut Ui) {
+        if self.doc.is_none() {
+            ui.painter().text(
+                ui.max_rect().center(),
+                Align2::CENTER_CENTER,
+                t!("panel-no-image"),
+                FontId::proportional(ui_kit::TEXT_SIZE),
+                color::LABEL,
             );
-            ui.painter().rect_filled(gap, 1.0, color::ACCENT);
+            return;
         }
+        let rect = ui.max_rect();
+        ui.set_clip_rect(rect.intersect(ui.clip_rect()));
+        // Their scroll bar shows while they overflow.
+        ui.spacing_mut().scroll.dormant_handle_opacity = 0.6;
+        self.properties(ui);
     }
 
+    /// In the Properties' tab strip: the kind of the active layer.
+    pub(super) fn properties_strip(&mut self, ui: &mut Ui) {
+        if let Some(doc) = &self.doc {
+            badge(ui, &kind_label(doc.active_layer()));
+        }
+    }
     // ------------------------------------------------------------ properties
 
     fn properties(&mut self, ui: &mut Ui) {
@@ -184,8 +120,6 @@ impl AtelierApp {
         let layer = doc.active_layer();
         let locked = doc.is_locked(doc.active);
         let (layer_id, is_text) = (layer.id, layer.text.is_some());
-        let kind = kind_label(layer);
-        heading_bar(ui, &t!("panel-properties"), |ui| badge(ui, &kind));
 
         // We edit a copy; if it changes, the previous state is recorded
         // (once per series of edits to the same property).
@@ -607,45 +541,48 @@ impl AtelierApp {
 
     // ---------------------------------------------------------------- layers
 
-    /// `compact`: the locks in the heading, not on a row of their own.
-    fn layers_section(&mut self, ui: &mut Ui, compact: bool) {
-        let rect = ui.max_rect();
+    /// In the Layers' tab strip (right to left): the count, and the locks
+    /// when `compact`.
+    pub(super) fn layers_strip(&mut self, ui: &mut Ui, compact: bool) {
         let Some(n) = self.doc.as_ref().map(|d| d.layers.len()) else {
             return;
         };
-        heading_bar(ui, &t!("panel-layers"), |ui| {
-            ui.spacing_mut().item_spacing.x = 6.0;
-            if compact {
-                // Four locks, as the row lays them out.
-                let side = ui_kit::ICON_BUTTON;
-                let locks = vec2(4.0 * side + 3.0 * 2.0, ui.available_height());
-                ui.allocate_ui_with_layout(
-                    locks,
-                    egui::Layout::left_to_right(egui::Align::Center),
-                    |ui| self.lock_row(ui, false),
-                );
-            }
-            // The count, as a small pill (its tooltip says it in words).
-            let tip = t!("side-layer-count", count = n);
-            let galley = ui.painter().layout_no_wrap(
-                n.to_string(),
-                ui_kit::mono(10.0),
-                color::MUTED,
+        ui.spacing_mut().item_spacing.x = 6.0;
+        // The count, as a small pill (its tooltip says it in words).
+        let tip = t!("side-layer-count", count = n);
+        let galley = ui
+            .painter()
+            .layout_no_wrap(n.to_string(), ui_kit::mono(10.0), color::MUTED);
+        let (pill, response) =
+            ui.allocate_exact_size(vec2(galley.size().x + 12.0, 16.0), Sense::hover());
+        ui.painter().rect_filled(pill, 8.0, color::BG0);
+        ui.painter()
+            .galley(pill.center() - galley.size() / 2.0, galley, color::MUTED);
+        response
+            .on_hover_text(&tip)
+            .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, &tip));
+        if compact {
+            // Four locks, as the row lays them out.
+            let side = ui_kit::ICON_BUTTON;
+            let locks = vec2(4.0 * side + 3.0 * 2.0, ui.available_height());
+            ui.allocate_ui_with_layout(
+                locks,
+                egui::Layout::left_to_right(egui::Align::Center),
+                |ui| self.lock_row(ui, false),
             );
-            let (pill, response) =
-                ui.allocate_exact_size(vec2(galley.size().x + 12.0, 16.0), Sense::hover());
-            ui.painter().rect_filled(pill, 8.0, color::BG0);
-            ui.painter()
-                .galley(pill.center() - galley.size() / 2.0, galley, color::MUTED);
-            response
-                .on_hover_text(&tip)
-                .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, &tip));
-        });
-        // Right under the heading (not after its spacing): the list starts
-        // below it.
-        let locks = rect.top() + HEADING_HEIGHT + BLEND_ROW;
+        }
+    }
+
+    /// The Layers panel (in its group's body, under its tab strip).
+    /// `compact`: the locks in the strip, not on a row of their own.
+    pub(super) fn layers_panel(&mut self, ui: &mut Ui, compact: bool) {
+        let rect = ui.max_rect();
+        if self.doc.is_none() {
+            return;
+        }
+        let locks = rect.top() + BLEND_ROW;
         let top = locks + if compact { 0.0 } else { LOCK_ROW };
-        let blend = Rect::from_x_y_ranges(rect.x_range(), rect.top() + HEADING_HEIGHT..=locks);
+        let blend = Rect::from_x_y_ranges(rect.x_range(), rect.top()..=locks);
         self.blend_row(&mut ui.new_child(UiBuilder::new().max_rect(blend)));
         if !compact {
             let row = Rect::from_x_y_ranges(rect.x_range(), locks..=top).shrink2(vec2(6.0, 1.0));
@@ -1740,7 +1677,7 @@ fn kind_label(layer: &Layer) -> String {
 }
 
 /// A floating block of the side panel.
-fn paint_block(ui: &Ui, rect: Rect) {
+pub(super) fn paint_block(ui: &Ui, rect: Rect) {
     ui.painter().rect(
         rect,
         color::PANEL_RADIUS,
@@ -1750,36 +1687,8 @@ fn paint_block(ui: &Ui, rect: Rect) {
     );
 }
 
-/// Panel heading, 28 px, with a line under it: title on the left (as a
-/// raised tab), `right` aligned on the right.
-fn heading_bar(ui: &mut Ui, title: &str, right: impl FnOnce(&mut Ui)) {
-    let (rect, response) =
-        ui.allocate_exact_size(vec2(ui.available_width(), HEADING_HEIGHT), Sense::hover());
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, title));
-    let galley = ui.painter().layout_no_wrap(
-        title.to_owned(),
-        ui_kit::medium(ui_kit::TEXT_SIZE),
-        color::TEXT,
-    );
-    let tab = Rect::from_min_size(
-        pos2(rect.left() + 4.0, rect.center().y - 11.0),
-        vec2(galley.size().x + 16.0, 22.0),
-    );
-    ui.painter().rect_filled(tab, 6.0, color::RAISED);
-    ui.painter()
-        .galley(tab.center() - galley.size() / 2.0, galley, color::TEXT);
-    ui.painter()
-        .hline(rect.x_range(), rect.bottom() - 0.5, panel_line());
-    let mut child = ui.new_child(
-        UiBuilder::new()
-            .max_rect(rect.shrink2(vec2(6.0, 0.0)))
-            .layout(egui::Layout::right_to_left(egui::Align::Center)),
-    );
-    right(&mut child);
-}
-
 /// Line between the parts of a block.
-fn panel_line() -> UiStroke {
+pub(super) fn panel_line() -> UiStroke {
     UiStroke::new(1.0, color::PANEL_LINE)
 }
 

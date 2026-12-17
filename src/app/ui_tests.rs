@@ -216,6 +216,7 @@ fn tool_switches_keep_the_bar_height() {
 #[test]
 fn floating_panels_never_open_hidden_under_another() {
     let mut h = window_with(Lang::Fr, [1280.0, 720.0], Tool::Brush);
+    float_channels_and_paths(&mut h);
     for action in [
         Action::Automate(actions_panel::Command::Panel),
         Action::Paths,
@@ -361,6 +362,16 @@ fn a_tall_panel_lists_more_layers() {
     assert!(height > 28.0 + 30.0 + 4.0 + 28.0 + 13.0 * 25.0, "{height}");
 }
 
+/// Channels and Paths out of the column: they open floating.
+fn float_channels_and_paths(h: &mut Harness<'static, AtelierApp>) {
+    let dock = &mut h.state_mut().workspace.layout.dock;
+    for g in &mut dock.column {
+        g.tabs.retain(|&p| !matches!(p, Panel::Channels | Panel::Paths));
+        g.active = 0;
+    }
+    h.run_steps(1);
+}
+
 /// Steps in the active document's history.
 fn steps_of(h: &Harness<'static, AtelierApp>) -> usize {
     h.state().doc.as_ref().unwrap().history().0.len()
@@ -378,6 +389,7 @@ fn panels_opened_one_by_one_leave_the_title_bars_in_sight() {
         (Lang::Fr, [1366.0, 768.0], 0),
     ] {
         let mut h = window_with(lang, size, Tool::Brush);
+        float_channels_and_paths(&mut h);
         let panels = [
             (Action::History, "history"),
             (Action::Channels, "channels"),

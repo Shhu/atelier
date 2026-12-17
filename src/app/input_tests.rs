@@ -2042,11 +2042,14 @@ fn photoshop_layer_and_panel_keys() {
     assert_eq!(doc(&h).active, 0);
     type_key(&mut h, Key::Period, Key::Period, Modifiers::ALT);
     assert_eq!(doc(&h).active, 1);
-    let shown = h.state().side_shown();
+    let panel = |h: &Harness<'static, AtelierApp>| {
+        h.state().workspace.layout.dock.is_open(super::dock::Panel::Layers)
+    };
+    let shown = panel(&h);
     type_key(&mut h, Key::F7, Key::F7, Modifiers::NONE);
-    assert_ne!(h.state().side_shown(), shown);
+    assert_ne!(panel(&h), shown);
     type_key(&mut h, Key::F7, Key::F7, Modifiers::NONE);
-    assert_eq!(h.state().side_shown(), shown);
+    assert_eq!(panel(&h), shown);
     let layers = doc(&h).layers.len();
     let all = Modifiers::COMMAND
         .plus(Modifiers::SHIFT)
@@ -2062,7 +2065,7 @@ fn photoshop_layer_and_panel_keys() {
     let rows = h.state().shortcut_rows(&h.ctx);
     assert!(!rows.iter().any(|(_, _, key)| key.contains("F7")));
     type_key(&mut h, Key::F7, Key::F7, Modifiers::NONE);
-    assert_eq!(h.state().side_shown(), shown, "the action played instead");
+    assert_eq!(panel(&h), shown, "the action played instead");
 }
 
 /// Help › Shortcuts lists every key the document's shortcuts answer to,

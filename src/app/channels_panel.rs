@@ -6,13 +6,14 @@
 
 use image::{GrayImage, RgbaImage};
 
-use super::dialogs::{DialogSpec, floating_dialog};
+use super::dock::Panel;
+use super::dock_ui;
 use super::select_menu::{OverlayMask, OverlaySource, OverlayStyle};
 use super::*;
 use egui::{Align2, FontId, Response};
 
 /// Row of the list.
-const ROW: f32 = 40.0;
+const ROW: f32 = 24.0;
 /// Largest side of the thumbnails.
 const THUMB: u32 = 64;
 
@@ -146,10 +147,8 @@ impl AtelierApp {
         })
     }
 
-    pub(super) fn channels_window(&mut self, ctx: &egui::Context) {
-        if !self.channels.open {
-            return;
-        }
+    pub(super) fn channels_panel(&mut self, ui: &mut egui::Ui) {
+        let ctx = &ui.ctx().clone();
         let Some(doc) = &self.doc else { return };
         self.channels.sync(doc);
         self.channel_thumbnails(ctx);
@@ -163,15 +162,10 @@ impl AtelierApp {
         let names: Vec<String> = doc.channels.iter().map(|c| c.name.clone()).collect();
         let has_selection = self.selection.is_some();
         let mut click = None;
-        let pos = dialogs::panel_pos(ctx, "channels");
-        let out = floating_dialog(
-            ctx,
-            DialogSpec {
-                modal: false,
-                footer: false,
-                width: 282.0,
-                ..DialogSpec::new("channels", t!("xchg-channels-title"), pos)
-            },
+        dock_ui::panel_body(
+            ui,
+            Panel::Channels,
+            None,
             |ui| {
                 ui.spacing_mut().item_spacing.y = 2.0;
                 let colors = [
@@ -272,9 +266,6 @@ impl AtelierApp {
                 });
             },
         );
-        if out.cancel {
-            self.channels.open = false;
-        }
         if let Some(c) = click {
             self.channel_click(c);
         }
@@ -609,8 +600,8 @@ fn channel_row(
         painter.rect_filled(rect, 6.0, ui_kit::color::BG3);
     }
     let eye = Rect::from_min_size(
-        pos2(rect.left() + 2.0, rect.center().y - 12.0),
-        Vec2::splat(24.0),
+        pos2(rect.left() + 2.0, rect.center().y - 10.0),
+        Vec2::splat(20.0),
     );
     let eye_response = ui.interact(eye, row.id.with("eye"), Sense::click());
     let (glyph, fg) = if shown {
@@ -625,7 +616,7 @@ fn channel_row(
         FontId::proportional(14.0),
         fg,
     );
-    let frame = Rect::from_min_size(pos2(eye.right() + 4.0, rect.top() + 5.0), vec2(40.0, 30.0));
+    let frame = Rect::from_min_size(pos2(eye.right() + 4.0, rect.top() + 2.0), vec2(27.0, 20.0));
     painter.rect_filled(frame, 3.0, ui_kit::color::THUMB_EMPTY);
     if let Some(tex) = thumb {
         let size = ui.ctx().tex_manager().read().meta(tex).map(|m| m.size);
