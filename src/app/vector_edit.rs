@@ -12,7 +12,7 @@ use crate::vector::path_edit::{self, Axis, CornerKind};
 use crate::vector::{Path as VPath, Pt};
 
 /// Join, with anchors or paths selected by Path or Direct Selection (else
-/// Ctrl+J is Layer via Copy).
+/// Ctrl+J is Layer via Copy, and so is Ctrl+Alt+J).
 pub(super) const SHORTCUT_JOIN: KeyboardShortcut =
     KeyboardShortcut::new(Modifiers::COMMAND, Key::J);
 pub(super) const SHORTCUT_AVERAGE: KeyboardShortcut =
@@ -60,6 +60,9 @@ enum EditDrag {
 /// The commands' last settings, their dialog, the gesture in progress.
 pub(super) struct PathEdit {
     pub dialog: Option<EditDialog>,
+    /// Which commands can run (Reverse, Join, Average, Corners), for a
+    /// path and a selection (their hash).
+    enabled: std::cell::Cell<Option<(u64, [bool; 4])>>,
     axis: Axis,
     kind: CornerKind,
     radius: f32,
@@ -70,6 +73,7 @@ impl Default for PathEdit {
     fn default() -> Self {
         Self {
             dialog: None,
+            enabled: std::cell::Cell::new(None),
             axis: Axis::Both,
             kind: CornerKind::Round,
             radius: 10.0,
@@ -113,22 +117,47 @@ impl AtelierApp {
             .collect()
     }
 
-    /// Whether the command can run now (menus).
+    /// Whether the command can run now (menus, built each frame: known
+    /// again only when the path or the selection changed).
     pub(super) fn path_edit_enabled(&self, command: Command) -> bool {
-        self.target_path()
-            .is_some_and(|(_, path)| self.path_edit_enabled_on(&path, command))
-    }
-
-    fn path_edit_enabled_on(&self, path: &VPath, command: Command) -> bool {
-        match command {
-            Command::Reverse => !path.is_empty(),
-            Command::Join => {
-                let mut copy = path.clone();
-                path_edit::join(&mut copy, &self.vector.anchors, &self.vector.components).is_some()
+        let Some((path, _)) = self.target_path_ref() else {
+            return false;
+        };
+        let key = {
+            use std::hash::{Hash, Hasher};
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            let doc = self.doc.as_ref().map(|d| (d.uid(), d.state_id()));
+            let target = match self.path_target() {
+                Some(PathRef::Work) => (0, 0),
+                Some(PathRef::Saved(i)) => (1, i as u64),
+                Some(PathRef::Layer(id)) => (2, id),
+                None => (3, 0),
+            };
+            (doc, target, &self.vector.anchors, &self.vector.components).hash(&mut h);
+            h.finish()
+        };
+        let states = match self.vector.edit.enabled.get() {
+            Some((k, states)) if k == key => states,
+            _ => {
+                let edited = self.edited_anchors(path);
+                let states = [
+                    !path.is_empty(),
+                    path_edit::can_join(path, &self.vector.anchors, &self.vector.components),
+                    edited.len() >= 2,
+                    edited
+                        .iter()
+                        .any(|&(s, i)| path_edit::corner_widget(&path.subpaths[s], i, 0.0).is_some()),
+                ];
+                self.vector.edit.enabled.set(Some((key, states)));
+                states
             }
-            Command::Average => self.edited_anchors(path).len() >= 2,
-            Command::Corners => !self.selected_corners(path).is_empty(),
-        }
+        };
+        states[match command {
+            Command::Reverse => 0,
+            Command::Join => 1,
+            Command::Average => 2,
+            Command::Corners => 3,
+        }]
     }
 
     pub(super) fn path_edit_command(&mut self, command: Command) {
@@ -313,17 +342,21 @@ impl AtelierApp {
                 self.run(Action::PathEdit(command));
                 return true;
             }
+            // Nothing to average: why, rather than silence (elsewhere,
+            // Ctrl+Alt+J is Layer via Copy, as in the image editors).
+            if pressed && command == Command::Average && self.target_path_ref().is_some() {
+                ctx.input_mut(|i| i.consume_shortcut(&shortcut));
+                self.status_cannot(t!("shp-status-average-nothing"));
+                return true;
+            }
         }
         false
     }
 
     /// The path commands (Layer › Path, the canvas's context menu).
     pub(super) fn path_edit_menu(&self) -> Vec<MenuEntry> {
-        let path = self.target_path().map(|(_, p)| p);
         let item = |label: String, shortcut, command| {
-            let enabled = path
-                .as_ref()
-                .is_some_and(|p| self.path_edit_enabled_on(p, command));
+            let enabled = self.path_edit_enabled(command);
             MenuEntry::Item(label, enabled, shortcut, Action::PathEdit(command))
         };
         vec![
@@ -342,7 +375,7 @@ impl AtelierApp {
     /// Path or Direct Selection.
     pub(super) fn path_edit_context_menu(&self, ui: &mut egui::Ui, action: &mut Option<Action>) {
         if !matches!(self.tool, Tool::PathSelect | Tool::DirectSelect)
-            || self.target_path().is_none()
+            || self.target_path_ref().is_none()
         {
             return;
         }
@@ -513,17 +546,28 @@ impl AtelierApp {
         if self.tool != Tool::DirectSelect || self.vector.edit.drag.is_some() {
             return;
         }
-        let Some((_, path)) = self.target_path() else {
+        let Some((path, off)) = self.target_path_ref() else {
             return;
         };
         let gap = WIDGET_GAP / view.zoom.max(1e-3);
-        for (s, i) in self.selected_corners(&path) {
+        let clip = painter.clip_rect().expand(WIDGET_GAP * 2.0);
+        // Those in view only, in one mesh.
+        let mut mesh = egui::Mesh::default();
+        let accent = ui_kit::color::ACCENT_HOVER;
+        for (s, i) in self.edited_anchors(path) {
+            let a = path.subpaths[s].anchors[i].p + off;
+            if !clip.contains(view.to_screen(pos2(a.x, a.y))) {
+                continue;
+            }
             if let Some((w, _, _)) = path_edit::corner_widget(&path.subpaths[s], i, gap) {
+                let w = w + off;
                 let c = view.to_screen(pos2(w.x, w.y));
-                painter.circle(c, WIDGET_SIZE, Color32::WHITE, line);
-                painter.circle_filled(c, 1.5, ui_kit::color::ACCENT_HOVER);
+                super::vector_tools::mesh_dot(&mut mesh, c, WIDGET_SIZE + 0.5, accent);
+                super::vector_tools::mesh_dot(&mut mesh, c, WIDGET_SIZE - 0.5, Color32::WHITE);
+                super::vector_tools::mesh_dot(&mut mesh, c, 1.5, accent);
             }
         }
+        painter.add(egui::Shape::mesh(mesh));
     }
 }
 

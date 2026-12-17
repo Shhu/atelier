@@ -392,6 +392,8 @@ impl AtelierApp {
     /// follows the artboards.
     pub(super) fn artboards_after_move(&mut self, ids: &[u64]) {
         let Some(doc) = &mut self.doc else { return };
+        // Shapes moved where more of them shows: rendered again.
+        doc.refresh_shapes(Some(ids));
         if !doc.has_artboards() {
             return;
         }

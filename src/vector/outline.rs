@@ -104,7 +104,7 @@ struct Set {
     bounds: Option<[f64; 4]>,
 }
 
-/// Points taken by the overlays of [`area`] so far (tests: the work done).
+// Points taken by the overlays of `area` so far (tests: the work done).
 #[cfg(test)]
 thread_local! {
     static OVERLAID: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };

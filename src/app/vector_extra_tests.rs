@@ -574,3 +574,57 @@ fn figure_capture() {
     let image = h.render().expect("render");
     image.save(&out).expect("writing the capture");
 }
+
+#[test]
+fn ctrl_alt_j_says_why_or_copies_the_layer() {
+    // ux M2: with nothing to average, Ctrl+Alt+J did nothing, silently.
+    let path = VPath {
+        subpaths: vec![open_line(&[(10.0, 10.0), (50.0, 30.0), (90.0, 50.0)])],
+    };
+    let mut h = with_work_path(Tool::DirectSelect, path);
+    h.state_mut().vector.anchors = vec![(0, 1)];
+    h.key_press_modifiers(Modifiers::COMMAND | Modifiers::ALT, Key::J);
+    h.run_steps(2);
+    assert!(h.state().vector.edit.dialog.is_none());
+    assert_eq!(h.state().status, t!("shp-status-average-nothing"));
+    assert_eq!(doc(&h).layers.len(), 1);
+    // Another tool: Layer via Copy, the image editors' Ctrl+Alt+J.
+    h.state_mut().set_tool(Tool::Brush);
+    h.run_steps(2);
+    h.key_press_modifiers(Modifiers::COMMAND | Modifiers::ALT, Key::J);
+    h.run_steps(2);
+    assert_eq!(doc(&h).layers.len(), 2);
+}
+
+#[test]
+fn a_large_path_all_selected_stays_cheap_to_show() {
+    // geom C3, react #6: 50k anchors all selected took 650 ms a frame
+    // (the menus' Join check, a search of the selection per anchor, one
+    // shape per anchor).
+    let n = 40_000;
+    let ring = |r: f32| {
+        SubPath::polygon((0..n).map(move |i| {
+            let a = i as f32 / n as f32 * std::f32::consts::TAU;
+            pt(100.0 + r * a.cos(), 50.0 + r * a.sin())
+        }))
+    };
+    let mut h = with_work_path(Tool::DirectSelect, VPath { subpaths: vec![ring(40.0)] });
+    let frame = |h: &mut Harness<'static, AtelierApp>| {
+        let t = std::time::Instant::now();
+        for _ in 0..3 {
+            h.step();
+        }
+        let shapes = h.output().shapes.len();
+        (t.elapsed().as_secs_f64() / 3.0, shapes)
+    };
+    frame(&mut h);
+    let (none, few) = frame(&mut h);
+    h.state_mut().vector.anchors = (0..n).map(|i| (0, i)).collect();
+    frame(&mut h);
+    let (all, shapes) = frame(&mut h);
+    assert!(shapes < few + 50, "{shapes} shapes, {few} without a selection");
+    assert!(all < none * 15.0 + 0.05, "{all} s a frame, {none} s without a selection");
+    // The commands' states: known (Join of a closed path: no).
+    assert!(!h.state().path_edit_enabled(Command::Join));
+    assert!(h.state().path_edit_enabled(Command::Average));
+}
