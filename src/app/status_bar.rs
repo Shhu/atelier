@@ -82,6 +82,14 @@ impl AtelierApp {
         let text = |ui: &mut egui::Ui, s: String, font: egui::FontId, color: Color32| {
             ui.label(egui::RichText::new(s).font(font).color(color));
         };
+        // A message too long for the bar ends with "…" and shows whole on
+        // hover.
+        let message_text = |ui: &mut egui::Ui, s: String, color: Color32| {
+            let rich = egui::RichText::new(s)
+                .font(egui::FontId::proportional(11.0))
+                .color(color);
+            ui.add(egui::Label::new(rich).truncate());
+        };
         let muted = ui_kit::color::MUTED;
         let message = (alpha > 0.0 && !self.status.is_empty()).then(|| {
             if error {
@@ -106,7 +114,7 @@ impl AtelierApp {
                         open = keys::shortcut(ui.ctx(), &SHORTCUT_OPEN)
                     );
                     let (s, color) = message.unwrap_or((welcome, muted));
-                    text(ui, s, egui::FontId::proportional(11.0), color);
+                    message_text(ui, s, color);
                 });
             });
             return;
@@ -156,7 +164,7 @@ impl AtelierApp {
                     }
                 }
                 if let Some((s, color)) = message {
-                    text(ui, s, egui::FontId::proportional(11.0), color);
+                    message_text(ui, s, color);
                     return;
                 }
                 // As many hints as fit, whole.

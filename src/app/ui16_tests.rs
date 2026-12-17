@@ -277,3 +277,22 @@ fn camera_raw_fits_its_dialog() {
         assert!(hidden < 0.5, "{w}×{hgt}: {hidden} px of the body out of sight");
     }
 }
+
+// ---- Status bar --------------------------------------------------------------
+
+/// A message too long for the status bar ends within the window (cut with
+/// "…", whole on hover) rather than running past its edge.
+#[test]
+fn a_long_status_message_ends_in_the_window() {
+    let long = "Could not save \u{201c}spring-poster-final-final-version-2.png\u{201d}: the disk is full or the folder is write-protected; try another place, or free some room on the disk, close the other applications writing to it and save the document again";
+    for doc in [true, false] {
+        let mut h = app(1024.0, 640.0);
+        if !doc {
+            h.state_mut().doc = None;
+        }
+        h.state_mut().status.set(long);
+        h.run_steps(3);
+        let r = h.get_by_label(long).rect();
+        assert!(r.right() <= 1024.0, "with a document: {doc}, ends at {}", r.right());
+    }
+}
