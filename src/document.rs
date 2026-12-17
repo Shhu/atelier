@@ -37,6 +37,7 @@ mod psd;
 mod quick_mask;
 pub mod recovery;
 mod shared_composite;
+mod svg_open;
 mod smart;
 mod styles_jobs;
 mod transform;
@@ -63,6 +64,7 @@ pub use masks::{Mask, NewMask, set_display_level};
 pub(crate) use masks::TEST_BIG_FEATHERS;
 pub use native::is_native;
 pub use pdf_open::PdfImport;
+pub use svg_open::SvgImport;
 pub use native::{adjustment_from_json, adjustment_to_json};
 pub use psd::is_psd;
 pub use shared_composite::{forget_shared_composite, note_painted};
@@ -1109,6 +1111,9 @@ impl Document {
         }
         if crate::pdf::is_pdf(path) {
             return Self::open_pdf(path, memory);
+        }
+        if crate::svg::is_svg(path) {
+            return Self::open_svg(path, memory);
         }
         if crate::camera_raw::raw::is_raw(path) {
             let (image, preview_only) =

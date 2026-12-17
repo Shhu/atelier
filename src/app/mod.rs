@@ -62,6 +62,8 @@ mod object_select;
 mod options_bar;
 mod patterns_ui;
 mod pdf_import;
+mod svg_export;
+mod svg_import;
 #[cfg(test)]
 mod paint_tests;
 #[cfg(test)]
@@ -889,6 +891,8 @@ enum Action {
     /// Reverse Path Direction, Join, Average, Corners on the selected
     /// anchors or paths.
     PathEdit(vector_edit::Command),
+    /// File › Export › Export As SVG…
+    ExportSvg,
 }
 
 /// Work to run on the app once something it waits for is done.
@@ -1090,6 +1094,12 @@ pub struct AtelierApp {
     /// Import PDF: a PDF or Illustrator file being read, its window, a
     /// page being rendered.
     pdf_import: pdf_import::PdfImports,
+    /// Rasterize SVG: an SVG file being read, its window, a drawing being
+    /// rendered.
+    svg_import: svg_import::SvgImports,
+    /// File › Export › Export As SVG: its SVG Options window, the last
+    /// options.
+    svg_export: svg_export::SvgExport,
     /// Filter › Liquify: its workspace, the result being computed.
     liquify: liquify_ui::LiquifyState,
     /// Histograms of the active layer, for levels and curves: (layer, revision).
@@ -1758,6 +1768,8 @@ impl AtelierApp {
             filters: Default::default(),
             camera_raw: Default::default(),
             pdf_import: Default::default(),
+            svg_import: Default::default(),
+            svg_export: Default::default(),
             liquify: Default::default(),
             preview_shown: None,
             histogram: None,
@@ -2977,6 +2989,7 @@ impl AtelierApp {
             Action::Automate(command) => self.automate_command(command),
             Action::NewDocument => self.new_document(),
             Action::Artboard(command) => self.artboard_command(command),
+            Action::ExportSvg => self.export_svg(),
             Action::Color(command) => self.color_command(command),
             Action::Workspace(command) => self.workspace_command(command),
             Action::PathEdit(command) => self.path_edit_command(command),
@@ -3147,6 +3160,8 @@ impl AtelierApp {
             || self.filters.busy()
             || self.camera_raw.busy()
             || self.pdf_import.busy()
+            || self.svg_import.busy()
+            || self.svg_export.dialog.is_some()
             || self.liquify.busy()
             || self.smart.busy()
             || self.smart.link_save.is_some()
@@ -4593,6 +4608,8 @@ impl AtelierApp {
         self.filter_window(&ctx);
         self.camera_raw_window(&ctx);
         self.pdf_import_window(&ctx);
+        self.svg_import_window(&ctx);
+        self.svg_export_window(&ctx);
         self.smart_windows(&ctx);
         self.liquify_window(&ctx);
         self.transform_window(&ctx);

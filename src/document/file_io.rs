@@ -558,6 +558,9 @@ pub fn file_size(path: &Path) -> Option<(u32, u32)> {
     } else if crate::pdf::is_pdf(path) {
         let file = crate::pdf::PdfFile::read(path, &mut Budget::new()).ok()?;
         Some(super::PdfImport::default_for(&file, path)?.size)
+    } else if crate::svg::is_svg(path) {
+        let source = crate::svg::Source::read(path, &mut Budget::new()).ok()?;
+        Some(super::SvgImport::default_for(&source).size)
     } else {
         image_size(path)
     }
@@ -586,6 +589,12 @@ fn thumbnail_unguarded(path: &Path, width: u32, height: u32) -> Option<RgbaImage
         let k = (f64::from(width) / w).min(f64::from(height) / h);
         let size = ((w * k).round().max(1.0) as u32, (h * k).round().max(1.0) as u32);
         return source.render(size, crate::pdf::Look::default(), None, None);
+    } else if crate::svg::is_svg(path) {
+        let source = crate::svg::Source::read(path, budget).ok()?;
+        let (w, h) = source.size();
+        let k = (f64::from(width) / w).min(f64::from(height) / h);
+        let size = ((w * k).round().max(1.0) as u32, (h * k).round().max(1.0) as u32);
+        return source.render(size, true, None, None);
     } else {
         read_image(path, budget).ok()?.image
     };

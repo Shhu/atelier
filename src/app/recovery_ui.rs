@@ -259,6 +259,7 @@ impl AtelierApp {
         self.liquify.applying()
             || self.camera_raw.working()
             || self.pdf_import.working()
+            || self.svg_import.working()
             || self.retouch.busy()
             || self.filters.working()
             || self.artboards.exporting()

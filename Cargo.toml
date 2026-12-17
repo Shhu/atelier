@@ -53,6 +53,13 @@ rayon = "1.12"
 # vectors, rendered in pure Rust (with its substitutes for the 14 standard
 # PDF fonts and Adobe's CMaps).
 hayro = "0.10.0"
+# SVG files (.svg, .svgz): opened and placed as vectors, rendered in pure
+# Rust. No font database of its own: text uses the fonts the type layers
+# use (cosmic-text's), each glyph's coverage checked through skrifa (both
+# already built for it, the latter through usvg).
+resvg = { version = "0.51.0", default-features = false, features = ["text", "raster-images"] }
+usvg = { version = "0.51.0", default-features = false, features = ["text"] }
+skrifa = "0.50"
 
 # The monitor's profile, published by the desktop on the X root window.
 [target.'cfg(target_os = "linux")'.dependencies]

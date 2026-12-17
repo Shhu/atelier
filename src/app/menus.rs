@@ -84,6 +84,12 @@ impl AtelierApp {
                                 Some(&SHORTCUT_EXPORT_AS),
                                 Action::ExportAs,
                             ),
+                            Item(
+                                t!("svg-export-menu"),
+                                has_doc,
+                                None,
+                                Action::ExportSvg,
+                            ),
                             Separator,
                             Item(
                                 t!("artboard-menu-to-files"),
