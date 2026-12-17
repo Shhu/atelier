@@ -700,10 +700,9 @@ impl AtelierApp {
                 self.end_layer_preview();
             }
             Some(Err(())) => {
-                let a = self.image_trace.applying.take().expect("applying");
+                self.image_trace.applying = None;
                 self.end_layer_preview();
                 self.status_cannot(t!("trc-failed"));
-                drop(a);
             }
             None => {
                 let Some(p) = &a.pending else {

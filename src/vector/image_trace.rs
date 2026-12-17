@@ -271,10 +271,9 @@ impl Traced {
                         let a = *a as f32 / 255.0;
                         let below = px[3] as f32 / 255.0;
                         let alpha = a + below * (1.0 - a);
-                        for i in 0..3 {
-                            let v = (c.color[i] as f32 * a + px[i] as f32 * below * (1.0 - a))
-                                / alpha;
-                            px[i] = v.round() as u8;
+                        for (v, &c) in px[..3].iter_mut().zip(&c.color) {
+                            let mixed = (c as f32 * a + *v as f32 * below * (1.0 - a)) / alpha;
+                            *v = mixed.round() as u8;
                         }
                         px[3] = (alpha * 255.0).round() as u8;
                     }
