@@ -1221,6 +1221,10 @@ fn palette_footer(ui: &mut egui::Ui, why: Option<&str>) {
 }
 
 #[cfg(test)]
+#[path = "ui16_tests.rs"]
+mod ui16_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use egui_kittest::Harness;

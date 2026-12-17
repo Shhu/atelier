@@ -1,0 +1,279 @@
+//! Widgets, dialogs and texts: keyboard focus, hit targets, clipped
+//! previews, status messages, tool groups.
+
+use crate::app::*;
+use egui::accesskit::Role;
+use egui_kittest::Harness;
+use egui_kittest::kittest::{NodeT as _, Queryable as _, by};
+use crate::vector::{Bounds, Live, Paint, Shape, ShapeKind, ShapeStroke, pt};
+
+type H = Harness<'static, AtelierApp>;
+
+fn shapes_doc() -> Document {
+    let mut doc = Document::new(
+        image::RgbaImage::from_pixel(420, 560, image::Rgba([244, 241, 234, 255])),
+        None,
+    );
+    let image = image::RgbaImage::from_pixel(90, 30, image::Rgba([255, 120, 40, 255]));
+    doc.add_layer("Cloud".into(), image, (40, 60));
+    for (x, color) in [(20.0, [220, 0, 0]), (150.0, [0, 0, 220])] {
+        let live = Live::new(ShapeKind::Rectangle, Bounds::of(pt(x, 40.0), pt(x + 40.0, 80.0)));
+        let stroke = ShapeStroke { paint: Paint::Color([0, 0, 0]), width: 4.0, ..Default::default() };
+        doc.add_shape_layer("Rect".into(), "Rect", Shape::live(live, Paint::Color(color), stroke));
+    }
+    doc
+}
+
+fn builder(w: f32, h: f32) -> egui_kittest::HarnessBuilder<AtelierApp> {
+    Harness::builder().with_size([w, h])
+}
+
+fn start(b: egui_kittest::HarnessBuilder<AtelierApp>, lang: Lang) -> H {
+    i18n::set_lang(lang);
+    let mut h = b.build_eframe(|cc| {
+        let mut app = AtelierApp::new(cc, None);
+        app.doc = Some(shapes_doc());
+        app
+    });
+    h.run_steps(4);
+    h
+}
+
+fn app(w: f32, h: f32) -> H {
+    start(builder(w, h), Lang::En)
+}
+
+/// The pixel layer active ("Cloud").
+fn on_pixels(h: &mut H) {
+    let app = h.state_mut();
+    let doc = app.doc.as_mut().unwrap();
+    doc.active = 1;
+    app.layer_set = vec![doc.layers[1].id];
+    h.run_steps(2);
+}
+
+/// Both shape layers selected.
+fn on_shapes(h: &mut H) {
+    let app = h.state_mut();
+    let doc = app.doc.as_mut().unwrap();
+    doc.active = 3;
+    app.layer_set = doc.layers[2..].iter().map(|l| l.id).collect();
+    h.run_steps(2);
+}
+
+// ---- Captures (FR, offscreen) --------------------------------------------
+
+fn wait_until(h: &mut H, done: impl Fn(&AtelierApp) -> bool) {
+    for _ in 0..400 {
+        h.step();
+        if done(h.state()) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(25));
+    }
+    h.run_steps(6);
+}
+
+/// `UI16_SHOTS=dir cargo test ui16_shots -- --ignored`
+#[test]
+#[ignore = "needs a graphics renderer"]
+fn ui16_shots() {
+    let dir = std::env::var("UI16_SHOTS").unwrap_or_else(|_| ".".into());
+    let only = std::env::var("UI16_ONLY").ok();
+    type Setup = Box<dyn Fn(&mut H)>;
+    let act = |a: fn() -> Action| -> Setup { Box::new(move |h: &mut H| h.state_mut().run(a())) };
+    let tabs = |a: fn() -> Action, n: usize| -> Setup {
+        Box::new(move |h: &mut H| {
+            h.state_mut().run(a());
+            h.run_steps(4);
+            for _ in 0..n {
+                h.key_press(egui::Key::Tab);
+                h.run_steps(3);
+            }
+        })
+    };
+    let pixels = |a: fn() -> Action, ready: fn(&AtelierApp) -> bool| -> Setup {
+        Box::new(move |h: &mut H| {
+            on_pixels(h);
+            h.state_mut().run(a());
+            wait_until(h, ready);
+        })
+    };
+    let shapes = |a: fn() -> Action| -> Setup {
+        Box::new(move |h: &mut H| {
+            on_shapes(h);
+            h.state_mut().run(a());
+        })
+    };
+    let tool = |t: fn() -> Tool| -> Setup {
+        Box::new(move |h: &mut H| {
+            h.state_mut().set_tool(t());
+            h.run_steps(2);
+            h.hover_at(pos2(500.0, 400.0));
+        })
+    };
+    use vector_tools::ShapeTool;
+    let list: Vec<(&str, f32, f32, Setup)> = vec![
+        ("workspace", 1280.0, 720.0, Box::new(|_: &mut H| {})),
+        ("focus-image-size-tab2", 1280.0, 720.0, tabs(|| Action::ImageSize, 2)),
+        ("focus-layer-style-tab3", 1280.0, 720.0, tabs(|| Action::LayerStyle(None), 3)),
+        ("focus-canvas-size-tab5", 1280.0, 720.0, tabs(|| Action::CanvasSize, 5)),
+        ("focus-new-document-tab3", 1280.0, 720.0, tabs(|| Action::NewDocument, 3)),
+        ("focus-offset-path-tab2", 1280.0, 720.0, Box::new(|h: &mut H| {
+            on_shapes(h);
+            h.state_mut().run(Action::VectorOps(vector_ops::Command::OffsetPath));
+            h.run_steps(4);
+            for _ in 0..2 {
+                h.key_press(egui::Key::Tab);
+                h.run_steps(3);
+            }
+        })),
+        ("wave-focus", 1280.0, 720.0, pixels(|| Action::Filter(FilterKind::Wave), |_| true)),
+        ("layer-style-opacity", 1280.0, 720.0, act(|| Action::LayerStyle(None))),
+        ("liquify-1280x720", 1280.0, 720.0, pixels(|| Action::Liquify, |_| true)),
+        ("liquify-1024x560", 1024.0, 560.0, pixels(|| Action::Liquify, |_| true)),
+        ("camera-raw-1280x720", 1280.0, 720.0, pixels(|| Action::CameraRawFilter, |a| a.camera_raw.open())),
+        ("camera-raw-1024x560", 1024.0, 560.0, pixels(|| Action::CameraRawFilter, |a| a.camera_raw.open())),
+        ("status-long-1024", 1024.0, 640.0, Box::new(|h: &mut H| {
+            h.state_mut().status.set(
+                "Impossible d'enregistrer « affiche-printemps-version-finale-définitive-2.png » : le disque est plein ou le dossier est protégé en écriture ; essayez un autre emplacement",
+            );
+        })),
+        ("export-as", 1280.0, 720.0, Box::new(|h: &mut H| {
+            h.state_mut().capture_automate("export-as");
+            for _ in 0..100 {
+                h.step();
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+        })),
+        ("image-trace", 1280.0, 720.0, pixels(|| Action::ImageTrace, |_| true)),
+        ("vop-grid", 1280.0, 720.0, shapes(|| Action::VectorOps(vector_ops::Command::Grid))),
+        ("vop-mirror", 1280.0, 720.0, shapes(|| Action::VectorOps(vector_ops::Command::Mirror))),
+        ("tool-star", 1280.0, 720.0, tool(|| Tool::Shape(ShapeTool::Star))),
+        ("tool-arc", 1280.0, 720.0, tool(|| Tool::Shape(ShapeTool::Arc))),
+        ("tool-rectgrid", 1280.0, 720.0, tool(|| Tool::Shape(ShapeTool::RectGrid))),
+        ("tool-polargrid", 1280.0, 720.0, tool(|| Tool::Shape(ShapeTool::PolarGrid))),
+    ];
+    for (name, w, hgt, setup) in list {
+        if only.as_ref().is_some_and(|o| !name.contains(o.as_str())) {
+            continue;
+        }
+        let mut h = start(builder(w, hgt).wgpu(), Lang::Fr);
+        setup(&mut h);
+        h.run_steps(6);
+        h.render().expect("a renderer").save(format!("{dir}/{name}.png")).expect("written");
+        eprintln!("captured {name}");
+    }
+    i18n::set_lang(Lang::En);
+}
+
+// ---- Dialog slider fields --------------------------------------------------
+
+fn nodes_with_role(h: &H, role: Role) -> Vec<egui::Rect> {
+    h.query_all(by().predicate(move |n| n.role() == role))
+        .map(|n| n.rect())
+        .collect()
+}
+
+/// Clicks at `pos` (press and release, real pointer events).
+fn click_at(h: &mut H, pos: egui::Pos2) {
+    h.drag_at(pos);
+    h.run_steps(1);
+    h.drop_at(pos);
+    h.run_steps(2);
+}
+
+fn focused_rect(h: &H) -> Option<egui::Rect> {
+    let id = h.ctx.memory(|m| m.focused())?;
+    h.ctx.read_response(id).map(|r| r.rect)
+}
+
+/// The value field of a dialog's slider takes the clicks over its whole
+/// frame, not only over its digits ("5" was a 6.6 px target).
+#[test]
+fn slider_value_fields_take_clicks_over_their_frame() {
+    let wave = || {
+        let mut h = app(1280.0, 720.0);
+        on_pixels(&mut h);
+        h.state_mut().run(Action::Filter(FilterKind::Wave));
+        h.run_steps(4);
+        h
+    };
+    let h = wave();
+    let fields = nodes_with_role(&h, Role::SpinButton);
+    assert!(fields.len() >= 4, "the Wave fields: {fields:?}");
+    for r in &fields {
+        assert!(r.width() >= 28.0 && r.height() >= 22.0, "a field's target: {r:?}");
+    }
+    // A click on the left of the last field, far from its digits, edits
+    // it; so does one on its unit.
+    let r = *fields.last().unwrap();
+    for at in [egui::pos2(r.left() + 3.0, r.center().y), egui::pos2(r.right() + 10.0, r.center().y)] {
+        let mut h = wave();
+        click_at(&mut h, at);
+        let focused = focused_rect(&h).expect("the field took the keyboard");
+        assert_eq!(focused.center().y, r.center().y, "{focused:?} for {at:?}");
+    }
+}
+
+// ---- Workspaces in a dialog --------------------------------------------------
+
+fn wheel_down(h: &mut H, at: egui::Pos2) {
+    h.hover_at(at);
+    h.run_steps(1);
+    h.event(egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        delta: vec2(0.0, -400.0),
+        phase: egui::TouchPhase::Move,
+        modifiers: Modifiers::NONE,
+    });
+    h.run_steps(30);
+}
+
+/// Liquify opens with its whole preview in sight (the body was sized on
+/// the window rather than on the room dialogs have, and scrolled), and its
+/// last tool can be scrolled to on a low window.
+#[test]
+fn liquify_fits_its_dialog() {
+    for (w, hgt) in [(1280.0, 720.0), (1024.0, 560.0)] {
+        let mut h = app(w, hgt);
+        on_pixels(&mut h);
+        h.state_mut().run(Action::Liquify);
+        h.run_steps(6);
+        let hidden = dialogs::hidden_body(&h.ctx, "liquify");
+        assert!(hidden < 0.5, "{w}×{hgt}: {hidden} px of the body out of sight");
+        let body = dialogs::dialog_bounds(&h.ctx);
+        let zoom = |h: &H| {
+            h.query_all(by().label(&t!("tool-zoom")))
+                .map(|n| n.rect())
+                .find(|r| r.left() > 38.0)
+                .expect("Liquify's Zoom tool")
+        };
+        let first = zoom(&h);
+        if first.bottom() > body.bottom() - 64.0 {
+            wheel_down(&mut h, first.center() - vec2(0.0, 200.0));
+            let scrolled = zoom(&h);
+            assert!(scrolled.bottom() < body.bottom() - 64.0, "{w}×{hgt}: Zoom at {scrolled:?}");
+        }
+    }
+}
+
+/// Camera Raw: no second scroll bar beside its settings' own.
+#[test]
+fn camera_raw_fits_its_dialog() {
+    for (w, hgt) in [(1280.0, 720.0), (1024.0, 560.0)] {
+        let mut h = app(w, hgt);
+        on_pixels(&mut h);
+        h.state_mut().run(Action::CameraRawFilter);
+        for _ in 0..400 {
+            h.step();
+            if h.state().camera_raw.open() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        h.run_steps(6);
+        let hidden = dialogs::hidden_body(&h.ctx, "camera_raw");
+        assert!(hidden < 0.5, "{w}×{hgt}: {hidden} px of the body out of sight");
+    }
+}

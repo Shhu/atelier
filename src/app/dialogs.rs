@@ -1442,7 +1442,7 @@ pub(super) fn floating_dialog(
         } else {
             // A body that scrolls shows it (its last lines aren't just cut).
             ui.spacing_mut().scroll.dormant_handle_opacity = 0.6;
-            egui::ScrollArea::vertical()
+            let _scrolled = egui::ScrollArea::vertical()
                 .max_height(body_max)
                 .auto_shrink([false, true])
                 .show(ui, |ui| {
@@ -1458,6 +1458,12 @@ pub(super) fn floating_dialog(
                             body(ui);
                         });
                 });
+            // How much of the body is out of sight (scrolls), for tests.
+            #[cfg(test)]
+            ui.ctx().data_mut(|d| {
+                let hidden = _scrolled.content_size.y - _scrolled.inner_rect.height();
+                d.insert_temp(id.with("hidden-body"), hidden);
+            });
         }
 
         // Footer.
@@ -1607,17 +1613,19 @@ pub(super) fn floating_dialog(
     out
 }
 
-/// Height of a dialog's body when it takes all the window's (a workspace),
-/// its margins aside.
-pub(super) fn dialog_body_height(ctx: &egui::Context) -> f32 {
-    let screen = ctx.content_rect().shrink(DIALOG_MARGIN);
-    (screen.height() - DIALOG_HEADER - DIALOG_FOOTER - 18.0 - 34.0).max(0.0)
-}
-
-/// Height of a dialog's body before it has to scroll, its margins aside.
+/// Height of a dialog's body before it has to scroll, its margins aside:
+/// all a workspace (Liquify, Camera Raw) takes, so that it never scrolls.
 pub(super) fn dialog_body_room(ctx: &egui::Context) -> f32 {
     let screen = dialog_bounds(ctx);
     (screen.height() - DIALOG_HEADER - DIALOG_FOOTER - 18.0 - 34.0).max(0.0)
+}
+
+/// How much of the body of dialog `id` was out of sight (it scrolled) at
+/// the last frame.
+#[cfg(test)]
+pub(super) fn hidden_body(ctx: &egui::Context, id: &str) -> f32 {
+    ctx.data(|d| d.get_temp(egui::Id::new(id).with("hidden-body")))
+        .unwrap_or(0.0)
 }
 
 /// Room kept around dialogs, within the window.
@@ -2163,6 +2171,8 @@ fn value_field(
 ) {
     let painter = ui.painter().clone();
     let frame = painter.add(egui::Shape::Noop);
+    // A click on the frame beside the value (on its unit) edits it too.
+    let around = ui.interact(rect, ui.id().with(("value-frame", name)), Sense::click());
     let unit_w = if unit.is_empty() {
         0.0
     } else {
@@ -2180,21 +2190,18 @@ fn value_field(
         rect.min + vec2(6.0, 1.0),
         rect.max - vec2(8.0 + unit_w, 1.0),
     );
-    let layout = if centered {
-        egui::Layout::centered_and_justified(egui::Direction::LeftToRight)
+    // The value ends against the unit (or is centered for a pair), and
+    // the whole field takes the clicks, not only its digits.
+    let align = if centered {
+        egui::Align::Center
     } else {
-        egui::Layout::right_to_left(egui::Align::Center)
+        egui::Align::Max
     };
+    let layout = egui::Layout::right_to_left(egui::Align::Center).with_main_align(align);
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(value_rect).layout(layout));
-    // As wide as its text: the value ends against the unit.
-    child.spacing_mut().interact_size.x = 0.0;
+    ui_kit::frameless(&mut child);
+    child.spacing_mut().interact_size = value_rect.size();
     child.spacing_mut().button_padding.x = 0.0;
-    let w = &mut child.visuals_mut().widgets;
-    for state in [&mut w.inactive, &mut w.hovered, &mut w.active, &mut w.open] {
-        state.bg_fill = Color32::TRANSPARENT;
-        state.weak_bg_fill = Color32::TRANSPARENT;
-        state.bg_stroke = UiStroke::NONE;
-    }
     let response = child.add(
         ui_kit::bounded_drag(value, range)
             .speed(if decimals > 0 { 0.1 } else { 0.5 })
@@ -2215,11 +2222,14 @@ fn value_field(
             }),
     );
     ui_kit::claim_first_field(&child, response.id);
+    if around.clicked() {
+        response.request_focus();
+    }
     ui.ctx()
         .accesskit_node_builder(response.id, |node| node.set_label(name));
     let border = if response.has_focus() {
         color::ACCENT
-    } else if response.hovered() {
+    } else if response.hovered() || around.hovered() {
         color::LINE_HOVER
     } else {
         color::LINE

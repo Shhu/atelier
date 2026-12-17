@@ -12,7 +12,7 @@ use image::RgbaImage;
 
 use super::actions_panel::Stopped;
 use super::dialogs::{
-    DialogSpec, Steps, Track, dialog_body_height, floating_dialog, gap_between_blocks, slider_row,
+    DialogSpec, Steps, Track, dialog_body_room, floating_dialog, gap_between_blocks, slider_row,
     slider_row_steps,
 };
 use super::filters_ui::active_target;
@@ -822,10 +822,16 @@ impl AtelierApp {
                 ..DialogSpec::new("liquify", t!("liquify-title"), screen.center())
             },
             |ui| {
-                let height = dialog_body_height(ctx);
+                let height = dialog_body_room(ctx);
                 ui.horizontal_top(|ui| {
                     ui.spacing_mut().item_spacing = vec2(12.0, 4.0);
-                    tool_column(ui, &mut settings);
+                    // Scroll bars beside what they scroll, not over it
+                    // (the tools on a low window, the options).
+                    ui.spacing_mut().scroll = egui::style::ScrollStyle::solid();
+                    egui::ScrollArea::vertical()
+                        .id_salt("liquify_tools")
+                        .max_height(height)
+                        .show(ui, |ui| tool_column(ui, &mut settings));
                     let width = (ui.available_width() - OPTIONS_WIDTH - 12.0).max(120.0);
                     canvas(ui, &mut ws, &settings, vec2(width, height));
                     egui::ScrollArea::vertical()
@@ -834,7 +840,7 @@ impl AtelierApp {
                         .auto_shrink([false, true])
                         .show(ui, |ui| {
                             ui.vertical(|ui| {
-                                ui.set_width(OPTIONS_WIDTH);
+                                ui.set_width(ui.available_width());
                                 request = options(ui, &mut settings, has_last);
                             });
                         });

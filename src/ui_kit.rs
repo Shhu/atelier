@@ -955,7 +955,7 @@ pub fn text_field(
 }
 
 /// Widgets without their own background or border, inside a field frame.
-fn frameless(ui: &mut Ui) {
+pub fn frameless(ui: &mut Ui) {
     let w = &mut ui.visuals_mut().widgets;
     for state in [&mut w.inactive, &mut w.hovered, &mut w.active, &mut w.open] {
         state.bg_fill = Color32::TRANSPARENT;
