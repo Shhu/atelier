@@ -327,7 +327,7 @@ impl AtelierApp {
         let in_use = self.model_in_use(model);
         let mut action = None;
         egui::Frame::new()
-            .fill(color::BG1)
+            .fill(color::BG0)
             .stroke(UiStroke::new(1.0, color::LINE))
             .corner_radius(8)
             .inner_margin(egui::Margin::same(12))

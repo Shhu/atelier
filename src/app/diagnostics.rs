@@ -1297,7 +1297,7 @@ fn cards(snap: &Snapshot) -> Vec<Card> {
 
 fn card(ui: &mut egui::Ui, width: f32, c: &Card) {
     let shown = egui::Frame::new()
-        .fill(color::BG1)
+        .fill(color::BG0)
         .stroke(UiStroke::new(1.0, color::LINE))
         .corner_radius(8)
         .inner_margin(12)

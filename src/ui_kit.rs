@@ -22,7 +22,8 @@ pub mod color {
     pub const GROUND: Color32 = Color32::from_rgb(0x0b, 0x0c, 0x0f);
     /// Input fields, wells, the canvas area.
     pub const BG0: Color32 = Color32::from_rgb(0x0f, 0x11, 0x15);
-    /// Tool rail and options bar (floating panels), keyboard keys.
+    /// Tool rail and options bar (floating panels), keyboard keys. The
+    /// same as BG2: a well in a window is painted with BG0.
     pub const BG1: Color32 = Color32::from_rgb(0x14, 0x16, 0x1b);
     /// Side panel, dialogs, menus (floating panels).
     pub const BG2: Color32 = Color32::from_rgb(0x14, 0x16, 0x1b);
@@ -60,10 +61,11 @@ pub mod color {
     pub const TEXT: Color32 = Color32::from_rgb(0xe9, 0xeb, 0xef);
     /// Secondary text, idle icons.
     pub const MUTED: Color32 = Color32::from_rgb(0xa3, 0xaa, 0xb5);
-    /// Field labels, hints, section titles (4.5:1 on BG3).
-    pub const LABEL: Color32 = Color32::from_rgb(0x8e, 0x95, 0xa1);
-    /// Disabled icons, hidden layers.
-    pub const DISABLED: Color32 = Color32::from_rgb(0x6f, 0x76, 0x82);
+    /// Field labels, hints, section titles (4.5:1 on hovered buttons and
+    /// selected rows).
+    pub const LABEL: Color32 = Color32::from_rgb(0x97, 0x9e, 0xaa);
+    /// Disabled text and icons, hidden layers (4.5:1 on the panels).
+    pub const DISABLED: Color32 = Color32::from_rgb(0x80, 0x87, 0x93);
     /// Accent: the active tool, selection, filled part of sliders, focus,
     /// primary button.
     pub const ACCENT: Color32 = Color32::from_rgb(0x8f, 0xa2, 0xff);
@@ -74,8 +76,8 @@ pub mod color {
     /// Selected state background (the selected layer, a chosen row).
     pub const ACCENT_SOFT: Color32 = Color32::from_rgb(0x26, 0x30, 0x4a);
     /// Selected text and chosen list items: the accent, dark enough for
-    /// light text over it.
-    pub const SELECTION: Color32 = Color32::from_rgb(0x3a, 0x48, 0x86);
+    /// light and secondary text over it (4.5:1).
+    pub const SELECTION: Color32 = Color32::from_rgb(0x2f, 0x3a, 0x6c);
     /// Selected state text, links.
     pub const ACCENT_TEXT: Color32 = Color32::from_rgb(0xae, 0xb9, 0xff);
     /// Text laid over the accent.
@@ -299,6 +301,9 @@ fn style(style: &mut egui::Style) {
     v.window_corner_radius = CornerRadius::same(color::PANEL_RADIUS);
     v.menu_corner_radius = CornerRadius::same(8);
     v.weak_text_color = Some(color::LABEL);
+    // Disabled controls fade, but their labels stay as readable as
+    // DISABLED text (egui's 0.5 took secondary text below 3:1).
+    v.disabled_alpha = 0.72;
     v.selection.bg_fill = color::SELECTION;
     v.selection.stroke = Stroke::new(1.0, color::TEXT);
     v.hyperlink_color = color::ACCENT_TEXT;

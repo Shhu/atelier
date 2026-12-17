@@ -296,3 +296,53 @@ fn a_long_status_message_ends_in_the_window() {
         assert!(r.right() <= 1024.0, "with a document: {doc}, ends at {}", r.right());
     }
 }
+
+// ---- Palette -------------------------------------------------------------------
+
+/// WCAG contrast ratio of two opaque colors.
+fn contrast(a: Color32, b: Color32) -> f32 {
+    let lum = |c: Color32| {
+        let lin = |v: u8| {
+            let v = v as f32 / 255.0;
+            if v <= 0.039_28 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
+        };
+        0.2126 * lin(c.r()) + 0.7152 * lin(c.g()) + 0.0722 * lin(c.b())
+    };
+    let (a, b) = (lum(a), lum(b));
+    (a.max(b) + 0.05) / (a.min(b) + 0.05)
+}
+
+/// `top` (premultiplied, maybe translucent) laid over opaque `under`.
+fn over(top: Color32, under: Color32) -> Color32 {
+    let k = 1.0 - top.a() as f32 / 255.0;
+    let mix = |t: u8, u: u8| (t as f32 + u as f32 * k).round() as u8;
+    Color32::from_rgb(mix(top.r(), under.r()), mix(top.g(), under.g()), mix(top.b(), under.b()))
+}
+
+/// Text of the palette is at least 4.5:1 on what it is drawn over: labels
+/// on hovered buttons and selected rows ("fx"), secondary text on the
+/// selection, disabled text on the panels and on a disabled button, the
+/// label of a disabled control (faded by egui); wells show on windows.
+#[test]
+fn palette_text_contrast() {
+    use ui_kit::color::*;
+    let disabled_button = ui_kit::button_colors(ui_kit::Kind::Normal, false, false).0;
+    let ctx = egui::Context::default();
+    ui_kit::install(&ctx);
+    let alpha = ctx.style_of(egui::Theme::Dark).visuals.disabled_alpha;
+    let faded_label = over(MUTED.gamma_multiply(alpha), BG2);
+    for (what, fg, bg) in [
+        ("label on a hovered button", LABEL, BUTTON_HOVER),
+        ("label on a selected row", LABEL, ACCENT_SOFT),
+        ("label on a button", LABEL, BG3),
+        ("muted on the selection", MUTED, SELECTION),
+        ("text on the selection", TEXT, SELECTION),
+        ("disabled on the rail", DISABLED, BG1),
+        ("disabled on a disabled button", DISABLED, over(disabled_button, BG2)),
+        ("a disabled control's label", faded_label, BG2),
+    ] {
+        let ratio = contrast(fg, bg);
+        assert!(ratio >= 4.5, "{what}: {ratio:.2}");
+    }
+    assert!(contrast(BG0, BG2) > 1.04, "a well shows on a window");
+}
