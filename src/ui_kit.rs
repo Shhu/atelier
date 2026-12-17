@@ -531,6 +531,19 @@ fn describe(ui: &Ui, response: &Response, name: &str, tip: &str) {
     }
 }
 
+/// A 1.5 px accent ring around a control that holds the keyboard (not
+/// one the focus only passes over, a frame at a time).
+fn focus_ring(ui: &Ui, response: &Response, radius: f32) {
+    if response.has_focus() && ui.memory(|m| m.had_focus_last_frame(response.id)) {
+        ui.painter().rect_stroke(
+            response.rect.expand(2.0),
+            radius + 2.0,
+            Stroke::new(1.5, color::ACCENT),
+            StrokeKind::Outside,
+        );
+    }
+}
+
 /// How an icon button shows that it is on.
 #[derive(Clone, Copy, PartialEq)]
 enum Lit {
@@ -568,8 +581,9 @@ fn icon_cell(
     } else {
         (Color32::TRANSPARENT, color::MUTED.gamma_multiply(0.35))
     };
-    ui.painter()
-        .rect_filled(rect, if size > 26.0 { 7.0 } else { 5.0 }, fill);
+    let radius = if size > 26.0 { 7.0 } else { 5.0 };
+    ui.painter().rect_filled(rect, radius, fill);
+    focus_ring(ui, &response, radius);
     ui.painter().text(
         rect.center(),
         Align2::CENTER_CENTER,
@@ -678,6 +692,7 @@ pub fn keyed_button(
         x += icon_w;
     }
     painter.galley(pos2(x, rect.center().y - galley.size().y / 2.0), galley, fg);
+    focus_ring(ui, &response, 5.0);
     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, label));
     response
 }
@@ -731,6 +746,71 @@ pub fn want_first_field(ctx: &egui::Context, on: bool) -> bool {
             d.remove_temp::<bool>(first_field_id()).is_none()
         }
     })
+}
+
+/// Text fields drawn in a frame, in order: (window, field Tab goes to,
+/// id it has while typed in).
+#[derive(Clone, Default)]
+struct TabStops {
+    pass: u64,
+    stops: Vec<(egui::LayerId, egui::Id, egui::Id)>,
+}
+
+fn tab_stops_id() -> egui::Id {
+    egui::Id::new("tab-stops")
+}
+
+/// A text field (`target`; `typed_as` while typed in) that Tab and
+/// Shift+Tab go to from the others of its window, wrapping round: drawn
+/// after the field, it keeps egui from walking the focus one widget at a
+/// time (past checkboxes, buttons, and out of the dialog).
+pub fn tab_stop(ui: &Ui, target: egui::Id, typed_as: egui::Id) {
+    if !ui.is_enabled() || !ui.is_visible() {
+        return;
+    }
+    let ctx = ui.ctx();
+    let pass = ctx.cumulative_pass_nr();
+    let layer = ui.layer_id();
+    ctx.data_mut(|d| {
+        let list = d.get_temp_mut_or_default::<TabStops>(tab_stops_id());
+        if list.pass != pass {
+            list.pass = pass;
+            list.stops.clear();
+        }
+        list.stops.push((layer, target, typed_as));
+    });
+    ctx.memory_mut(|m| {
+        m.set_focus_lock_filter(
+            typed_as,
+            egui::EventFilter {
+                tab: true,
+                horizontal_arrows: true,
+                vertical_arrows: false,
+                escape: false,
+            },
+        );
+    });
+}
+
+/// The field Tab (`back`: Shift+Tab) goes to from the field `from`,
+/// among those of its window drawn in this frame.
+pub fn next_tab_stop(ctx: &egui::Context, from: egui::Id, back: bool) -> Option<egui::Id> {
+    let pass = ctx.cumulative_pass_nr();
+    let list = ctx.data(|d| d.get_temp::<TabStops>(tab_stops_id()))?;
+    if list.pass != pass {
+        return None;
+    }
+    let (layer, _, _) = *list
+        .stops
+        .iter()
+        .find(|(_, t, typed)| *t == from || *typed == from)?;
+    let mine: Vec<_> = list.stops.iter().filter(|s| s.0 == layer).collect();
+    let i = mine
+        .iter()
+        .position(|(_, t, typed)| *t == from || *typed == from)?;
+    let n = mine.len();
+    let j = if back { (i + n - 1) % n } else { (i + 1) % n };
+    Some(mine[j].1)
 }
 
 /// The first field drawn in an opening dialog takes the keyboard at once,
@@ -868,6 +948,7 @@ fn number_field_in<N: Numeric>(
     }
     let response = child.add(drag);
     claim_first_field(&child, response.id);
+    tab_stop(&child, response.id, response.id);
     // The painted label names the value for screen readers.
     ui.ctx()
         .accesskit_node_builder(response.id, |node| node.set_label(label));
@@ -942,6 +1023,7 @@ pub fn text_field(
         .desired_width(edit_rect.width())
         .font(FontId::proportional(TEXT_SIZE))
         .show(&mut child);
+    tab_stop(&child, id, id);
     // The painted label names the field for screen readers.
     ui.ctx()
         .accesskit_node_builder(output.response.id, |node| node.set_label(label));
@@ -1050,7 +1132,9 @@ pub fn scrub(
             typing = None;
         }
         field_frame(ui.painter(), rect, true, true);
+        tab_stop(ui, response.id, id);
     } else {
+        tab_stop(ui, response.id, id);
         if response.dragged() {
             let delta = response.drag_delta().x / rect.width() * (max - min);
             let new = (*value + delta).clamp(min, max);
@@ -1294,6 +1378,7 @@ pub fn checkbox(ui: &mut Ui, value: &mut bool, label: &str) -> Response {
         .widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Checkbox, true, on, label));
     let boxed = Rect::from_center_size(pos2(rect.left() + 7.0, rect.center().y), Vec2::splat(13.0));
     paint_check(ui.painter(), boxed, *value, response.hovered());
+    focus_ring(ui, &response, 4.0);
     let fg = if response.hovered() {
         color::TEXT
     } else {
@@ -1349,6 +1434,7 @@ pub fn switch(ui: &mut Ui, value: &mut bool, tip: &str) -> Response {
     painter.rect_filled(rect, 8.0, Color32::from(track));
     let x = egui::lerp(rect.left() + 8.0..=rect.right() - 8.0, t);
     painter.circle_filled(pos2(x, rect.center().y), 6.0, color::TEXT);
+    focus_ring(ui, &response, 8.0);
     let on = *value;
     response.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Checkbox, true, on, tip));
     response.on_hover_text(tip)

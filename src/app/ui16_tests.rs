@@ -346,3 +346,98 @@ fn palette_text_contrast() {
     }
     assert!(contrast(BG0, BG2) > 1.04, "a well shows on a window");
 }
+
+// ---- Keyboard focus ------------------------------------------------------------
+
+/// The widget holding the keyboard: its accessible name (or role).
+fn focused_name(h: &H) -> Option<String> {
+    let r = focused_rect(h)?;
+    let node = h
+        .query_all(by().predicate(move |n| {
+            n.bounding_box().is_some_and(|b| {
+                let near = |a: f64, b: f32| (a as f32 - b).abs() < 0.6;
+                near(b.x0, r.min.x) && near(b.y0, r.min.y) && near(b.x1, r.max.x) && near(b.y1, r.max.y)
+            })
+        }))
+        .find(|n| n.accesskit_node().label().is_some() || n.accesskit_node().role() != Role::Unknown);
+    Some(node.map_or_else(|| "?".into(), |n| {
+        let a = n.accesskit_node();
+        format!("{:?} {}", a.role(), a.label().unwrap_or_default())
+    }))
+}
+
+/// The names Tab walks through (at most `n` presses).
+fn tab_walk(h: &mut H, n: usize) -> Vec<String> {
+    let mut seen = vec![focused_name(h).unwrap_or_else(|| "none".into())];
+    for _ in 0..n {
+        h.key_press(egui::Key::Tab);
+        h.run_steps(3);
+        seen.push(focused_name(h).unwrap_or_else(|| "none".into()));
+    }
+    seen
+}
+
+/// Tab and Shift+Tab go from text field to text field of a dialog and
+/// round, never resting on a button, the title bar or nothing (Image Size
+/// went W, H, Cancel; Offset Path and Layer Style lost the keyboard).
+#[test]
+fn tab_stays_on_the_fields_of_a_dialog() {
+    let cases: Vec<(Action, [&str; 2])> = vec![
+        (Action::ImageSize, ["SpinButton W", "SpinButton H"]),
+        (Action::LayerStyle(None), ["SpinButton Opacity", "SpinButton Fill"]),
+        (Action::CanvasSize, ["SpinButton W", "SpinButton H"]),
+        (Action::VectorOps(vector_ops::Command::OffsetPath), ["SpinButton Offset", "SpinButton Miter limit"]),
+    ];
+    for (action, [a, b]) in cases {
+        let mut h = app(1280.0, 720.0);
+        on_shapes(&mut h);
+        h.state_mut().run(action);
+        h.run_steps(4);
+        let walk = tab_walk(&mut h, 5);
+        assert_eq!(walk, [a, b, a, b, a, b], "Tab");
+        let mut back = vec![];
+        for _ in 0..3 {
+            h.key_press_modifiers(Modifiers::SHIFT, egui::Key::Tab);
+            h.run_steps(3);
+            back.push(focused_name(&h).unwrap_or_else(|| "none".into()));
+        }
+        assert_eq!(back, [a, b, a], "Shift+Tab");
+    }
+}
+
+/// A kit button, icon button, checkbox or switch holding the keyboard
+/// shows it with an accent ring (they all looked unfocused).
+#[test]
+fn controls_holding_the_keyboard_show_a_ring() {
+    for kind in 0..4 {
+        let mut on = false;
+        let focus = std::rc::Rc::new(std::cell::Cell::new(false));
+        let wanted = focus.clone();
+        let mut h = Harness::new_ui(move |ui| {
+            if ui.ctx().cumulative_pass_nr() == 0 {
+                ui_kit::install(ui.ctx());
+                return;
+            }
+            let r = match kind {
+                0 => ui_kit::button(ui, "OK", ui_kit::Kind::Normal, None, true),
+                1 => ui_kit::icon_button(ui, ui_kit::icon::X, "Close", true),
+                2 => ui_kit::checkbox(ui, &mut on, "Resample"),
+                _ => ui_kit::switch(ui, &mut on, "Shadow"),
+            };
+            if wanted.take() {
+                r.request_focus();
+            }
+        });
+        let ring = |h: &Harness<'_, ()>| {
+            h.output().shapes.iter().any(|c| match &c.shape {
+                egui::Shape::Rect(r) => r.stroke.color == ui_kit::color::ACCENT && r.stroke.width == 1.5,
+                _ => false,
+            })
+        };
+        h.run_steps(3);
+        assert!(!ring(&h), "{kind}: no ring before");
+        focus.set(true);
+        h.run_steps(3);
+        assert!(ring(&h), "{kind}: a ring once focused");
+    }
+}

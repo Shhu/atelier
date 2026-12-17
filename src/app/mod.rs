@@ -3534,6 +3534,17 @@ impl AtelierApp {
         let mut hunt = focus_hunt(ctx);
         // From a text field, or in a dialog (elsewhere Tab hides the panels,
         // and a text typed on the canvas keeps it).
+        // From a field of the kit: straight to the next of its window.
+        let stop = tab
+            .filter(|_| self.typing || self.modal_open())
+            .and_then(|back| ui_kit::next_tab_stop(ctx, self.focus_at_end?, back));
+        if let Some(stop) = stop {
+            ctx.memory_mut(|m| m.request_focus(stop));
+            set_focus_hunt(ctx, None);
+            self.focus_at_end = Some(stop);
+            self.typing = true;
+            return;
+        }
         if let Some(back) = tab.filter(|_| self.typing || self.modal_open()) {
             hunt = Some(FocusHunt {
                 back,

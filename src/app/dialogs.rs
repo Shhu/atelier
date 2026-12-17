@@ -2222,6 +2222,7 @@ fn value_field(
             }),
     );
     ui_kit::claim_first_field(&child, response.id);
+    ui_kit::tab_stop(&child, response.id, response.id);
     if around.clicked() {
         response.request_focus();
     }
@@ -2358,6 +2359,7 @@ fn levels_editor(ui: &mut egui::Ui, ch: &mut LevelsChannel, hist: &[u32; 256], t
 
 /// Names a Levels field for screen readers (they show only numbers).
 fn named(ui: &egui::Ui, field: &egui::Response, name: &str) {
+    ui_kit::tab_stop(ui, field.id, field.id);
     ui.ctx()
         .accesskit_node_builder(field.id, |node| node.set_label(name));
 }
