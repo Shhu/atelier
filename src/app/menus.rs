@@ -468,6 +468,7 @@ impl AtelierApp {
                         None,
                         Action::Rasterize,
                     ),
+                    Submenu(t!("shp-menu-path"), self.path_edit_menu()),
                     Separator,
                     Item(
                         t!("core-menu-group-layers"),

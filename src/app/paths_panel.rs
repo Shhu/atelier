@@ -442,6 +442,8 @@ impl AtelierApp {
     /// The Paths panel and its dialog.
     pub(super) fn vector_windows(&mut self, ctx: &egui::Context) {
         self.path_dialog_window(ctx);
+        self.figure_dialog_window(ctx);
+        self.path_edit_window(ctx);
         if !self.vector.panel.open {
             return;
         }

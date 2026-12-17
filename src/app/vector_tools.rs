@@ -28,6 +28,9 @@ pub(super) enum PenTool {
     AddAnchor,
     DeleteAnchor,
     Convert,
+    /// Scissors and Knife (in the Eraser's group, as in vector apps).
+    Scissors,
+    Knife,
 }
 
 /// Tools of the shape group (U).
@@ -39,6 +42,12 @@ pub(super) enum ShapeTool {
     Polygon,
     Line,
     Custom,
+    /// The vector apps' figures (see `vector_figures`).
+    Star,
+    Spiral,
+    Arc,
+    RectGrid,
+    PolarGrid,
 }
 
 impl PenTool {
@@ -49,6 +58,8 @@ impl PenTool {
             PenTool::AddAnchor => icon::PLUS_CIRCLE,
             PenTool::DeleteAnchor => icon::MINUS_CIRCLE,
             PenTool::Convert => icon::BEZIER_CURVE,
+            PenTool::Scissors => icon::SCISSORS,
+            PenTool::Knife => icon::KNIFE,
         }
     }
 
@@ -59,6 +70,8 @@ impl PenTool {
             PenTool::AddAnchor => t!("vector-tool-add-anchor"),
             PenTool::DeleteAnchor => t!("vector-tool-delete-anchor"),
             PenTool::Convert => t!("vector-tool-convert-point"),
+            PenTool::Scissors => t!("shp-tool-scissors"),
+            PenTool::Knife => t!("shp-tool-knife"),
         }
     }
 }
@@ -72,6 +85,11 @@ impl ShapeTool {
             ShapeTool::Polygon => icon::PENTAGON,
             ShapeTool::Line => icon::LINE_SEGMENT,
             ShapeTool::Custom => icon::SHAPES,
+            ShapeTool::Star => icon::STAR,
+            ShapeTool::Spiral => icon::SPIRAL,
+            ShapeTool::Arc => icon::CIRCLE_NOTCH,
+            ShapeTool::RectGrid => icon::GRID_FOUR,
+            ShapeTool::PolarGrid => icon::CHART_POLAR,
         }
     }
 
@@ -83,11 +101,16 @@ impl ShapeTool {
             ShapeTool::Polygon => t!("vector-tool-polygon"),
             ShapeTool::Line => t!("vector-tool-line"),
             ShapeTool::Custom => t!("vector-tool-custom-shape"),
+            ShapeTool::Star => t!("shp-tool-star"),
+            ShapeTool::Spiral => t!("shp-tool-spiral"),
+            ShapeTool::Arc => t!("shp-tool-arc"),
+            ShapeTool::RectGrid => t!("shp-tool-rect-grid"),
+            ShapeTool::PolarGrid => t!("shp-tool-polar-grid"),
         }
     }
 
     /// Name of the layers it makes ("Rectangle 1"…).
-    fn layer_kind(self) -> String {
+    pub(super) fn layer_kind(self) -> String {
         match self {
             ShapeTool::Rectangle => t!("vector-kind-rectangle"),
             ShapeTool::Ellipse => t!("vector-kind-ellipse"),
@@ -95,6 +118,11 @@ impl ShapeTool {
             ShapeTool::Polygon => t!("vector-kind-polygon"),
             ShapeTool::Line => t!("vector-kind-line"),
             ShapeTool::Custom => t!("vector-kind-shape"),
+            ShapeTool::Star => t!("shp-kind-star"),
+            ShapeTool::Spiral => t!("shp-kind-spiral"),
+            ShapeTool::Arc => t!("shp-kind-arc"),
+            ShapeTool::RectGrid => t!("shp-kind-rect-grid"),
+            ShapeTool::PolarGrid => t!("shp-kind-polar-grid"),
         }
     }
 }
@@ -183,6 +211,8 @@ enum Gesture {
     },
     /// Freeform Pen: the trace.
     Freehand { points: Vec<Pt> },
+    /// A gesture of `vector_figures` or `vector_edit` (their own state).
+    Extra,
 }
 
 /// Settings of the vector tools, the paths' selection, the gesture in
@@ -225,6 +255,10 @@ pub(super) struct VectorTools {
     last_active: Option<u64>,
     /// Paths panel (Window › Paths), its dialogs and settings.
     pub panel: super::paths_panel::PathsPanel,
+    /// Star, Spiral, Arc and grid tools: settings, drawing, dialog.
+    pub figures: super::vector_figures::Figures,
+    /// Anchor commands, corners, Scissors and Knife.
+    pub edit: super::vector_edit::PathEdit,
 }
 
 impl Default for VectorTools {
@@ -250,6 +284,8 @@ impl Default for VectorTools {
             holding: false,
             last_active: None,
             panel: Default::default(),
+            figures: Default::default(),
+            edit: Default::default(),
         }
     }
 }
@@ -276,7 +312,7 @@ fn rgb(c: Color32) -> [u8; 3] {
 
 /// The box of a shape tool's drag: Shift constrains it to a square (a line
 /// to 45°), Alt draws it from its center.
-fn shape_box(from: Pt, to: Pt, shift: bool, alt: bool, line: bool) -> Bounds {
+pub(super) fn shape_box(from: Pt, to: Pt, shift: bool, alt: bool, line: bool) -> Bounds {
     if line {
         let to = if shift { constrain_45(from, to) } else { to };
         return Bounds { min: from, max: to };
@@ -388,7 +424,7 @@ impl AtelierApp {
     }
 
     /// Fill and stroke of a new shape.
-    fn new_paints(&self) -> (Paint, ShapeStroke) {
+    pub(super) fn new_paints(&self) -> (Paint, ShapeStroke) {
         let fill = self
             .vector
             .fill
@@ -408,6 +444,12 @@ impl AtelierApp {
             ShapeTool::Polygon => ShapeKind::Polygon,
             ShapeTool::Line => ShapeKind::Line,
             ShapeTool::Custom => ShapeKind::Custom(v.custom),
+            // Drawn by `vector_figures`.
+            ShapeTool::Star
+            | ShapeTool::Spiral
+            | ShapeTool::Arc
+            | ShapeTool::RectGrid
+            | ShapeTool::PolarGrid => ShapeKind::Polygon,
         };
         Live {
             radii: [v.radius; 4],
@@ -426,11 +468,26 @@ impl AtelierApp {
     /// `step`.
     fn add_component(
         &mut self,
-        mut sub: SubPath,
+        sub: SubPath,
         live: Option<Live>,
         step: String,
         kind: &str,
     ) -> Option<(PathRef, usize)> {
+        self.add_components(vec![sub], live, step, kind)
+    }
+
+    /// [`Self::add_component`] for several components (the operation goes
+    /// to the first): where the first one went.
+    pub(super) fn add_components(
+        &mut self,
+        mut subs: Vec<SubPath>,
+        live: Option<Live>,
+        step: String,
+        kind: &str,
+    ) -> Option<(PathRef, usize)> {
+        if subs.is_empty() {
+            return None;
+        }
         let (fill, stroke) = self.new_paints();
         let mode = self.mode();
         let op = self.vector.op;
@@ -445,16 +502,14 @@ impl AtelierApp {
                 let active = doc.active_layer();
                 match (op, active.shape.is_some() && unlocked) {
                     (Some(op), true) => {
-                        sub.op = op;
+                        subs[0].op = op;
                         PathRef::Layer(active.id)
                     }
                     _ => {
                         let shape = match live {
                             Some(l) => Shape::live(l, fill, stroke),
                             None => Shape {
-                                path: VPath {
-                                    subpaths: vec![sub],
-                                },
+                                path: VPath { subpaths: subs },
                                 fill,
                                 stroke,
                                 live: None,
@@ -469,7 +524,7 @@ impl AtelierApp {
                 }
             }
             ToolMode::Path => {
-                sub.op = op.unwrap_or_default();
+                subs[0].op = op.unwrap_or_default();
                 // A Work Path that isn't selected is replaced, as in Photoshop.
                 selected.unwrap_or(PathRef::Work)
             }
@@ -478,13 +533,14 @@ impl AtelierApp {
             (PathRef::Work, None) => VPath::default(),
             _ => doc.path(r).unwrap_or_default(),
         };
-        path.subpaths.push(sub);
+        let first = path.subpaths.len();
+        path.subpaths.extend(subs);
         doc.checkpoint(step);
-        doc.set_path(r, path.clone());
+        doc.set_path(r, path);
         if !matches!(r, PathRef::Layer(_)) {
             self.vector.selected = Some(r);
         }
-        Some((r, path.subpaths.len() - 1))
+        Some((r, first))
     }
 
     /// Pointer on the canvas with a vector tool. Returns the cursor.
@@ -546,6 +602,9 @@ impl AtelierApp {
         // group under Lock Image Pixels or Lock All).
         let draws = matches!(self.tool, Tool::Shape(_) | Tool::Pen(PenTool::Pen | PenTool::Freeform))
             && !m.command;
+        if self.vector.figures.dialog.is_some() {
+            return;
+        }
         if draws
             && self.mode() == ToolMode::Shape
             && self.vector.drawing.is_none()
@@ -575,8 +634,24 @@ impl AtelierApp {
                 }
             }
             Tool::Pen(PenTool::Convert) => self.convert_press(p, tol),
-            Tool::DirectSelect => self.direct_press(p, tol, m),
+            Tool::Pen(PenTool::Scissors) => self.scissors_press(p, tol),
+            Tool::Pen(PenTool::Knife) => {
+                if self.knife_press(p) {
+                    self.vector.gesture = Some(Gesture::Extra);
+                }
+            }
+            Tool::DirectSelect => {
+                if self.corner_press(p, tol) {
+                    self.vector.gesture = Some(Gesture::Extra);
+                } else {
+                    self.direct_press(p, tol, m);
+                }
+            }
             Tool::PathSelect => self.path_select_press(p, tol, m),
+            Tool::Shape(t) if t.is_figure() => {
+                self.figure_press(p);
+                self.vector.gesture = Some(Gesture::Extra);
+            }
             Tool::Shape(_) => {
                 self.vector.gesture = Some(Gesture::ShapeBox {
                     from: p,
@@ -755,7 +830,7 @@ impl AtelierApp {
 
     /// A shape layer left without any path is deleted (as the step):
     /// whether it was.
-    fn drop_empty_shape(&mut self, r: PathRef, path: &VPath) -> bool {
+    pub(super) fn drop_empty_shape(&mut self, r: PathRef, path: &VPath) -> bool {
         let PathRef::Layer(id) = r else { return false };
         let Some(doc) = self.doc.as_mut().filter(|_| path.is_empty()) else {
             return false;
@@ -830,7 +905,7 @@ impl AtelierApp {
     }
 
     /// The topmost shown, unlocked shape layer whose shape is at `p`.
-    fn shape_layer_at(&self, p: Pt, tol: f32) -> Option<usize> {
+    pub(super) fn shape_layer_at(&self, p: Pt, tol: f32) -> Option<usize> {
         let doc = self.doc.as_ref()?;
         (0..doc.layers.len()).rev().find(|&i| {
             let l = &doc.layers[i];
@@ -844,7 +919,7 @@ impl AtelierApp {
     }
 
     /// Makes shape layer `i` active, its path the one edited.
-    fn pick_shape_layer(&mut self, i: usize) {
+    pub(super) fn pick_shape_layer(&mut self, i: usize) {
         self.select_layer(i);
         self.vector.last_active = self.doc.as_ref().map(|d| d.active_layer().id);
         self.vector.selected = None;
@@ -996,7 +1071,7 @@ impl AtelierApp {
     }
 
     /// Records the step of a drag on its first move.
-    fn step_once(&mut self, stepped: &mut bool, r: PathRef, name: String) -> bool {
+    pub(super) fn step_once(&mut self, stepped: &mut bool, r: PathRef, name: String) -> bool {
         if !*stepped {
             if self.path_locked(r) {
                 return false;
@@ -1219,6 +1294,13 @@ impl AtelierApp {
                     points.push(p);
                 }
             }
+            Gesture::Extra => {
+                if self.vector.figures.drawing() {
+                    self.figure_drag(p, m, small);
+                } else {
+                    self.edit_drag(p, m, small);
+                }
+            }
         }
         self.vector.gesture = Some(g);
     }
@@ -1277,6 +1359,13 @@ impl AtelierApp {
             return;
         }
         match g {
+            Gesture::Extra => {
+                if self.vector.figures.drawing() {
+                    self.figure_end(p);
+                } else {
+                    self.edit_end(p, view);
+                }
+            }
             Gesture::Marquee { from, to } => {
                 let b = Bounds::of(from, to);
                 let Some((_, path)) = self.target_path() else {
@@ -1429,6 +1518,7 @@ impl AtelierApp {
         pointer: Option<Pos2>,
     ) {
         self.sync_vector_state();
+        self.draw_edit_overlay(painter, view);
         let vector_tool = self.tool.is_vector();
         if !vector_tool && self.vector.selected.is_none() {
             return;
@@ -1527,6 +1617,10 @@ impl AtelierApp {
     pub(super) fn vector_keys(&mut self, ctx: &egui::Context) -> bool {
         if self.doc.is_none() || !(self.tool.is_vector() || self.vector.selected.is_some()) {
             return false;
+        }
+        // Join, Average… on the selected anchors.
+        if self.path_edit_keys(ctx) {
+            return true;
         }
         let (selection, enter, escape, delete) = ctx.input_mut(|i| {
             (
@@ -1654,6 +1748,10 @@ impl AtelierApp {
 impl AtelierApp {
     /// Keys of the vector tools and what they do (status bar).
     pub(super) fn vector_hints(&self, ctx: &egui::Context) -> Vec<(String, String)> {
+        // Figures, Scissors, Knife.
+        if let Some(hints) = self.extra_hints(ctx) {
+            return hints;
+        }
         let shift = keys::modifiers(ctx, Modifiers::SHIFT);
         let alt = keys::modifiers(ctx, Modifiers::ALT);
         let ctrl = keys::modifiers(ctx, Modifiers::COMMAND);

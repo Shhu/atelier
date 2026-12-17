@@ -4,6 +4,7 @@
 
 use super::*;
 use crate::app::gradient_editor::paint_ramp;
+use crate::app::vector_figures::figure_fields;
 use crate::app::vector_tools::{PenTool, ShapeTool, ToolMode};
 use crate::compose::gradient::GradientFill;
 use crate::paint::gradient::Preset;
@@ -360,6 +361,7 @@ impl AtelierApp {
                 );
             }
             Some(ShapeTool::Ellipse) | None => {}
+            Some(figure) => figure_fields(ui, figure, &mut v.figures.settings, false),
         }
         if pen == Some(PenTool::Pen) {
             ui_kit::checkbox(ui, &mut v.auto_add, &t!("vector-auto-add-delete"))
@@ -368,6 +370,9 @@ impl AtelierApp {
         let hint = match self.tool {
             Tool::Pen(PenTool::Pen) => t!("vector-pen-hint"),
             Tool::Pen(PenTool::Freeform) => t!("vector-freeform-hint"),
+            Tool::Pen(PenTool::Scissors) => t!("shp-scissors-hint"),
+            Tool::Pen(PenTool::Knife) => t!("shp-knife-hint"),
+            Tool::Shape(s) if s.is_figure() => t!("shp-figure-hint"),
             Tool::Pen(_) => t!("vector-anchor-tools-hint"),
             Tool::PathSelect => t!("vector-path-select-hint"),
             Tool::DirectSelect => t!("vector-direct-select-hint"),

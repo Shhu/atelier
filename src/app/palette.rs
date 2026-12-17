@@ -772,7 +772,10 @@ fn ranked(
             // Clear Recent File List can't be undone: never ahead of
             // anything (the files themselves for "recent").
             let level = match e.action {
-                Action::Workspace(workspace::Command::ClearRecent) => 0,
+                // On the selected anchors only: never ahead of an image
+                // command either ("inverser": Invert, not Reverse Path
+                // Direction).
+                Action::Workspace(workspace::Command::ClearRecent) | Action::PathEdit(_) => 0,
                 // One click on the whole layer, or only the view: never
                 // ahead of the command with its settings ("contrast") or
                 // the one that changes the image ("flip").

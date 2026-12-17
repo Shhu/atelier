@@ -624,6 +624,7 @@ impl AtelierApp {
             if self.transform_context_menu(ui, &mut menu_action) {
                 return;
             }
+            self.path_edit_context_menu(ui, &mut menu_action);
             let Some(doc) = &self.doc else { return };
             if self.menu_layers.is_empty() {
                 ui.weak(doc.active_layer().name.as_str());

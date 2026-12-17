@@ -138,6 +138,10 @@ mod vector_tests;
 mod view_tests;
 mod vector_tools;
 mod welcome;
+mod vector_figures;
+mod vector_edit;
+#[cfg(test)]
+mod vector_extra_tests;
 mod workspace;
 
 use std::collections::HashMap;
@@ -422,7 +426,7 @@ impl Tool {
         matches!(self, Tool::Hand | Tool::RotateView | Tool::Zoom)
     }
 
-    const ALL: [Tool; 45] = [
+    const ALL: [Tool; 52] = [
         Tool::Transform,
         Tool::Artboard,
         Tool::Select,
@@ -468,6 +472,13 @@ impl Tool {
         Tool::Hand,
         Tool::RotateView,
         Tool::Zoom,
+        Tool::Shape(vector_tools::ShapeTool::Star),
+        Tool::Shape(vector_tools::ShapeTool::Spiral),
+        Tool::Shape(vector_tools::ShapeTool::Arc),
+        Tool::Shape(vector_tools::ShapeTool::RectGrid),
+        Tool::Shape(vector_tools::ShapeTool::PolarGrid),
+        Tool::Pen(vector_tools::PenTool::Scissors),
+        Tool::Pen(vector_tools::PenTool::Knife),
     ];
 
     /// The tool bar's slots, like Photoshop's: one per group, showing the
@@ -488,7 +499,11 @@ impl Tool {
         ],
         &[Tool::Brush],
         &[Tool::CloneStamp],
-        &[Tool::Eraser],
+        &[
+            Tool::Eraser,
+            Tool::Pen(vector_tools::PenTool::Scissors),
+            Tool::Pen(vector_tools::PenTool::Knife),
+        ],
         &[Tool::Gradient, Tool::Bucket],
         &[Tool::Blur, Tool::Sharpen, Tool::Smudge],
         &[Tool::Dodge, Tool::Burn, Tool::Sponge],
@@ -508,6 +523,11 @@ impl Tool {
             Tool::Shape(vector_tools::ShapeTool::Polygon),
             Tool::Shape(vector_tools::ShapeTool::Line),
             Tool::Shape(vector_tools::ShapeTool::Custom),
+            Tool::Shape(vector_tools::ShapeTool::Star),
+            Tool::Shape(vector_tools::ShapeTool::Spiral),
+            Tool::Shape(vector_tools::ShapeTool::Arc),
+            Tool::Shape(vector_tools::ShapeTool::RectGrid),
+            Tool::Shape(vector_tools::ShapeTool::PolarGrid),
         ],
         &[Tool::Hand, Tool::RotateView],
         &[Tool::Zoom],
@@ -866,6 +886,9 @@ enum Action {
     Color(color_ui::Command),
     /// File › Open Recent, the Window menu's workspace, the Help menu.
     Workspace(workspace::Command),
+    /// Reverse Path Direction, Join, Average, Corners on the selected
+    /// anchors or paths.
+    PathEdit(vector_edit::Command),
 }
 
 /// Work to run on the app once something it waits for is done.
@@ -2956,6 +2979,7 @@ impl AtelierApp {
             Action::Artboard(command) => self.artboard_command(command),
             Action::Color(command) => self.color_command(command),
             Action::Workspace(command) => self.workspace_command(command),
+            Action::PathEdit(command) => self.path_edit_command(command),
         }
     }
 
@@ -3159,6 +3183,8 @@ impl AtelierApp {
             || self.automate.modal()
             || self.workspace.modal()
             || self.updates.modal()
+            || self.vector.figures.dialog.is_some()
+            || self.vector.edit.dialog.is_some()
     }
 
     fn handle_shortcuts(&mut self, ctx: &egui::Context) {
