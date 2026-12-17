@@ -32,6 +32,7 @@ mod scissors;
 mod selection;
 mod snap;
 mod store;
+mod svg;
 mod swatches;
 mod system;
 #[cfg(test)]

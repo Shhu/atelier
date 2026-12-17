@@ -38,6 +38,8 @@ pub struct Contents {
     /// drawn from at the size they show, its layers being that page at
     /// the canvas size (what Edit Contents opens).
     pdf: Option<Arc<crate::pdf::Source>>,
+    /// A placed SVG: likewise, drawn from its vectors.
+    svg: Option<Arc<crate::svg::Source>>,
 }
 
 impl Contents {
@@ -55,13 +57,35 @@ impl Contents {
     /// The resolution a placed PDF was drawn at for these contents (pixels
     /// per inch), if they are one.
     pub fn pdf_resolution(&self) -> Option<f64> {
-        let (w, _) = self.pdf.as_ref()?.size();
+        let (w, _) = self.vectors()?.size();
         Some(self.canvas.0 as f64 / w * crate::pdf::POINTS)
     }
 
     /// The placed PDF page these contents show, if they are one.
     pub fn pdf(&self) -> Option<&Arc<crate::pdf::Source>> {
         self.pdf.as_ref()
+    }
+
+    /// The placed SVG these contents show, if they are one.
+    pub fn svg(&self) -> Option<&Arc<crate::svg::Source>> {
+        self.svg.as_ref()
+    }
+
+    /// These contents drawn from `svg`.
+    pub fn with_svg(self, svg: crate::svg::Source) -> Self {
+        Self {
+            svg: Some(Arc::new(svg)),
+            ..self
+        }
+    }
+
+    /// The placed file (PDF or SVG) these contents are drawn from.
+    fn vectors(&self) -> Option<Arc<dyn Vectors>> {
+        match (&self.pdf, &self.svg) {
+            (Some(p), _) => Some(Arc::clone(p) as Arc<dyn Vectors>),
+            (_, Some(s)) => Some(Arc::clone(s) as Arc<dyn Vectors>),
+            _ => None,
+        }
     }
 
     /// These contents drawn from `pdf` (the page they show).
@@ -279,6 +303,7 @@ impl SmartObject {
         }
         // Its colors changed: pixels from now on, no longer the page's.
         c.pdf = None;
+        c.svg = None;
         c.flat = Arc::new(Document::from_contents(c).flatten());
         self.cache = None;
     }
@@ -308,7 +333,7 @@ impl SmartObject {
             .map(|m| MaskSample::of(m, offset));
         RenderJob {
             flat: Arc::clone(&self.contents.flat),
-            pdf: self.contents.pdf.clone(),
+            vectors: self.contents.vectors(),
             t,
             interpolation: self.interpolation,
             filters,
@@ -420,8 +445,9 @@ impl MaskSample {
 /// The work of rendering a smart object, to run on any thread.
 pub struct RenderJob {
     flat: Arc<RgbaImage>,
-    /// The PDF page the contents are, drawn again at the size shown.
-    pdf: Option<Arc<crate::pdf::Source>>,
+    /// The PDF page or the SVG the contents are, drawn again at the size
+    /// shown.
+    vectors: Option<Arc<dyn Vectors>>,
     /// Contents → canvas.
     t: Transform,
     interpolation: xform::Filter,
@@ -546,11 +572,12 @@ impl RenderJob {
         if r.w == 0 || r.h == 0 || w == 0 || h == 0 {
             return (RgbaImage::new(0, 0), (r.x, r.y));
         }
-        // A placed PDF: its vectors drawn at the size they show (sharp
-        // when scaled up); moved by whole pixels, its pixels as they are.
-        if let Some(pdf) = &self.pdf
+        // A placed PDF or SVG: its vectors drawn at the size they show
+        // (sharp when scaled up); moved by whole pixels, its pixels as
+        // they are.
+        if let Some(art) = &self.vectors
             && whole_move(&self.t.map).is_none()
-            && let Some(image) = self.vector(pdf, r)
+            && let Some(image) = self.vector(&**art, r)
         {
             return (image, (r.x, r.y));
         }
@@ -577,21 +604,59 @@ impl RenderJob {
     }
 }
 
+/// A placed file's vectors (a PDF page, an SVG), drawn at any size.
+pub trait Vectors: Send + Sync {
+    /// Size in points.
+    fn size(&self) -> (f64, f64);
+    /// The whole at `size` pixels.
+    fn draw(&self, size: (u32, u32)) -> Option<RgbaImage>;
+    /// Through `to` (points → pixels, see [`crate::pdf::Source::render_mapped`])
+    /// over (0, 0)–`size`.
+    fn draw_mapped(&self, to: [f64; 6], size: (u32, u32)) -> Option<RgbaImage>;
+}
+
+impl Vectors for crate::pdf::Source {
+    fn size(&self) -> (f64, f64) {
+        crate::pdf::Source::size(self)
+    }
+
+    fn draw(&self, size: (u32, u32)) -> Option<RgbaImage> {
+        self.render(size, crate::pdf::Look::default(), None, None)
+    }
+
+    fn draw_mapped(&self, to: [f64; 6], size: (u32, u32)) -> Option<RgbaImage> {
+        self.render_mapped(to, size, crate::pdf::Look::default(), None, None)
+    }
+}
+
+impl Vectors for crate::svg::Source {
+    fn size(&self) -> (f64, f64) {
+        crate::svg::Source::size(self)
+    }
+
+    fn draw(&self, size: (u32, u32)) -> Option<RgbaImage> {
+        self.render(size, true, None, None)
+    }
+
+    fn draw_mapped(&self, to: [f64; 6], size: (u32, u32)) -> Option<RgbaImage> {
+        self.render_mapped(to, size, true, None, None)
+    }
+}
+
 /// Most pixels a placed PDF is drawn on before a perspective or a warp
 /// maps it (more would show no more detail than the screen).
 const MAX_VECTOR_PIXELS: u64 = 1 << 26;
 
 impl RenderJob {
-    /// The placed PDF `pdf` drawn over `r` (canvas) through the
+    /// The placed PDF or SVG `art` drawn over `r` (canvas) through the
     /// transform: straight from its vectors through an affine map; drawn
     /// as large as it shows, then mapped, through a perspective or a warp
     /// (`None`: the composite is large enough, or the page failed).
-    fn vector(&self, pdf: &crate::pdf::Source, r: PixelRect) -> Option<RgbaImage> {
+    fn vector(&self, art: &dyn Vectors, r: PixelRect) -> Option<RgbaImage> {
         let (w, h) = self.flat.dimensions();
-        let (pw, ph) = pdf.size();
+        let (pw, ph) = art.size();
         // Points as shown → contents pixels.
         let (kx, ky) = (w as f64 / pw, h as f64 / ph);
-        let look = crate::pdf::Look::default();
         if let Map::Projective(m) = &self.t.map
             && m.is_affine()
         {
@@ -604,7 +669,7 @@ impl RenderJob {
                 c - r.x as f64,
                 f - r.y as f64,
             ];
-            return pdf.render_mapped(to, (r.w, r.h), look, None, None);
+            return art.draw_mapped(to, (r.w, r.h));
         }
         let s = self.largest_scale()?;
         let room = (MAX_VECTOR_PIXELS as f64 / (w as f64 * h as f64)).sqrt();
@@ -616,7 +681,7 @@ impl RenderJob {
             (w as f64 * s).round().max(1.0) as u32,
             (h as f64 * s).round().max(1.0) as u32,
         );
-        let raster = pdf.render(size, look, None, None)?;
+        let raster = art.draw(size)?;
         let src = Source {
             image: &raster,
             origin: [0.0, 0.0],
@@ -1083,6 +1148,7 @@ impl Document {
             icc_profile: self.icc_profile.clone(),
             flat: Arc::new(self.flatten()),
             pdf: None,
+            svg: None,
         }
     }
 
@@ -1295,6 +1361,16 @@ impl Document {
         id: u64,
         ppi: f64,
     ) -> Result<(Contents, bool), FileError> {
+        if crate::svg::is_svg(path) {
+            let budget = &mut MemoryUse::Free.budget();
+            let source = crate::svg::Source::read(path, budget)?;
+            let (w, h) = source.pixels_at(ppi);
+            file_io::check_size(w, h)?;
+            budget.take(w, h, 8)?;
+            let image = (source.render((w, h), true, None, None)).ok_or(FileError::Damaged)?;
+            let doc = Self::new(image, Some(path.to_path_buf()));
+            return Ok((doc.to_contents(id, file_name(path)).with_svg(source), false));
+        }
         if !crate::pdf::is_pdf(path) {
             let opened = Self::open(path)?;
             return Ok((opened.doc.to_contents(id, file_name(path)), opened.animated));

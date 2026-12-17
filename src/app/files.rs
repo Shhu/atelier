@@ -9,7 +9,7 @@ use crate::document::is_native;
 /// What Open and Import as Layer offer.
 pub(super) const OPEN_EXTENSIONS: &[&str] = &[
     "atelier", "psd", "psb", "png", "jpg", "jpeg", "jpe", "jfif", "bmp", "gif", "webp", "tif",
-    "tiff", "tga", "ico", "qoi", "pdf", "ai",
+    "tiff", "tga", "ico", "qoi", "pdf", "ai", "svg", "svgz",
 ];
 
 /// A save as a Photoshop document that can't hold everything: asked first.
@@ -59,6 +59,11 @@ impl AtelierApp {
         // A camera RAW file opens in Camera Raw first.
         if crate::camera_raw::raw::is_raw(path) {
             self.open_raw(path, memory);
+            return;
+        }
+        // An SVG opens in Rasterize SVG first (Batch opens it at its size).
+        if crate::svg::is_svg(path) && !self.automate.running() {
+            self.open_svg(path, memory);
             return;
         }
         let shown = path.display().to_string();
@@ -146,8 +151,12 @@ impl AtelierApp {
         let Some(ask) = self.open_anyway.take() else {
             return;
         };
+        // A drawing asked for in Rasterize SVG: rendered then.
+        let svg = (self.svg_import.anyway.take()).filter(|(p, ..)| *p == ask.path);
         if let (true, Some((file, import))) = (out.ok, ask.pdf) {
             self.render_pdf(ask.path, file, import, crate::document::MemoryUse::Anyway);
+        } else if let (true, Some((path, source, import))) = (out.ok, svg) {
+            self.render_svg(path, source, import, crate::document::MemoryUse::Anyway);
         } else if out.ok {
             self.open_path_within(&ask.path, crate::document::MemoryUse::Anyway);
         } else {
@@ -166,6 +175,7 @@ impl AtelierApp {
             )
             .filter(t!("raw-file-filter"), RAW)
             .filter(t!("pdf-file-filter"), crate::pdf::EXTENSIONS)
+            .filter("SVG", crate::svg::EXTENSIONS)
             .filter(t!("app-file-filter-all"), &["*"]);
         if let Some(dir) = self.current_dir() {
             dialog = dialog.set_directory(dir);

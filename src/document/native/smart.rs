@@ -35,6 +35,9 @@ pub(super) struct SmartEntry {
     /// A placed PDF: the file and the page area its contents show.
     #[serde(default)]
     pdf: Option<PdfEntry>,
+    /// A placed SVG: its file as it was placed (`smart/<id>.svg`).
+    #[serde(default)]
+    svg: Option<String>,
 }
 
 /// The PDF (or Illustrator) file of a placed PDF, as it was placed
@@ -169,6 +172,9 @@ pub(super) fn write_all(
                 if let Some(pdf) = s.contents.pdf() {
                     files.push((format!("smart/{id}.pdf"), pdf.data.to_vec()));
                 }
+                if let Some(svg) = s.contents.svg() {
+                    files.push((format!("smart/{id}.svg"), svg.data.to_vec()));
+                }
                 written.push((s.contents.id, &s.contents, id));
                 id
             }
@@ -224,6 +230,7 @@ pub(super) fn write_all(
                 area: p.area,
                 rotation: p.rotation,
             }),
+            svg: s.contents.svg().map(|_| format!("smart/{id}.svg")),
         });
     }
     Ok(())
@@ -349,6 +356,14 @@ pub(super) fn smart_of(
                     c = c.with_pdf(source);
                 }
             }
+            if let Some(name) = &e.svg {
+                let data = claims.bytes(zip, name, MAX_SVG, SVG_RATIO)?;
+                // A file that no longer reads: its pixels only (the images
+                // it linked to are no longer beside it).
+                if let Ok(source) = crate::svg::Source::from_bytes(Arc::new(data), None) {
+                    c = c.with_svg(source);
+                }
+            }
             read.insert(e.id, c.clone());
             c
         }
@@ -434,6 +449,13 @@ fn pdf_source(data: Vec<u8>, p: &PdfEntry) -> Option<crate::pdf::Source> {
         rotation: p.rotation,
     })
 }
+
+/// Read limit of a placed SVG.
+const MAX_SVG: u64 = 256 << 20;
+
+/// Most a placed SVG's stored bytes may inflate (text compresses well;
+/// a .svgz is stored as it is).
+const SVG_RATIO: u64 = 1024;
 
 /// Read limit of a placed PDF.
 const MAX_PDF: u64 = 4 << 30;

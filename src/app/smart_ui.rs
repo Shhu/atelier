@@ -999,15 +999,21 @@ impl AtelierApp {
         let psd = t!("xchg-file-filter-psd");
         // A placed PDF: its file as it was placed, first.
         let smart = doc.active_layer().smart.as_deref();
-        let pdf = smart.and_then(|s| s.contents.pdf().cloned());
+        let pdf = smart.and_then(|s| s.contents.pdf().map(|p| Arc::clone(&p.data)));
+        // A placed SVG likewise.
+        let svg = smart.and_then(|s| s.contents.svg().map(|p| Arc::clone(&p.data)));
         let placed = smart.map_or(String::new(), |s| s.contents.name.clone());
         let name = contents.display_name();
+        let (kinds, fallback, label) = match svg.is_some() {
+            true => (crate::svg::EXTENSIONS, "svg", "SVG".to_owned()),
+            false => (crate::pdf::EXTENSIONS, "pdf", t!("pdf-file-filter")),
+        };
         let original = [Path::new(&placed)
             .extension()
             .and_then(|e| e.to_str())
-            .filter(|e| crate::pdf::EXTENSIONS.iter().any(|x| x.eq_ignore_ascii_case(e)))
-            .unwrap_or("pdf")];
-        let label = t!("pdf-file-filter");
+            .filter(|e| kinds.iter().any(|x| x.eq_ignore_ascii_case(e)))
+            .unwrap_or(fallback)];
+        let pdf = pdf.or(svg);
         let mut filters = vec![
             (atelier.as_str(), &["atelier"][..]),
             (psd.as_str(), &["psd"][..]),
@@ -1028,9 +1034,10 @@ impl AtelierApp {
             return;
         };
         let shown = path.display().to_string();
-        let saved = match pdf.filter(|_| crate::pdf::is_pdf(&path)) {
-            Some(pdf) => crate::document::write_atomic(&path, |out| {
-                std::io::Write::write_all(out, &pdf.data).map_err(Into::into)
+        let original = |p: &Path| crate::pdf::is_pdf(p) || crate::svg::is_svg(p);
+        let saved = match pdf.filter(|_| original(&path)) {
+            Some(data) => crate::document::write_atomic(&path, |out| {
+                std::io::Write::write_all(out, &data).map_err(Into::into)
             })
             .map(|_| Vec::new()),
             None => contents.save(&path),
