@@ -841,9 +841,10 @@ fn number_field_in<N: Numeric>(
             .layout(egui::Layout::right_to_left(egui::Align::Center)),
     );
     frameless(&mut child);
-    // As narrow as its value: the field's width was made for it.
+    // As wide as its value, which the field was made for (and so is its
+    // text field, once clicked).
     child.spacing_mut().button_padding.x = 3.0;
-    child.spacing_mut().interact_size.x = 0.0;
+    child.spacing_mut().interact_size.x = value_w.max(36.0).min(value_rect.width());
     let mut drag = bounded_drag(value, range)
         .suffix(if empty { "" } else { suffix })
         .speed(0.5)
@@ -962,6 +963,9 @@ fn frameless(ui: &mut Ui) {
         state.bg_stroke = Stroke::NONE;
     }
     ui.visuals_mut().text_edit_bg_color = Some(Color32::TRANSPARENT);
+    // The field's frame shows the focus: no second frame inside it (the
+    // stroke's color is still that of selected text).
+    ui.visuals_mut().selection.stroke.width = 0.0;
 }
 
 /// "Scrub" field: label on the left, value on the right, a 2 px accent bar

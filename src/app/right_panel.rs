@@ -1401,7 +1401,9 @@ impl AtelierApp {
         let (pixels, has_mask) = (layer.has_pixels(), layer.mask.is_some());
         let linked = layer.link.is_some();
         let several = self.selected_indices().len() > 1;
-        ui.spacing_mut().item_spacing.x = 2.0;
+        // The seven buttons spread over the footer.
+        let spread = (ui.available_width() - 7.0 * ui_kit::ICON_BUTTON) / 6.0;
+        ui.spacing_mut().item_spacing.x = spread.max(2.0);
         let mut action = None;
         let tip = if linked && !several {
             t!("core-unlink-layers-tip")
