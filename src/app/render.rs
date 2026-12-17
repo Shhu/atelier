@@ -460,8 +460,9 @@ fn from_snap(snap: &[Snap]) -> Vec<compose::blend::Px> {
 }
 
 /// Composites the tiles still to do for at most this long per frame, the
-/// rest on the next ones (the view stays responsive).
-const TILE_BUDGET: std::time::Duration = std::time::Duration::from_millis(30);
+/// rest on the next ones: the frame, with its layout and drawing, stays
+/// within a 60 Hz display's 16 ms.
+const TILE_BUDGET: std::time::Duration = std::time::Duration::from_millis(11);
 
 /// Below this many layer pixels, a new level's reductions are made at
 /// once (see [`view_for`]).
