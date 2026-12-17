@@ -12,9 +12,10 @@ use super::keys;
 use super::*;
 use crate::i18n::t;
 
-/// Side panel width: by default, narrowest, widest.
-pub(super) const SIDE_WIDTH: f32 = 312.0;
-pub(super) const SIDE_MIN: f32 = 260.0;
+/// Side panel width (its blocks, without the gaps around them): by
+/// default, narrowest, widest.
+pub(super) const SIDE_WIDTH: f32 = 252.0;
+pub(super) const SIDE_MIN: f32 = 220.0;
 pub(super) const SIDE_MAX: f32 = 480.0;
 
 /// Tab hides the tool bar, the options bar and the side panel; Shift+Tab
@@ -1160,7 +1161,7 @@ mod tests {
         let menu_bar = |h: &Harness<'static, AtelierApp>, label: &str| {
             h.get_all_by_label(label)
                 .map(|n| n.rect())
-                .find(|r| r.top() < 40.0)
+                .find(|r| r.top() < ui_kit::chrome::TITLE_BAR)
                 .expect("in the menu bar")
         };
         let layer = menu_bar(&h, &t!("menu-layer")).center();
@@ -1171,7 +1172,7 @@ mod tests {
             .map(|n| n.rect())
             .min_by(|a, b| a.top().total_cmp(&b.top()))
             .expect("Layer › New Layer");
-        assert!(first.top() >= 40.0, "{first:?}");
+        assert!(first.top() >= ui_kit::chrome::TITLE_BAR, "{first:?}");
         let window = h.ctx.content_rect();
         let last = t!("menu-layer-split");
         // The last item is reachable: listed, inside the window once scrolled.
@@ -1468,7 +1469,7 @@ mod tests {
     #[test]
     fn the_side_panel_is_resized() {
         let mut h = app([1280.0, 800.0], true);
-        let edge = h.ctx.content_rect().right() - SIDE_WIDTH + 2.0;
+        let edge = h.ctx.content_rect().right() - ui_kit::chrome::GAP - SIDE_WIDTH + 2.0;
         let at = pos2(edge, 400.0);
         h.hover_at(at);
         h.run_steps(1);

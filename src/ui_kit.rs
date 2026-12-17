@@ -13,63 +13,79 @@ pub use egui_phosphor::regular as icon;
 
 use crate::i18n;
 
-/// Palette.
+/// Palette: a dark ground with floating panels on it, one accent.
 pub mod color {
     use eframe::egui::Color32;
 
-    /// Darkest background: canvas area, input fields.
-    pub const BG0: Color32 = Color32::from_rgb(0x12, 0x13, 0x15);
-    /// Tool bar, document tabs.
-    pub const BG1: Color32 = Color32::from_rgb(0x18, 0x19, 0x1c);
-    /// Side panel, dialogs, menus.
-    pub const BG2: Color32 = Color32::from_rgb(0x1f, 0x20, 0x24);
+    /// The window's ground, around and between the floating panels; the
+    /// title and status bars sit on it.
+    pub const GROUND: Color32 = Color32::from_rgb(0x0b, 0x0c, 0x0f);
+    /// Input fields, wells, the canvas area.
+    pub const BG0: Color32 = Color32::from_rgb(0x0f, 0x11, 0x15);
+    /// Tool rail and options bar (floating panels), keyboard keys.
+    pub const BG1: Color32 = Color32::from_rgb(0x14, 0x16, 0x1b);
+    /// Side panel, dialogs, menus (floating panels).
+    pub const BG2: Color32 = Color32::from_rgb(0x14, 0x16, 0x1b);
     /// Buttons, hovered rows.
-    pub const BG3: Color32 = Color32::from_rgb(0x27, 0x29, 0x2e);
+    pub const BG3: Color32 = Color32::from_rgb(0x23, 0x27, 0x31);
+    /// Raised: the chosen item of a segmented control, an active tab.
+    pub const RAISED: Color32 = Color32::from_rgb(0x26, 0x2a, 0x33);
     /// Title bar and status bar.
-    pub const TITLE: Color32 = Color32::from_rgb(0x0f, 0x10, 0x12);
+    pub const TITLE: Color32 = GROUND;
     /// Options bar of the active tool.
-    pub const OPTIONS: Color32 = Color32::from_rgb(0x1a, 0x1b, 0x1e);
+    pub const OPTIONS: Color32 = BG1;
     /// Layers list, at the bottom of the side panel.
-    pub const LAYERS: Color32 = Color32::from_rgb(0x1b, 0x1c, 0x1f);
+    pub const LAYERS: Color32 = BG2;
+    /// Strip of the document tabs, at the top of the canvas.
+    pub const TAB_STRIP: Color32 = Color32::from_rgb(0x11, 0x13, 0x17);
+    /// Border of the floating panels.
+    pub const PANEL_LINE: Color32 = Color32::from_rgb(0x1f, 0x22, 0x2a);
+    /// Radius of the floating panels, and the gap between them.
+    pub const PANEL_RADIUS: u8 = 10;
+    pub const PANEL_GAP: f32 = 4.0;
     /// Borders and separators.
-    pub const LINE: Color32 = Color32::from_rgb(0x2d, 0x2f, 0x35);
-    pub const LINE_HOVER: Color32 = Color32::from_rgb(0x3a, 0x3d, 0x44);
+    pub const LINE: Color32 = Color32::from_rgb(0x26, 0x2a, 0x33);
+    pub const LINE_HOVER: Color32 = Color32::from_rgb(0x36, 0x3b, 0x47);
     /// Border of floating windows (dialogs, palette).
-    pub const WINDOW_LINE: Color32 = Color32::from_rgb(0x36, 0x38, 0x3f);
+    pub const WINDOW_LINE: Color32 = Color32::from_rgb(0x2a, 0x2e, 0x37);
     /// Keyboard key (kbd) borders, slider rails.
-    pub const KBD_LINE: Color32 = Color32::from_rgb(0x34, 0x36, 0x3d);
+    pub const KBD_LINE: Color32 = Color32::from_rgb(0x2a, 0x2e, 0x37);
     /// Hovered button.
-    pub const BUTTON_HOVER: Color32 = Color32::from_rgb(0x2f, 0x32, 0x38);
+    pub const BUTTON_HOVER: Color32 = Color32::from_rgb(0x2c, 0x31, 0x3c);
     /// Color swatch borders.
-    pub const SWATCH_LINE: Color32 = Color32::from_rgb(0x5a, 0x5e, 0x66);
+    pub const SWATCH_LINE: Color32 = Color32::from_rgb(0x5a, 0x5f, 0x6a);
     /// Outline of an unchecked checkbox, track of a switch that is off: at
     /// least 3:1 against the panels, so the control can be seen.
-    pub const CONTROL_LINE: Color32 = Color32::from_rgb(0x6b, 0x6f, 0x79);
-    pub const TEXT: Color32 = Color32::from_rgb(0xec, 0xed, 0xef);
+    pub const CONTROL_LINE: Color32 = Color32::from_rgb(0x6b, 0x71, 0x7d);
+    pub const TEXT: Color32 = Color32::from_rgb(0xe9, 0xeb, 0xef);
     /// Secondary text, idle icons.
-    pub const MUTED: Color32 = Color32::from_rgb(0xa3, 0xa6, 0xaf);
+    pub const MUTED: Color32 = Color32::from_rgb(0xa3, 0xaa, 0xb5);
     /// Field labels, hints, section titles (4.5:1 on BG3).
-    pub const LABEL: Color32 = Color32::from_rgb(0x91, 0x96, 0xa0);
+    pub const LABEL: Color32 = Color32::from_rgb(0x8e, 0x95, 0xa1);
     /// Disabled icons, hidden layers.
-    pub const DISABLED: Color32 = Color32::from_rgb(0x6b, 0x6f, 0x79);
-    /// Accent: frames, selection, primary button.
-    pub const ACCENT: Color32 = Color32::from_rgb(0x2f, 0x6b, 0xe0);
+    pub const DISABLED: Color32 = Color32::from_rgb(0x6f, 0x76, 0x82);
+    /// Accent: the active tool, selection, filled part of sliders, focus,
+    /// primary button.
+    pub const ACCENT: Color32 = Color32::from_rgb(0x8f, 0xa2, 0xff);
     /// Lit accent: hovered handles and paths on the canvas.
-    pub const ACCENT_HOVER: Color32 = Color32::from_rgb(0x3a, 0x7a, 0xf5);
-    /// Hovered primary button: darker, so white text keeps 4.5:1.
-    pub const PRIMARY_HOVER: Color32 = Color32::from_rgb(0x2a, 0x62, 0xd0);
-    /// Selected state background: the accent at 26 %.
-    pub const ACCENT_SOFT: Color32 = Color32::from_rgba_premultiplied(12, 28, 58, 66);
-    /// Selected state text: the accent mixed with 55 % white.
-    pub const ACCENT_TEXT: Color32 = Color32::from_rgb(0xa1, 0xbc, 0xf1);
+    pub const ACCENT_HOVER: Color32 = Color32::from_rgb(0xae, 0xb9, 0xff);
+    /// Hovered primary button: lighter, its dark text keeps its contrast.
+    pub const PRIMARY_HOVER: Color32 = Color32::from_rgb(0xa6, 0xb5, 0xff);
+    /// Selected state background (the selected layer, a chosen row).
+    pub const ACCENT_SOFT: Color32 = Color32::from_rgb(0x26, 0x30, 0x4a);
+    /// Selected text and chosen list items: the accent, dark enough for
+    /// light text over it.
+    pub const SELECTION: Color32 = Color32::from_rgb(0x3a, 0x48, 0x86);
+    /// Selected state text, links.
+    pub const ACCENT_TEXT: Color32 = Color32::from_rgb(0xae, 0xb9, 0xff);
     /// Text laid over the accent.
-    pub const ON_ACCENT: Color32 = Color32::WHITE;
+    pub const ON_ACCENT: Color32 = GROUND;
     /// Close button of the window, hovered.
     pub const CLOSE_HOVER: Color32 = Color32::from_rgb(0xc4, 0x2b, 0x1c);
     /// Thumbnail not loaded yet.
-    pub const THUMB_EMPTY: Color32 = Color32::from_rgb(0x2a, 0x2c, 0x31);
+    pub const THUMB_EMPTY: Color32 = Color32::from_rgb(0x2a, 0x2e, 0x37);
     /// Dot grid behind the canvas.
-    pub const DOT: Color32 = Color32::from_rgb(0x21, 0x23, 0x28);
+    pub const DOT: Color32 = Color32::from_rgb(0x1c, 0x1f, 0x26);
     /// Transparency checkerboard.
     pub const CHECKER_A: Color32 = Color32::from_rgb(0x3b, 0x3c, 0x40);
     pub const CHECKER_B: Color32 = Color32::from_rgb(0x30, 0x31, 0x34);
@@ -82,8 +98,74 @@ pub mod color {
     pub const GRID_MINOR: Color32 = Color32::from_rgba_premultiplied(0x3c, 0x3c, 0x3c, 0x5c);
 }
 
+/// The window's layout: bars on the ground, floating blocks between them.
+pub mod chrome {
+    use eframe::egui::{self, Color32, CornerRadius, Painter, Pos2, Rect, Stroke, StrokeKind, pos2};
+
+    use super::color;
+
+    /// Height of the title bar and of the status bar.
+    pub const TITLE_BAR: f32 = 34.0;
+    pub const STATUS_BAR: f32 = 20.0;
+    /// Gap between the floating blocks, and between them and the window's
+    /// edges.
+    pub const GAP: f32 = color::PANEL_GAP;
+
+    /// A floating block: `fill`, a thin border, rounded by `radius`.
+    pub fn block(fill: Color32, radius: u8) -> egui::Frame {
+        egui::Frame::new()
+            .fill(fill)
+            .stroke(Stroke::new(1.0, color::PANEL_LINE))
+            .corner_radius(CornerRadius::same(radius))
+    }
+
+    /// Rounds the corners of what was painted in `rect` (the canvas, whose
+    /// image may reach its edges): the ground over each corner, then the
+    /// block's border.
+    pub fn round_corners(painter: &Painter, rect: Rect, radius: u8) {
+        let r = f32::from(radius);
+        if rect.width() < 2.0 * r || rect.height() < 2.0 * r {
+            return;
+        }
+        let corners: [(Pos2, Pos2, f32); 4] = [
+            (rect.left_top(), pos2(rect.left() + r, rect.top() + r), 180.0),
+            (rect.right_top(), pos2(rect.right() - r, rect.top() + r), 270.0),
+            (rect.right_bottom(), pos2(rect.right() - r, rect.bottom() - r), 0.0),
+            (rect.left_bottom(), pos2(rect.left() + r, rect.bottom() - r), 90.0),
+        ];
+        let mut mesh = egui::epaint::Mesh::default();
+        const STEPS: usize = 8;
+        for (corner, center, start) in corners {
+            let base = mesh.vertices.len() as u32;
+            mesh.colored_vertex(corner, color::GROUND);
+            for k in 0..=STEPS {
+                let a = (start + 90.0 * k as f32 / STEPS as f32).to_radians();
+                mesh.colored_vertex(center + r * egui::vec2(a.cos(), a.sin()), color::GROUND);
+            }
+            for k in 0..STEPS as u32 {
+                mesh.add_triangle(base, base + 1 + k, base + 2 + k);
+            }
+        }
+        painter.add(mesh);
+        painter.rect_stroke(
+            rect,
+            CornerRadius::same(radius),
+            Stroke::new(1.0, color::PANEL_LINE),
+            StrokeKind::Inside,
+        );
+    }
+}
+
 /// Base UI text size.
-pub const TEXT_SIZE: f32 = 14.0;
+pub const TEXT_SIZE: f32 = 12.0;
+/// Height of buttons, fields and drop-downs.
+pub const CONTROL_HEIGHT: f32 = 24.0;
+/// Side of a frameless icon button, and of its glyph.
+pub const ICON_BUTTON: f32 = 24.0;
+pub const ICON_GLYPH: f32 = 15.0;
+/// Side of a tool rail button, and of its glyph.
+pub const TOOL_BUTTON: f32 = 28.0;
+pub const TOOL_GLYPH: f32 = 16.0;
 
 const MEDIUM: &str = "inter-medium";
 const SEMIBOLD: &str = "inter-semibold";
@@ -184,7 +266,7 @@ fn style(style: &mut egui::Style) {
         (TextStyle::Body, FontId::proportional(TEXT_SIZE)),
         (TextStyle::Button, FontId::proportional(TEXT_SIZE)),
         (TextStyle::Small, FontId::proportional(11.0)),
-        (TextStyle::Monospace, mono(12.0)),
+        (TextStyle::Monospace, mono(11.0)),
     ]
     .into();
     style.drag_value_text_style = TextStyle::Monospace;
@@ -192,12 +274,12 @@ fn style(style: &mut egui::Style) {
     style.interaction.selectable_labels = false;
 
     let s = &mut style.spacing;
-    s.item_spacing = vec2(8.0, 6.0);
-    s.button_padding = vec2(10.0, 5.0);
-    s.interact_size = vec2(40.0, 28.0);
-    s.slider_rail_height = 4.0;
-    s.menu_margin = egui::Margin::same(6);
-    s.window_margin = egui::Margin::same(14);
+    s.item_spacing = vec2(6.0, 4.0);
+    s.button_padding = vec2(8.0, 3.0);
+    s.interact_size = vec2(36.0, CONTROL_HEIGHT);
+    s.slider_rail_height = 3.0;
+    s.menu_margin = egui::Margin::same(4);
+    s.window_margin = egui::Margin::same(12);
 
     let v = &mut style.visuals;
     *v = egui::Visuals::dark();
@@ -214,11 +296,11 @@ fn style(style: &mut egui::Style) {
     v.faint_bg_color = color::BG3;
     v.code_bg_color = color::BG1;
     v.window_stroke = Stroke::new(1.0, color::WINDOW_LINE);
-    v.window_corner_radius = CornerRadius::same(10);
+    v.window_corner_radius = CornerRadius::same(color::PANEL_RADIUS);
     v.menu_corner_radius = CornerRadius::same(8);
     v.weak_text_color = Some(color::LABEL);
-    v.selection.bg_fill = color::ACCENT;
-    v.selection.stroke = Stroke::new(1.0, color::ON_ACCENT);
+    v.selection.bg_fill = color::SELECTION;
+    v.selection.stroke = Stroke::new(1.0, color::TEXT);
     v.hyperlink_color = color::ACCENT_TEXT;
     v.slider_trailing_fill = true;
     v.handle_shape = egui::style::HandleShape::Circle;
@@ -230,7 +312,7 @@ fn style(style: &mut egui::Style) {
     };
 
     let w = &mut v.widgets;
-    let radius = CornerRadius::same(6);
+    let radius = CornerRadius::same(5);
     w.noninteractive.bg_fill = color::BG2;
     w.noninteractive.weak_bg_fill = color::BG2;
     w.noninteractive.bg_stroke = Stroke::new(1.0, color::LINE);
@@ -281,17 +363,17 @@ fn job(text: &str, font: FontId, color: Color32, letter_spacing: f32) -> LayoutJ
 
 /// Section title of a panel: small spaced capitals.
 pub fn section(ui: &mut Ui, title: &str) -> Response {
-    ui.label(job(&title.to_uppercase(), bold(11.0), color::LABEL, 0.77))
+    ui.label(job(&title.to_uppercase(), bold(10.0), color::LABEL, 0.6))
 }
 
 /// Small, discreet explanation text.
 pub fn hint(ui: &mut Ui, text: impl Into<String>) -> Response {
-    ui.label(egui::RichText::new(text).size(12.0).color(color::LABEL))
+    ui.label(egui::RichText::new(text).size(11.0).color(color::LABEL))
 }
 
 /// Small label above or before a field.
 pub fn field_label(ui: &mut Ui, text: &str) {
-    ui.label(egui::RichText::new(text).size(12.0).color(color::LABEL));
+    ui.label(egui::RichText::new(text).size(11.0).color(color::LABEL));
     // It names the drop-down under it, for screen readers (see `combo`).
     let here = (ui.id(), ui.ctx().cumulative_pass_nr(), text.to_owned());
     ui.data_mut(|d| d.insert_temp(field_label_id(), here));
@@ -318,7 +400,7 @@ pub fn name_control(ui: &Ui, id: egui::Id, name: &str, value: &str) {
 
 /// Vertical separator between groups of a bar.
 pub fn separator(ui: &mut Ui) {
-    let (rect, _) = ui.allocate_exact_size(vec2(1.0, 20.0), Sense::hover());
+    let (rect, _) = ui.allocate_exact_size(vec2(1.0, 16.0), Sense::hover());
     ui.painter().rect_filled(rect, 0.0, color::LINE);
 }
 
@@ -326,9 +408,9 @@ pub fn separator(ui: &mut Ui) {
 pub fn kbd(ui: &mut Ui, text: &str) -> Response {
     let galley = ui
         .painter()
-        .layout_no_wrap(text.to_owned(), mono(11.0), color::MUTED);
+        .layout_no_wrap(text.to_owned(), mono(10.0), color::MUTED);
     let (rect, response) =
-        ui.allocate_exact_size(vec2(galley.size().x + 10.0, 18.0), Sense::hover());
+        ui.allocate_exact_size(vec2(galley.size().x + 8.0, 16.0), Sense::hover());
     paint_kbd(ui.painter(), rect, galley);
     response
 }
@@ -396,7 +478,7 @@ pub fn row_tip(response: Response, name: &str, elided: bool, tip: &str) -> Respo
 
 /// Frameless icon button, 28 × 28 (hover: discreet background).
 pub fn icon_button(ui: &mut Ui, glyph: &str, tip: &str, enabled: bool) -> Response {
-    let response = icon_cell(ui, glyph, tip, enabled, false, 28.0, 16.0);
+    let response = icon_cell(ui, glyph, tip, enabled, Lit::Off, ICON_BUTTON, ICON_GLYPH);
     response.widget_info(|| {
         egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, spoken_name(glyph, tip))
     });
@@ -405,7 +487,8 @@ pub fn icon_button(ui: &mut Ui, glyph: &str, tip: &str, enabled: bool) -> Respon
 
 /// Icon button that stays highlighted while `on` (e.g. constrain proportions).
 pub fn icon_toggle(ui: &mut Ui, glyph: &str, tip: &str, on: &mut bool) -> Response {
-    let mut response = icon_cell(ui, glyph, tip, true, *on, 28.0, 16.0);
+    let lit = if *on { Lit::Soft } else { Lit::Off };
+    let mut response = icon_cell(ui, glyph, tip, true, lit, ICON_BUTTON, ICON_GLYPH);
     if response.clicked() {
         *on = !*on;
         response.mark_changed();
@@ -443,12 +526,22 @@ fn describe(ui: &Ui, response: &Response, name: &str, tip: &str) {
     }
 }
 
+/// How an icon button shows that it is on.
+#[derive(Clone, Copy, PartialEq)]
+enum Lit {
+    Off,
+    /// A toggle: the accent's tint.
+    Soft,
+    /// The active tool: the accent itself.
+    Solid,
+}
+
 fn icon_cell(
     ui: &mut Ui,
     glyph: &str,
     tip: &str,
     enabled: bool,
-    on: bool,
+    lit: Lit,
     size: f32,
     glyph_size: f32,
 ) -> Response {
@@ -459,7 +552,9 @@ fn icon_cell(
     };
     let (rect, response) = ui.allocate_exact_size(Vec2::splat(size), sense);
     let hovered = enabled && response.hovered();
-    let (fill, fg) = if on {
+    let (fill, fg) = if lit == Lit::Solid {
+        (color::ACCENT, color::ON_ACCENT)
+    } else if lit == Lit::Soft {
         (color::ACCENT_SOFT, color::ACCENT_TEXT)
     } else if hovered {
         (color::BG3, color::TEXT)
@@ -469,7 +564,7 @@ fn icon_cell(
         (Color32::TRANSPARENT, color::MUTED.gamma_multiply(0.35))
     };
     ui.painter()
-        .rect_filled(rect, if size > 30.0 { 8.0 } else { 6.0 }, fill);
+        .rect_filled(rect, if size > 26.0 { 7.0 } else { 5.0 }, fill);
     ui.painter().text(
         rect.center(),
         Align2::CENTER_CENTER,
@@ -484,9 +579,10 @@ fn icon_cell(
     }
 }
 
-/// Tool bar button: 36 × 36 icon, tooltip with the tool's name and key.
+/// Tool rail button: 28 × 28 icon, tooltip with the tool's name and key.
 pub fn tool_button(ui: &mut Ui, glyph: &str, name: &str, key: &str, selected: bool) -> Response {
-    let response = icon_cell(ui, glyph, "", true, selected, 36.0, 18.0);
+    let lit = if selected { Lit::Solid } else { Lit::Off };
+    let response = icon_cell(ui, glyph, "", true, lit, TOOL_BUTTON, TOOL_GLYPH);
     response
         .widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Button, true, selected, name));
     tip_with_key(response, name, key)
@@ -501,7 +597,7 @@ pub enum Kind {
     Ai,
 }
 
-/// Button, 28 px high. `width`: fixed width (otherwise fitted).
+/// Button, [`CONTROL_HEIGHT`] high. `width`: fixed width (otherwise fitted).
 pub fn button(ui: &mut Ui, label: &str, kind: Kind, width: Option<f32>, enabled: bool) -> Response {
     button_with_icon(ui, None, label, kind, width, enabled)
 }
@@ -529,7 +625,7 @@ pub fn keyed_button(
     width: Option<f32>,
     enabled: bool,
 ) -> Response {
-    let icon_w = if glyph.is_some() { 23.0 } else { 0.0 };
+    let icon_w = if glyph.is_some() { 20.0 } else { 0.0 };
     // A fixed width too narrow for the label cuts it with "…"; the
     // tooltip then shows it whole.
     let mut job = LayoutJob::single_section(
@@ -540,13 +636,13 @@ pub fn keyed_button(
         job.wrap = egui::text::TextWrapping::truncate_at_width((w - icon_w - 16.0).max(0.0));
     }
     let galley = ui.painter().layout_job(job);
-    let w = width.unwrap_or(galley.size().x + icon_w + 24.0);
+    let w = width.unwrap_or(galley.size().x + icon_w + 20.0);
     let sense = if enabled {
         Sense::click()
     } else {
         Sense::hover()
     };
-    let (rect, mut response) = ui.allocate_exact_size(vec2(w, 28.0), sense);
+    let (rect, mut response) = ui.allocate_exact_size(vec2(w, CONTROL_HEIGHT), sense);
     if galley.elided || !key.is_empty() {
         response = tip_with_key(response, label, key);
     }
@@ -554,7 +650,7 @@ pub fn keyed_button(
     let painter = ui.painter();
     painter.rect(
         rect,
-        6.0,
+        5.0,
         fill,
         Stroke::new(1.0, border),
         StrokeKind::Inside,
@@ -568,10 +664,10 @@ pub fn keyed_button(
             fg
         };
         painter.text(
-            pos2(x + 8.0, rect.center().y),
+            pos2(x + 7.0, rect.center().y),
             Align2::CENTER_CENTER,
             glyph,
-            FontId::proportional(16.0),
+            FontId::proportional(14.0),
             icon_color,
         );
         x += icon_w;
@@ -608,7 +704,7 @@ fn field_shape(rect: Rect, hovered: bool, focused: bool) -> egui::Shape {
     };
     egui::Shape::Rect(egui::epaint::RectShape::new(
         rect,
-        6.0,
+        5.0,
         color::BG0,
         Stroke::new(1.0, border),
         StrokeKind::Inside,
@@ -721,9 +817,9 @@ fn number_field_in<N: Numeric>(
         )
         .size()
         .x
-        + 2.0 * ui.spacing().button_padding.x;
-    let width = width.max(8.0 + label_w + 4.0 + value_w.max(44.0) + 4.0);
-    let (rect, _) = ui.allocate_exact_size(vec2(width, 28.0), Sense::hover());
+        + 6.0;
+    let width = width.max(8.0 + label_w + 4.0 + value_w.max(28.0) + 4.0);
+    let (rect, _) = ui.allocate_exact_size(vec2(width, CONTROL_HEIGHT), Sense::hover());
     let hovered = ui.rect_contains_pointer(rect);
     let painter = ui.painter().clone();
     // The frame goes under the value, but its state is known only after it.
@@ -745,6 +841,10 @@ fn number_field_in<N: Numeric>(
             .layout(egui::Layout::right_to_left(egui::Align::Center)),
     );
     frameless(&mut child);
+    // As wide as its value, which the field was made for (and so is its
+    // text field, once clicked).
+    child.spacing_mut().button_padding.x = 3.0;
+    child.spacing_mut().interact_size.x = value_w.max(36.0).min(value_rect.width());
     let mut drag = bounded_drag(value, range)
         .suffix(if empty { "" } else { suffix })
         .speed(0.5)
@@ -812,16 +912,16 @@ pub fn text_field(
     id: egui::Id,
 ) -> egui::text_edit::TextEditOutput {
     forget_field_label(ui);
-    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 32.0), Sense::hover());
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 26.0), Sense::hover());
     let hovered = ui.rect_contains_pointer(rect);
     let painter = ui.painter().clone();
     let frame = painter.add(egui::Shape::Noop);
     let label_w = painter
-        .layout_no_wrap(label.to_owned(), FontId::proportional(12.0), color::LABEL)
+        .layout_no_wrap(label.to_owned(), FontId::proportional(11.0), color::LABEL)
         .size()
         .x;
     let edit_rect = Rect::from_min_max(
-        pos2(rect.left() + 16.0 + label_w, rect.top()),
+        pos2(rect.left() + 14.0 + label_w, rect.top()),
         pos2(rect.right() - 6.0, rect.bottom()),
     );
     let mut child = ui.new_child(
@@ -845,10 +945,10 @@ pub fn text_field(
         field_shape(rect, hovered, output.response.has_focus()),
     );
     painter.text(
-        pos2(rect.left() + 10.0, rect.center().y),
+        pos2(rect.left() + 8.0, rect.center().y),
         Align2::LEFT_CENTER,
         label,
-        FontId::proportional(12.0),
+        FontId::proportional(11.0),
         color::LABEL,
     );
     output
@@ -863,6 +963,9 @@ fn frameless(ui: &mut Ui) {
         state.bg_stroke = Stroke::NONE;
     }
     ui.visuals_mut().text_edit_bg_color = Some(Color32::TRANSPARENT);
+    // The field's frame shows the focus: no second frame inside it (the
+    // stroke's color is still that of selected text).
+    ui.visuals_mut().selection.stroke.width = 0.0;
 }
 
 /// "Scrub" field: label on the left, value on the right, a 2 px accent bar
@@ -879,7 +982,8 @@ pub fn scrub(
 ) -> Response {
     let (min, max) = (*range.start(), *range.end());
     let width = width.max(scrub_min_width(ui, label, value_text));
-    let (rect, mut response) = ui.allocate_exact_size(vec2(width, 28.0), Sense::click_and_drag());
+    let (rect, mut response) =
+        ui.allocate_exact_size(vec2(width, CONTROL_HEIGHT), Sense::click_and_drag());
     claim_first_field(ui, response.id);
     let id = response.id.with("typing");
     let mut typing: Option<String> = ui.data(|d| d.get_temp(id));
@@ -917,7 +1021,7 @@ pub fn scrub(
                 }
             }
         }
-        let edit_rect = rect.shrink2(vec2(8.0, 2.0));
+        let edit_rect = rect.shrink2(vec2(6.0, 2.0));
         let mut child = ui.new_child(
             egui::UiBuilder::new()
                 .max_rect(edit_rect)
@@ -929,7 +1033,7 @@ pub fn scrub(
             .frame(egui::Frame::NONE)
             .horizontal_align(egui::Align::Max)
             .desired_width(edit_rect.width())
-            .font(mono_medium(12.0))
+            .font(mono_medium(11.0))
             .show(&mut child);
         if out.response.lost_focus() {
             // Esc gives up the typed value, like Photoshop.
@@ -953,17 +1057,17 @@ pub fn scrub(
         let painter = ui.painter();
         field_frame(painter, rect, response.hovered(), response.dragged());
         painter.text(
-            pos2(rect.left() + 10.0, rect.center().y),
+            pos2(rect.left() + 8.0, rect.center().y),
             Align2::LEFT_CENTER,
             label,
-            FontId::proportional(12.0),
+            FontId::proportional(11.0),
             color::LABEL,
         );
         painter.text(
-            pos2(rect.right() - 10.0, rect.center().y),
+            pos2(rect.right() - 8.0, rect.center().y),
             Align2::RIGHT_CENTER,
             value_text,
-            mono_medium(12.0),
+            mono_medium(11.0),
             color::TEXT,
         );
         let t = ((*value - min) / (max - min)).clamp(0.0, 1.0);
@@ -994,15 +1098,15 @@ pub fn scrub(
 fn scrub_min_width(ui: &Ui, label: &str, value_text: &str) -> f32 {
     let painter = ui.painter();
     let label_w = painter
-        .layout_no_wrap(label.to_owned(), FontId::proportional(12.0), color::LABEL)
+        .layout_no_wrap(label.to_owned(), FontId::proportional(11.0), color::LABEL)
         .size()
         .x;
     let digits = "0".repeat(value_text.chars().count().max(5));
     let value_w = painter
-        .layout_no_wrap(digits, mono_medium(12.0), color::TEXT)
+        .layout_no_wrap(digits, mono_medium(11.0), color::TEXT)
         .size()
         .x;
-    10.0 + label_w + 12.0 + value_w + 10.0
+    8.0 + label_w + 10.0 + value_w + 8.0
 }
 
 /// Drop-down list: optional label in grey, then the chosen value.
@@ -1088,23 +1192,17 @@ pub fn segmented<T: PartialEq + Copy>(
                 .layout_no_wrap((*label).to_owned(), font.clone(), color::TEXT)
                 .size()
                 .x;
-            (w + 12.0).max(26.0)
+            (w + 14.0).max(24.0)
         })
         .collect();
-    let total = widths.iter().sum::<f32>() + 2.0 * (options.len() as f32 - 1.0) + 6.0;
-    let (rect, group) = ui.allocate_exact_size(vec2(total, 28.0), Sense::hover());
-    ui.painter().rect(
-        rect,
-        7.0,
-        color::BG0,
-        Stroke::new(1.0, color::LINE),
-        StrokeKind::Inside,
-    );
+    let total = widths.iter().sum::<f32>() + (options.len() as f32 - 1.0) + 4.0;
+    let (rect, group) = ui.allocate_exact_size(vec2(total, CONTROL_HEIGHT), Sense::hover());
+    ui.painter().rect_filled(rect, 6.0, color::BG0);
     let mut changed = false;
-    let mut x = rect.left() + 3.0;
+    let mut x = rect.left() + 2.0;
     for (i, ((option, label, tip), w)) in options.iter().zip(widths).enumerate() {
-        let r = Rect::from_min_size(pos2(x, rect.top() + 3.0), vec2(w, 22.0));
-        x += w + 2.0;
+        let r = Rect::from_min_size(pos2(x, rect.top() + 2.0), vec2(w, CONTROL_HEIGHT - 4.0));
+        x += w + 1.0;
         let mut response = ui.interact(r, group.id.with(i), Sense::click());
         let selected = *value == *option;
         let name = spoken_name(label, tip);
@@ -1117,13 +1215,7 @@ pub fn segmented<T: PartialEq + Copy>(
         }
         let painter = ui.painter();
         if selected {
-            painter.rect(
-                r,
-                5.0,
-                color::BG3,
-                Stroke::new(1.0, color::LINE_HOVER),
-                StrokeKind::Inside,
-            );
+            painter.rect_filled(r, 5.0, color::RAISED);
         }
         let fg = if selected || response.hovered() {
             color::TEXT
@@ -1143,20 +1235,14 @@ pub fn segmented<T: PartialEq + Copy>(
 /// switches its own boolean. `(value, label, font, tooltip)`.
 pub fn toggles(ui: &mut Ui, options: &mut [(&mut bool, &str, FontId, &str)]) -> bool {
     let n = options.len();
-    let total = 26.0 * n as f32 + 2.0 * (n as f32 - 1.0) + 6.0;
-    let (rect, group) = ui.allocate_exact_size(vec2(total, 28.0), Sense::hover());
-    ui.painter().rect(
-        rect,
-        7.0,
-        color::BG0,
-        Stroke::new(1.0, color::LINE),
-        StrokeKind::Inside,
-    );
+    let total = 24.0 * n as f32 + (n as f32 - 1.0) + 4.0;
+    let (rect, group) = ui.allocate_exact_size(vec2(total, CONTROL_HEIGHT), Sense::hover());
+    ui.painter().rect_filled(rect, 6.0, color::BG0);
     let mut changed = false;
     for (i, (value, label, font, tip)) in options.iter_mut().enumerate() {
         let r = Rect::from_min_size(
-            pos2(rect.left() + 3.0 + 28.0 * i as f32, rect.top() + 3.0),
-            vec2(26.0, 22.0),
+            pos2(rect.left() + 2.0 + 25.0 * i as f32, rect.top() + 2.0),
+            vec2(24.0, CONTROL_HEIGHT - 4.0),
         );
         let response = ui.interact(r, group.id.with(i), Sense::click());
         let on = **value;
@@ -1166,13 +1252,7 @@ pub fn toggles(ui: &mut Ui, options: &mut [(&mut bool, &str, FontId, &str)]) -> 
             .widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Checkbox, true, on, name));
         let response = response.on_hover_text(*tip);
         if **value {
-            ui.painter().rect(
-                r,
-                5.0,
-                color::BG3,
-                Stroke::new(1.0, color::LINE_HOVER),
-                StrokeKind::Inside,
-            );
+            ui.painter().rect_filled(r, 5.0, color::RAISED);
         }
         let fg = if **value || response.hovered() {
             color::TEXT
@@ -1199,7 +1279,7 @@ pub fn checkbox(ui: &mut Ui, value: &mut bool, label: &str) -> Response {
         .painter()
         .layout_no_wrap(label.to_owned(), font, color::MUTED);
     let (rect, mut response) =
-        ui.allocate_exact_size(vec2(21.0 + galley.size().x, 28.0), Sense::click());
+        ui.allocate_exact_size(vec2(20.0 + galley.size().x, CONTROL_HEIGHT), Sense::click());
     if response.clicked() {
         *value = !*value;
         response.mark_changed();
@@ -1207,7 +1287,7 @@ pub fn checkbox(ui: &mut Ui, value: &mut bool, label: &str) -> Response {
     let on = *value;
     response
         .widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Checkbox, true, on, label));
-    let boxed = Rect::from_center_size(pos2(rect.left() + 7.0, rect.center().y), Vec2::splat(14.0));
+    let boxed = Rect::from_center_size(pos2(rect.left() + 7.0, rect.center().y), Vec2::splat(13.0));
     paint_check(ui.painter(), boxed, *value, response.hovered());
     let fg = if response.hovered() {
         color::TEXT
@@ -1215,7 +1295,7 @@ pub fn checkbox(ui: &mut Ui, value: &mut bool, label: &str) -> Response {
         color::MUTED
     };
     ui.painter().galley(
-        pos2(rect.left() + 21.0, rect.center().y - galley.size().y / 2.0),
+        pos2(rect.left() + 20.0, rect.center().y - galley.size().y / 2.0),
         galley,
         fg,
     );
@@ -1248,9 +1328,9 @@ fn paint_check(painter: &Painter, r: Rect, on: bool, hovered: bool) {
     }
 }
 
-/// On/off switch, 30 × 18.
+/// On/off switch, 26 × 16.
 pub fn switch(ui: &mut Ui, value: &mut bool, tip: &str) -> Response {
-    let (rect, mut response) = ui.allocate_exact_size(vec2(30.0, 18.0), Sense::click());
+    let (rect, mut response) = ui.allocate_exact_size(vec2(26.0, 16.0), Sense::click());
     if response.clicked() {
         *value = !*value;
         response.mark_changed();
@@ -1261,9 +1341,9 @@ pub fn switch(ui: &mut Ui, value: &mut bool, tip: &str) -> Response {
         t,
     );
     let painter = ui.painter();
-    painter.rect_filled(rect, 9.0, Color32::from(track));
-    let x = egui::lerp(rect.left() + 9.0..=rect.right() - 9.0, t);
-    painter.circle_filled(pos2(x, rect.center().y), 7.0, Color32::WHITE);
+    painter.rect_filled(rect, 8.0, Color32::from(track));
+    let x = egui::lerp(rect.left() + 8.0..=rect.right() - 8.0, t);
+    painter.circle_filled(pos2(x, rect.center().y), 6.0, color::TEXT);
     let on = *value;
     response.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Checkbox, true, on, tip));
     response.on_hover_text(tip)

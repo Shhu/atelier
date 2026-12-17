@@ -1935,15 +1935,17 @@ pub(super) fn draw_frame(
 /// Height of the "W × H" pill, and the room the zoom bar takes at the
 /// bottom of the canvas (with a gap).
 const PILL_HEIGHT: f32 = 18.0;
-const ZOOM_BAR_ROOM: f32 = 16.0 + 36.0 + 6.0;
+const ZOOM_BAR_ROOM: f32 = 8.0 + 24.0 + 6.0;
 
 /// Height of the document tab strip above the canvas.
-const TAB_STRIP_HEIGHT: f32 = 34.0;
+const TAB_STRIP_HEIGHT: f32 = 28.0;
 /// Longest tab name, and how short names get when tabs don't fit.
 const TAB_NAME_MAX: f32 = 180.0;
 const TAB_NAME_MIN: f32 = 48.0;
+/// Room before a tab's name (its dot when active).
+const TAB_LEAD: f32 = 20.0;
 /// Room for the "+" button after the tabs.
-const TAB_PLUS_WIDTH: f32 = 40.0;
+const TAB_PLUS_WIDTH: f32 = 32.0;
 
 impl AtelierApp {
     /// Tab strip: one tab per open document (name, zoom, unsaved dot /
@@ -1952,7 +1954,7 @@ impl AtelierApp {
     fn document_tabs(&mut self, ui: &mut egui::Ui, strip: Rect) {
         use ui_kit::color;
         let painter = ui.painter_at(strip);
-        painter.rect_filled(strip, 0.0, color::BG1);
+        painter.rect_filled(strip, 0.0, color::TAB_STRIP);
         let font = egui::FontId::proportional(ui_kit::TEXT_SIZE);
         let name_width = |name: &str| {
             painter
@@ -1979,11 +1981,11 @@ impl AtelierApp {
                     zoom
                 };
                 let zoom_w = painter
-                    .layout_no_wrap(zoom.clone(), ui_kit::mono(12.0), color::LABEL)
+                    .layout_no_wrap(zoom.clone(), ui_kit::mono(11.0), color::LABEL)
                     .size()
                     .x;
                 let natural = name_width(&name).min(TAB_NAME_MAX);
-                (name, natural, zoom, 14.0 + 8.0 + zoom_w + 8.0 + 20.0 + 8.0)
+                (name, natural, zoom, TAB_LEAD + 6.0 + zoom_w + 4.0 + 16.0 + 5.0)
             })
             .collect();
         // Too many to fit: the names get shorter (all the same maximum),
@@ -2028,7 +2030,7 @@ impl AtelierApp {
 
         let clip = Rect::from_min_max(strip.min, pos2(strip.left() + room, strip.bottom()));
         let painter = ui.painter_at(clip);
-        let mut x = strip.left() - scroll;
+        let mut x = strip.left() + 4.0 - scroll;
         let (mut switch, mut close) = (None, None);
         for (i, ((name, _, zoom, _), width)) in tabs.into_iter().zip(widths).enumerate() {
             let tab = Rect::from_min_size(pos2(x, strip.top()), vec2(width, strip.height()));
@@ -2041,34 +2043,25 @@ impl AtelierApp {
             let name =
                 painter.layout_no_wrap(shorten(&painter, &name, cap), font.clone(), color::TEXT);
             let name_w = name.size().x;
-            let zoom = painter.layout_no_wrap(zoom, ui_kit::mono(12.0), Color32::PLACEHOLDER);
+            let zoom = painter.layout_no_wrap(zoom, ui_kit::mono(11.0), Color32::PLACEHOLDER);
             let response = ui.interact(
                 tab.intersect(clip),
                 ui.id().with(("doc-tab", i)),
                 Sense::click(),
             );
-            let fill = if active {
-                color::BG0
-            } else if response.hovered() {
-                color::BG2
-            } else {
-                color::BG1
-            };
-            painter.rect_filled(tab, 0.0, fill);
+            // The active one: a pill with the accent's dot.
+            let pill = Rect::from_center_size(tab.center(), vec2(tab.width() - 2.0, 22.0));
             if active {
-                let top = Rect::from_min_size(tab.min, vec2(tab.width(), 2.0));
-                painter.rect_filled(top, 0.0, color::ACCENT);
+                painter.rect_filled(pill, 6.0, color::RAISED);
+                painter.circle_filled(pos2(pill.left() + 11.5, pill.center().y), 2.5, color::ACCENT);
+            } else if response.hovered() {
+                painter.rect_filled(pill, 6.0, color::BG3);
             }
-            painter.vline(
-                tab.right() - 0.5,
-                tab.y_range(),
-                UiStroke::new(1.0, color::LINE),
-            );
             let text = if active { color::TEXT } else { color::MUTED };
             let mid = tab.center().y;
-            let mut at = tab.left() + 14.0;
+            let mut at = tab.left() + TAB_LEAD;
             painter.galley(pos2(at, mid - name.size().y / 2.0), name, text);
-            at += name_w + 8.0;
+            at += name_w + 6.0;
             painter.galley(pos2(at, mid - zoom.size().y / 2.0), zoom, color::LABEL);
             if response.clicked() {
                 switch = Some(i);
@@ -2081,16 +2074,16 @@ impl AtelierApp {
             }
 
             // Close button; while unsaved, a dot until hovered.
-            let button = Rect::from_center_size(pos2(tab.right() - 18.0, mid), Vec2::splat(20.0));
+            let button = Rect::from_center_size(pos2(tab.right() - 14.0, mid), Vec2::splat(16.0));
             if !clip.contains_rect(button) {
                 continue;
             }
             let response = ui.interact(button, ui.id().with(("doc-tab-close", i)), Sense::click());
             if response.hovered() {
-                painter.rect_filled(button, 5.0, color::BG3);
+                painter.rect_filled(button, 4.0, color::BUTTON_HOVER);
             }
             if doc.modified && !response.hovered() {
-                painter.circle_filled(button.center(), 4.0, color::MUTED);
+                painter.circle_filled(button.center(), 3.5, color::MUTED);
             } else {
                 let fg = if response.hovered() {
                     color::TEXT
@@ -2101,7 +2094,7 @@ impl AtelierApp {
                     button.center(),
                     egui::Align2::CENTER_CENTER,
                     icon::X,
-                    egui::FontId::proportional(12.0),
+                    egui::FontId::proportional(11.0),
                     fg,
                 );
             }
@@ -2114,11 +2107,12 @@ impl AtelierApp {
         ui.painter_at(strip).hline(
             strip.x_range(),
             strip.bottom() - 0.5,
-            UiStroke::new(1.0, color::LINE),
+            UiStroke::new(1.0, color::PANEL_LINE),
         );
 
-        let plus_x = x.min(clip.right()) + 6.0;
-        let plus = Rect::from_min_size(pos2(plus_x, strip.top() + 3.0), Vec2::splat(28.0));
+        let plus_x = x.min(clip.right()) + 2.0;
+        let side = ui_kit::ICON_BUTTON;
+        let plus = Rect::from_min_size(pos2(plus_x, strip.center().y - side / 2.0), Vec2::splat(side));
         let response = ui.put(plus, |ui: &mut egui::Ui| {
             ui_kit::icon_button(ui, icon::PLUS, "", true)
         });
@@ -2134,63 +2128,63 @@ impl AtelierApp {
         }
     }
 
-    /// Floating zoom bar at the bottom center: −, zoom, +, Fit, 1:1.
+    /// Floating zoom pill at the bottom right: −, zoom, +, Fit, 1:1.
     fn zoom_bar(&mut self, ui: &mut egui::Ui, area: Rect) {
         use ui_kit::color;
         let (bar, actual_w) = zoom_bar_geometry(ui, area);
         let painter = ui.painter_at(area);
         painter.add(
             egui::epaint::Shadow {
-                offset: [0, 10],
-                blur: 28,
+                offset: [0, 4],
+                blur: 12,
                 spread: 0,
-                color: Color32::from_black_alpha(115),
+                color: Color32::from_black_alpha(90),
             }
-            .as_shape(bar, 10.0),
+            .as_shape(bar, 7.0),
         );
         painter.rect(
             bar,
-            10.0,
-            color::BG2.gamma_multiply(0.92),
-            UiStroke::new(1.0, color::LINE),
+            7.0,
+            color::BG2,
+            UiStroke::new(1.0, color::WINDOW_LINE),
             StrokeKind::Inside,
         );
 
         let builder = egui::UiBuilder::new()
-            .max_rect(bar.shrink(4.0))
+            .max_rect(bar.shrink(2.0))
             .layout(egui::Layout::left_to_right(egui::Align::Center));
         let mut zoom_to = None;
         ui.scope_builder(builder, |ui| {
             ui.spacing_mut().item_spacing.x = ZOOM_BAR_GAP;
             let ctx = ui.ctx().clone();
             let key = |s: &KeyboardShortcut| keys::shortcut(&ctx, s);
-            let out = ui_kit::icon_button(ui, icon::MINUS, "", true);
+            let out = plain_button(ui, icon::MINUS, ZOOM_BUTTON);
             if ui_kit::tip_with_key(out, &t!("menu-view-zoom-out"), &key(&SHORTCUT_ZOOM_OUT))
                 .clicked()
             {
                 zoom_to = Some(Action::ZoomOut);
             }
-            let (label, _) = ui.allocate_exact_size(vec2(56.0, 28.0), Sense::hover());
+            let (label, _) = ui.allocate_exact_size(vec2(ZOOM_LABEL, 20.0), Sense::hover());
             ui.painter().text(
                 label.center(),
                 egui::Align2::CENTER_CENTER,
                 zoom_label(self.zoom),
-                ui_kit::mono(12.0),
+                ui_kit::mono(11.0),
                 color::TEXT,
             );
-            let zoom_in = ui_kit::icon_button(ui, icon::PLUS, "", true);
+            let zoom_in = plain_button(ui, icon::PLUS, ZOOM_BUTTON);
             if ui_kit::tip_with_key(zoom_in, &t!("menu-view-zoom-in"), &key(&SHORTCUT_ZOOM_IN))
                 .clicked()
             {
                 zoom_to = Some(Action::ZoomIn);
             }
-            let (sep, _) = ui.allocate_exact_size(vec2(9.0, 20.0), Sense::hover());
+            let (sep, _) = ui.allocate_exact_size(vec2(5.0, 14.0), Sense::hover());
             ui.painter().rect_filled(
-                Rect::from_center_size(sep.center(), vec2(1.0, 20.0)),
+                Rect::from_center_size(sep.center(), vec2(1.0, 14.0)),
                 0.0,
                 color::LINE,
             );
-            let fit = ui_kit::icon_button(ui, icon::CORNERS_OUT, "", true);
+            let fit = plain_button(ui, icon::CORNERS_OUT, ZOOM_BUTTON);
             if ui_kit::tip_with_key(fit, &t!("menu-view-fit-on-screen"), &key(&SHORTCUT_FIT))
                 .clicked()
             {
@@ -2240,32 +2234,36 @@ impl AtelierApp {
     }
 }
 
-const ZOOM_BAR_GAP: f32 = 2.0;
+const ZOOM_BAR_GAP: f32 = 1.0;
+/// A button of the zoom pill, and its zoom value.
+const ZOOM_BUTTON: f32 = 22.0;
+const ZOOM_LABEL: f32 = 44.0;
 
-/// Zoom bar: its rectangle (bottom center of `area`) and the width of its
+/// Zoom pill: its rectangle (bottom right of `area`) and the width of its
 /// "1:1" button.
 fn zoom_bar_geometry(ui: &egui::Ui, area: Rect) -> (Rect, f32) {
-    let font = ui_kit::medium(ui_kit::TEXT_SIZE);
+    let font = ui_kit::medium(11.0);
     let actual_w = ui
         .painter()
         .layout_no_wrap("1:1".to_owned(), font, ui_kit::color::TEXT)
         .size()
         .x
-        + 20.0;
-    let width = 4.0 + 28.0 + 56.0 + 28.0 + 9.0 + 28.0 + actual_w + 5.0 * ZOOM_BAR_GAP + 4.0;
-    let bar = Rect::from_center_size(
-        pos2(area.center().x, area.bottom() - 16.0 - 18.0),
-        vec2(width, 36.0),
+        + 12.0;
+    let width = 2.0 + 3.0 * ZOOM_BUTTON + ZOOM_LABEL + 5.0 + actual_w + 5.0 * ZOOM_BAR_GAP + 2.0;
+    let height = 24.0;
+    let bar = Rect::from_min_size(
+        pos2(area.right() - 8.0 - width, area.bottom() - 8.0 - height),
+        vec2(width, height),
     );
     (bar, actual_w)
 }
 
-/// Frameless text button of the zoom bar.
+/// Frameless button of the zoom pill: a glyph or a short label.
 fn plain_button(ui: &mut egui::Ui, label: &str, width: f32) -> egui::Response {
     use ui_kit::color;
-    let (rect, response) = ui.allocate_exact_size(vec2(width, 28.0), Sense::click());
+    let (rect, response) = ui.allocate_exact_size(vec2(width, 20.0), Sense::click());
     let fg = if response.hovered() {
-        ui.painter().rect_filled(rect, 6.0, color::BG3);
+        ui.painter().rect_filled(rect, 5.0, color::BG3);
         color::TEXT
     } else {
         color::MUTED
@@ -2274,7 +2272,7 @@ fn plain_button(ui: &mut egui::Ui, label: &str, width: f32) -> egui::Response {
         rect.center(),
         egui::Align2::CENTER_CENTER,
         label,
-        ui_kit::medium(ui_kit::TEXT_SIZE),
+        ui_kit::medium(11.0),
         fg,
     );
     response
@@ -2283,13 +2281,13 @@ fn plain_button(ui: &mut egui::Ui, label: &str, width: f32) -> egui::Response {
 /// Canvas area background: darkest color with a dot grid fixed to the screen.
 fn paint_backdrop(painter: &Painter, area: Rect) {
     painter.rect_filled(area, 0.0, ui_kit::color::BG0);
-    const SPACING: f32 = 24.0;
+    const SPACING: f32 = 16.0;
     let mut dots = egui::epaint::Mesh::default();
     let mut y = area.top() + SPACING / 2.0;
     while y < area.bottom() {
         let mut x = area.left() + SPACING / 2.0;
         while x < area.right() {
-            let dot = Rect::from_center_size(pos2(x.round(), y.round()), Vec2::splat(2.0));
+            let dot = Rect::from_center_size(pos2(x.round(), y.round()), Vec2::splat(1.5));
             dots.add_colored_rect(dot, ui_kit::color::DOT);
             x += SPACING;
         }

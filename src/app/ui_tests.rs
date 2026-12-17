@@ -142,7 +142,9 @@ fn bar_height(h: &Harness<'static, AtelierApp>) -> f32 {
 fn bar_fits(h: &Harness<'static, AtelierApp>, what: &str) {
     use egui_kittest::kittest::{NodeT as _, by};
     let width = h.ctx.content_rect().width();
-    let bottom = 40.0 + 16.0 + bar_height(h);
+    // Under the title bar, the bar's margins and border.
+    let top = ui_kit::chrome::TITLE_BAR;
+    let bottom = top + 6.0 + bar_height(h);
     let mut seen = 0;
     for node in h.query_all(by().predicate(|_| true)) {
         let Some(b) = node.accesskit_node().bounding_box() else {
@@ -152,7 +154,7 @@ fn bar_fits(h: &Harness<'static, AtelierApp>, what: &str) {
             pos2(b.x0 as f32, b.y0 as f32),
             pos2(b.x1 as f32, b.y1 as f32),
         );
-        if r.top() >= 40.0 && r.bottom() <= bottom && r.width() < width - 1.0 {
+        if r.top() >= top && r.bottom() <= bottom && r.width() < width - 1.0 {
             seen += 1;
             assert!(
                 r.right() <= width,
@@ -349,14 +351,14 @@ fn a_submenu_with_nothing_available_is_greyed() {
 #[test]
 fn a_tall_panel_lists_more_layers() {
     let mut h = window_with(Lang::En, [1600.0, 1400.0], Tool::Brush);
-    for _ in 0..8 {
+    for _ in 0..15 {
         h.state_mut().run(Action::NewLayer);
     }
     h.run_steps(4);
-    // Its heading, the blend row, the buttons and more than 5 rows of 46.
+    // Its heading, the blend row, the buttons and more than 12 rows of 25.
     let heading = h.get_by_label(&t!("panel-layers")).rect();
-    let height = 1400.0 - 28.0 - heading.top();
-    assert!(height > 42.0 + 36.0 + 6.0 + 41.0 + 6.0 * 46.0, "{height}");
+    let height = 1400.0 - ui_kit::chrome::STATUS_BAR - heading.top();
+    assert!(height > 28.0 + 30.0 + 4.0 + 28.0 + 13.0 * 25.0, "{height}");
 }
 
 /// Steps in the active document's history.

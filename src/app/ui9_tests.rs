@@ -128,7 +128,7 @@ fn a_clipped_menu_says_it_goes_on_and_scrolls_under_the_pointer() {
     assert_eq!(top(&h).top(), first.top());
 }
 
-/// At 660×500 the locks go into the heading and the list shows 3 rows; a
+/// At 660×500 the locks go into the heading and the list shows 6 rows; a
 /// lock there works through a real click.
 #[test]
 fn the_layers_list_stays_usable_in_a_low_window() {
@@ -152,10 +152,11 @@ fn the_layers_list_stays_usable_in_a_low_window() {
     h.run_steps(4);
     let doc = h.state().doc.as_ref().unwrap();
     assert!(doc.active_layer().locks.position);
-    // The list: between the blend row (36) and the footer (41), above the
-    // status bar (28), 3 rows of 44 and their gaps.
-    let list = screen.bottom() - 28.0 - 41.0 - (heading.bottom() + 36.0);
-    assert!(list >= 3.0 * 44.0 + 4.0, "{list}");
+    // The list: between the blend row (30) and the footer (28), above the
+    // gap and the status bar, 6 rows of 24 and their gaps.
+    let bars = ui_kit::chrome::STATUS_BAR + ui_kit::chrome::GAP;
+    let list = screen.bottom() - bars - 28.0 - (heading.bottom() + 30.0);
+    assert!(list >= 6.0 * 24.0 + 5.0, "{list}");
     // A tall panel keeps the row, with its word.
     let h = window(1280.0, 800.0, Lang::Fr);
     assert!(h.query_by_label(&t!("layers8-lock-label")).is_some());

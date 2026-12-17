@@ -28,7 +28,7 @@ const POSITION_LIMIT: i64 = 1_000_000;
 impl AtelierApp {
     /// Options of the active tool.
     pub(super) fn options_bar(&mut self, ui: &mut egui::Ui) {
-        ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
+        ui.spacing_mut().item_spacing = vec2(8.0, 4.0);
         ui.label(
             egui::RichText::new(self.tool.name())
                 .font(ui_kit::bold(ui_kit::TEXT_SIZE))
@@ -155,7 +155,7 @@ impl AtelierApp {
         let mut rows = ui.new_child(
             egui::UiBuilder::new()
                 .id_salt("options_bar_rows")
-                .max_rect(Rect::from_min_size(top, vec2(width, 28.0)))
+                .max_rect(Rect::from_min_size(top, vec2(width, ui_kit::CONTROL_HEIGHT)))
                 .layout(egui::Layout::left_to_right(egui::Align::Center).with_main_wrap(true)),
         );
         if held {
@@ -166,7 +166,7 @@ impl AtelierApp {
         let transient = self.sel.transform.is_some()
             || (self.tool == Tool::Transform && self.transform_in_bar());
         self.options_bar(&mut rows);
-        let content = rows.min_rect().height().max(28.0);
+        let content = rows.min_rect().height().max(ui_kit::CONTROL_HEIGHT);
         let kept = if transient { kept } else { kept.max(content) };
         let height = if held { last } else { content.max(kept) };
         ui.allocate_exact_size(vec2(width, height), Sense::hover());
