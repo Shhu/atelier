@@ -6,16 +6,16 @@
 //! corners found on the outlines (least squares, after Schneider). Off the
 //! UI thread: it reports its progress and can be cancelled.
 
-use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
 use image::{GrayImage, RgbaImage, imageops};
 use rayon::prelude::*;
 
 use super::geom::{Anchor, Cubic, Path, PathOp, Pt, SubPath, cubic_at, pt};
 use super::raster::fill_coverage;
-use super::trace::contours;
+use super::trace::contours_unless;
 use crate::document::PixelRect;
+use crate::pixel_ops::resize_unless;
 
 /// Pixels traced at most: a larger image is reduced first.
 pub const MAX_PIXELS: u64 = 4_000_000;
@@ -25,6 +25,8 @@ pub const MAX_COLORS: u32 = 64;
 pub const MAX_NOISE: u32 = 100;
 /// No color: transparent, or white ignored.
 const EMPTY: u16 = u16::MAX;
+/// Colors outlined at once.
+const AT_ONCE: usize = 8;
 /// Pixels the colors are chosen from, at most.
 const SAMPLE: usize = 120_000;
 
@@ -235,53 +237,106 @@ impl Traced {
     }
 
     /// The colors' fills over the image's box, scaled by `scale`.
+    #[cfg(test)]
     pub fn render(&self, scale: f32) -> RgbaImage {
+        let never = Job::default();
+        self.render_unless(scale, &never).unwrap_or_default()
+    }
+
+    /// [`Traced::render`], or `None` once `job` is cancelled (checked at
+    /// each color); its progress is what follows the tracing.
+    pub fn render_unless(&self, scale: f32, job: &Job) -> Option<RgbaImage> {
         let w = ((self.size.0 as f32 * scale).round() as u32).max(1);
         let h = ((self.size.1 as f32 * scale).round() as u32).max(1);
         let window = PixelRect { x: 0, y: 0, w, h };
         let mut out = RgbaImage::new(w, h);
-        for c in &self.colors {
+        let total = self.colors.len().max(1) as f32;
+        for (n, c) in self.colors.iter().enumerate() {
+            if job.cancelled() {
+                return None;
+            }
             let mut path = c.path.clone();
             path.map(|p| p * scale);
             let cov = fill_coverage(&path, window);
-            for (px, a) in out.pixels_mut().zip(cov.as_raw()) {
-                if *a == 0 {
-                    continue;
-                }
-                let a = *a as f32 / 255.0;
-                let below = px.0[3] as f32 / 255.0;
-                let alpha = a + below * (1.0 - a);
-                for i in 0..3 {
-                    let v = (c.color[i] as f32 * a + px.0[i] as f32 * below * (1.0 - a)) / alpha;
-                    px.0[i] = v.round() as u8;
-                }
-                px.0[3] = (alpha * 255.0).round() as u8;
-            }
+            drop(path);
+            let w = w as usize;
+            out.as_mut()
+                .par_chunks_mut(w * 4)
+                .zip(cov.as_raw().par_chunks(w))
+                .for_each(|(row, cov)| {
+                    for (px, a) in row.chunks_exact_mut(4).zip(cov) {
+                        if *a == 0 {
+                            continue;
+                        }
+                        let a = *a as f32 / 255.0;
+                        let below = px[3] as f32 / 255.0;
+                        let alpha = a + below * (1.0 - a);
+                        for (v, &c) in px[..3].iter_mut().zip(&c.color) {
+                            let mixed = (c as f32 * a + *v as f32 * below * (1.0 - a)) / alpha;
+                            *v = mixed.round() as u8;
+                        }
+                        px[3] = (alpha * 255.0).round() as u8;
+                    }
+                });
+            job.report_after((n + 1) as f32 / total);
         }
-        out
+        Some(out)
     }
 }
 
-/// Progress (in thousandths) and cancellation of a tracing.
-#[derive(Default)]
+/// Progress (in thousandths) and cancellation of a tracing, and of what
+/// follows it (a rendering, layers made): the tracing fills the first
+/// `share` of the progress.
 pub struct Job {
     pub progress: AtomicU32,
     pub cancel: AtomicBool,
+    share: f32,
+}
+
+impl Default for Job {
+    fn default() -> Self {
+        Self::with_share(1.0)
+    }
 }
 
 impl Job {
-    fn cancelled(&self) -> bool {
+    /// A job whose tracing fills `share` (0–1) of the progress.
+    pub fn with_share(share: f32) -> Self {
+        Self {
+            progress: AtomicU32::new(0),
+            cancel: AtomicBool::new(false),
+            share: share.clamp(0.0, 1.0),
+        }
+    }
+
+    pub fn cancelled(&self) -> bool {
         self.cancel.load(Ordering::Relaxed)
     }
 
+    /// The whole progress, 0–1.
+    pub fn fraction(&self) -> f32 {
+        self.progress.load(Ordering::Relaxed) as f32 / 1000.0
+    }
+
+    /// The tracing done to `fraction`.
     fn report(&self, fraction: f32) {
-        let v = (fraction.clamp(0.0, 1.0) * 1000.0) as u32;
+        self.set(fraction.clamp(0.0, 1.0) * self.share);
+    }
+
+    /// What follows the tracing done to `fraction`.
+    pub fn report_after(&self, fraction: f32) {
+        self.set(self.share + fraction.clamp(0.0, 1.0) * (1.0 - self.share));
+    }
+
+    fn set(&self, whole: f32) {
+        let v = (whole.clamp(0.0, 1.0) * 1000.0) as u32;
         self.progress.fetch_max(v, Ordering::Relaxed);
     }
 }
 
 /// Traces `image` (non-premultiplied; pixels under half opacity are
-/// empty). `None` if cancelled.
+/// empty). `None` if cancelled: every phase checks `job` at least row by
+/// row or contour by contour.
 pub fn trace_image(image: &RgbaImage, settings: &Settings, job: &Job) -> Option<Traced> {
     let s = settings.sanitized();
     let size = image.dimensions();
@@ -296,26 +351,21 @@ pub fn trace_image(image: &RgbaImage, settings: &Settings, job: &Job) -> Option<
     let small;
     let src = match reduced {
         Some((w, h)) => {
-            small = imageops::resize(image, w, h, imageops::FilterType::Triangle);
+            small = resize_unless(image, w, h, imageops::FilterType::Triangle, &job.cancel)?;
             &small
         }
         None => image,
     };
     traced.reduced = reduced;
+    job.report(phase::REDUCED);
     let (w, h) = src.dimensions();
     let (sx, sy) = (size.0 as f32 / w as f32, size.1 as f32 / h as f32);
-    let (palette, mut labels) = quantize(src, &s);
-    job.report(0.1);
-    if job.cancelled() {
-        return None;
-    }
+    let (palette, mut labels) = quantize(src, &s, job)?;
+    job.report(phase::QUANTIZED);
     // Noise is counted in the image's pixels.
     let noise = (s.noise as f32 / (sx * sy)).round().max(1.0) as usize;
-    despeckle(&mut labels, w as usize, h as usize, noise);
-    job.report(0.2);
-    if job.cancelled() {
-        return None;
-    }
+    despeckle(&mut labels, w as usize, h as usize, noise, job)?;
+    job.report(phase::DESPECKLED);
     // Largest colors at the bottom.
     let mut area = vec![0usize; palette.len()];
     for &l in &labels {
@@ -335,33 +385,44 @@ pub fn trace_image(image: &RgbaImage, settings: &Settings, job: &Job) -> Option<
         corner: s.corner_turn(),
         smoothing: s.smoothing(),
     };
-    let done = AtomicU32::new(0);
-    let total = order.len().max(1) as f32;
-    let colors: Vec<Option<TracedColor>> = order
-        .par_iter()
-        .enumerate()
-        .map(|(k, &i)| {
-            if job.cancelled() {
-                return None;
-            }
-            // Its pixels; stacked: those of the colors above it too.
-            let inside = |l: u16| {
-                l != EMPTY
-                    && match s.method {
-                        Method::Abutting => l as usize == i,
-                        Method::Overlapping => rank[l as usize] >= k,
-                    }
-            };
-            let mut path = outline(&labels, w, h, inside, &fit);
-            path.map(|p| pt(p.x * sx, p.y * sy));
-            let n = done.fetch_add(1, Ordering::Relaxed) + 1;
-            job.report(0.2 + 0.8 * n as f32 / total);
-            Some(TracedColor {
-                color: palette[i],
-                path,
+    // Outlining done, in millionths, each color a share, contour by contour.
+    let done = AtomicU64::new(0);
+    let share = 1_000_000 / order.len().max(1) as u64;
+    let tick = |units: u64| {
+        let n = done.fetch_add(units, Ordering::Relaxed) + units;
+        let f = (n as f32 / 1e6).min(1.0);
+        job.report(phase::DESPECKLED + (1.0 - phase::DESPECKLED) * f);
+    };
+    // A few colors at a time, each fitting its contours in parallel: the
+    // contours of all of them at once would take much memory.
+    let mut colors: Vec<Option<TracedColor>> = Vec::with_capacity(order.len());
+    for (c, chunk) in order.chunks(AT_ONCE).enumerate() {
+        let part: Vec<Option<TracedColor>> = chunk
+            .par_iter()
+            .enumerate()
+            .map(|(j, &i)| {
+                let k = c * AT_ONCE + j;
+                if job.cancelled() {
+                    return None;
+                }
+                // Its pixels; stacked: those of the colors above it too.
+                let inside = |l: u16| {
+                    l != EMPTY
+                        && match s.method {
+                            Method::Abutting => l as usize == i,
+                            Method::Overlapping => rank[l as usize] >= k,
+                        }
+                };
+                let mut path = outline(&labels, w, h, inside, &fit, job, share, &tick)?;
+                path.map(|p| pt(p.x * sx, p.y * sy));
+                Some(TracedColor {
+                    color: palette[i],
+                    path,
+                })
             })
-        })
-        .collect();
+            .collect();
+        colors.extend(part);
+    }
     if job.cancelled() {
         return None;
     }
@@ -370,7 +431,17 @@ pub fn trace_image(image: &RgbaImage, settings: &Settings, job: &Job) -> Option<
         .flatten()
         .filter(|c| !c.path.is_empty())
         .collect();
+    job.report(1.0);
     Some(traced)
+}
+
+/// Where the phases of a tracing end, in its progress.
+mod phase {
+    pub const REDUCED: f32 = 0.04;
+    pub const SAMPLED: f32 = 0.06;
+    pub const CLUSTERED: f32 = 0.12;
+    pub const QUANTIZED: f32 = 0.15;
+    pub const DESPECKLED: f32 = 0.3;
 }
 
 /// The size an image is traced at, when it has to be reduced.
@@ -397,22 +468,30 @@ fn distance(a: [f32; 3], b: [f32; 3]) -> f32 {
 }
 
 /// The palette, and each pixel's color in it (or [`EMPTY`]).
-fn quantize(src: &RgbaImage, s: &Settings) -> (Vec<[u8; 3]>, Vec<u16>) {
-    let pixels: Vec<Option<[u8; 3]>> = src
-        .pixels()
-        .map(|p| (p.0[3] >= 128).then_some([p.0[0], p.0[1], p.0[2]]))
-        .collect();
+/// `None` if cancelled.
+fn quantize(src: &RgbaImage, s: &Settings, job: &Job) -> Option<(Vec<[u8; 3]>, Vec<u16>)> {
+    let opaque = |p: &[u8]| (p[3] >= 128).then_some([p[0], p[1], p[2]]);
+    // Each pixel's label, by rows (checking `job`).
+    let label = |of: &(dyn Fn([u8; 3]) -> u16 + Sync)| -> Option<Vec<u16>> {
+        let w = src.width() as usize;
+        let mut labels = vec![EMPTY; w * src.height() as usize];
+        labels
+            .par_chunks_mut(w.max(1))
+            .zip(src.as_raw().par_chunks(4 * w.max(1)))
+            .for_each(|(out, row)| {
+                if job.cancelled() {
+                    return;
+                }
+                for (l, p) in out.iter_mut().zip(row.chunks_exact(4)) {
+                    *l = opaque(p).map_or(EMPTY, of);
+                }
+            });
+        (!job.cancelled()).then_some(labels)
+    };
     let (palette, mut labels): (Vec<[u8; 3]>, Vec<u16>) = match s.mode {
         Mode::BlackWhite => {
             let t = s.threshold as f32;
-            let labels = pixels
-                .par_iter()
-                .map(|p| match p {
-                    None => EMPTY,
-                    Some(c) if luminance(*c) < t => 0,
-                    Some(_) => 1,
-                })
-                .collect();
+            let labels = label(&|c| u16::from(luminance(c) >= t))?;
             (vec![[0, 0, 0], [255, 255, 255]], labels)
         }
         Mode::Grayscale | Mode::Color => {
@@ -424,17 +503,19 @@ fn quantize(src: &RgbaImage, s: &Settings) -> (Vec<[u8; 3]>, Vec<u16>) {
                     c.map(f32::from)
                 }
             };
-            let present: Vec<[f32; 3]> = pixels.iter().flatten().map(|&c| point(c)).collect();
-            let step = present.len().div_ceil(SAMPLE).max(1);
-            let sample: Vec<[f32; 3]> = present.iter().step_by(step).copied().collect();
-            let centers = kmeans(&sample, s.colors as usize);
-            let labels = pixels
-                .par_iter()
-                .map(|p| match p {
-                    None => EMPTY,
-                    Some(c) => nearest(&centers, point(*c)) as u16,
-                })
+            let present = src.pixels().filter(|p| p.0[3] >= 128).count();
+            let step = present.div_ceil(SAMPLE).max(1);
+            let sample: Vec<[f32; 3]> = src
+                .as_raw()
+                .chunks_exact(4)
+                .filter_map(opaque)
+                .step_by(step)
+                .map(point)
                 .collect();
+            job.report(phase::SAMPLED);
+            let centers = kmeans(&sample, s.colors as usize, job)?;
+            job.report(phase::CLUSTERED);
+            let labels = label(&|c| nearest(&centers, point(c)) as u16)?;
             let palette = centers
                 .iter()
                 .map(|c| c.map(|v| v.round().clamp(0.0, 255.0) as u8))
@@ -453,7 +534,7 @@ fn quantize(src: &RgbaImage, s: &Settings) -> (Vec<[u8; 3]>, Vec<u16>) {
             }
         }
     }
-    (palette, labels)
+    Some((palette, labels))
 }
 
 fn nearest(centers: &[[f32; 3]], p: [f32; 3]) -> usize {
@@ -468,10 +549,11 @@ fn nearest(centers: &[[f32; 3]], p: [f32; 3]) -> usize {
 }
 
 /// At most `k` colors for the points: boxes split at the median of their
-/// widest channel, then refined by Lloyd's iterations.
-fn kmeans(points: &[[f32; 3]], k: usize) -> Vec<[f32; 3]> {
+/// widest channel, then refined by Lloyd's iterations. `None` if
+/// cancelled.
+fn kmeans(points: &[[f32; 3]], k: usize, job: &Job) -> Option<Vec<[f32; 3]>> {
     if points.is_empty() {
-        return vec![[0.0; 3]];
+        return Some(vec![[0.0; 3]]);
     }
     let mean = |set: &[[f32; 3]]| -> [f32; 3] {
         let mut m = [0.0f64; 3];
@@ -485,6 +567,9 @@ fn kmeans(points: &[[f32; 3]], k: usize) -> Vec<[f32; 3]> {
     // Median cut.
     let mut boxes: Vec<Vec<[f32; 3]>> = vec![points.to_vec()];
     while boxes.len() < k {
+        if job.cancelled() {
+            return None;
+        }
         // The box of the widest spread (times its size).
         let spread = |b: &Vec<[f32; 3]>| -> (f32, usize) {
             let mut best = (0.0, 0);
@@ -519,7 +604,13 @@ fn kmeans(points: &[[f32; 3]], k: usize) -> Vec<[f32; 3]> {
     }
     let mut centers: Vec<[f32; 3]> = boxes.iter().map(|b| mean(b)).collect();
     // Lloyd's iterations.
-    for _ in 0..12 {
+    const ROUNDS: usize = 12;
+    for round in 0..ROUNDS {
+        if job.cancelled() {
+            return None;
+        }
+        let f = (round + 1) as f32 / ROUNDS as f32;
+        job.report(phase::SAMPLED + (phase::CLUSTERED - phase::SAMPLED) * f);
         let mut sums = vec![[0.0f64; 4]; centers.len()];
         for p in points {
             let s = &mut sums[nearest(&centers, *p)];
@@ -544,25 +635,36 @@ fn kmeans(points: &[[f32; 3]], k: usize) -> Vec<[f32; 3]> {
             break;
         }
     }
-    centers
+    Some(centers)
 }
 
 /// Regions smaller than `noise` pixels take the color most of their
-/// neighbors have.
-fn despeckle(labels: &mut [u16], w: usize, h: usize, noise: usize) {
+/// neighbors have. `None` if cancelled.
+fn despeckle(labels: &mut [u16], w: usize, h: usize, noise: usize, job: &Job) -> Option<()> {
     if noise <= 1 {
-        return;
+        return Some(());
     }
-    for _ in 0..3 {
-        let comp = components(labels, w, h);
-        let mut size: HashMap<u32, usize> = HashMap::new();
+    const PASSES: usize = 3;
+    let progress = |pass: usize, f: f32| {
+        let f = (pass as f32 + f) / PASSES as f32;
+        job.report(phase::QUANTIZED + (phase::DESPECKLED - phase::QUANTIZED) * f);
+    };
+    for pass in 0..PASSES {
+        let comp = components(labels, w, h, job)?;
+        progress(pass, 0.4);
+        // Sizes by region (a region is known by its root, a pixel index).
+        let mut size = vec![0u32; comp.len()];
         for &c in &comp {
-            *size.entry(c).or_default() += 1;
+            size[c as usize] += 1;
         }
-        let small = |c: u32| size[&c] < noise;
-        // Neighbor colors of each small region, counted along its edge.
-        let mut around: HashMap<u32, HashMap<u16, usize>> = HashMap::new();
+        let small = |c: u32| (size[c as usize] as usize) < noise;
+        // Neighbor colors of each small region, counted along its edge:
+        // (region << 16 | neighbor's label, weight), summed once sorted.
+        let mut around: Vec<(u64, u32)> = Vec::new();
         for y in 0..h {
+            if job.cancelled() {
+                return None;
+            }
             for x in 0..w {
                 let i = y * w + x;
                 let c = comp[i];
@@ -579,40 +681,50 @@ fn despeckle(labels: &mut [u16], w: usize, h: usize, noise: usize) {
                     if comp[j] != c {
                         // Large neighbors count more than other specks.
                         let weight = if small(comp[j]) { 1 } else { 4 };
-                        *around.entry(c).or_default().entry(labels[j]).or_default() += weight;
+                        around.push(((c as u64) << 16 | labels[j] as u64, weight));
                     }
                 }
             }
         }
+        drop(size);
         if around.is_empty() {
-            return;
+            return Some(());
         }
-        let new: HashMap<u32, u16> = around
-            .into_iter()
-            .filter_map(|(c, counts)| {
-                let best = counts
-                    .into_iter()
-                    .max_by(|a, b| a.1.cmp(&b.1).then(b.0.cmp(&a.0)))?;
-                Some((c, best.0))
-            })
-            .collect();
+        around.par_sort_unstable_by_key(|e| e.0);
+        progress(pass, 0.8);
+        // Each small region's new color: the most counted (the lowest
+        // label of equals). `u32::MAX`: unchanged.
+        let mut new = vec![u32::MAX; comp.len()];
+        for region in around.chunk_by(|a, b| a.0 >> 16 == b.0 >> 16) {
+            let mut best = (0u16, 0u32);
+            for run in region.chunk_by(|a, b| a.0 == b.0) {
+                let n: u32 = run.iter().map(|e| e.1).sum();
+                if n > best.1 {
+                    best = (run[0].0 as u16, n);
+                }
+            }
+            new[(region[0].0 >> 16) as usize] = best.0 as u32;
+        }
+        drop(around);
         let mut changed = false;
         for (l, c) in labels.iter_mut().zip(&comp) {
-            if let Some(&n) = new.get(c)
-                && *l != n
-            {
-                *l = n;
+            let n = new[*c as usize];
+            if n != u32::MAX && *l != n as u16 {
+                *l = n as u16;
                 changed = true;
             }
         }
+        progress(pass, 1.0);
         if !changed {
-            return;
+            return Some(());
         }
     }
+    Some(())
 }
 
-/// 4-connected regions of one color: each pixel's region (its root).
-fn components(labels: &[u16], w: usize, h: usize) -> Vec<u32> {
+/// 4-connected regions of one color: each pixel's region (its root, the
+/// region's first pixel). `None` if cancelled.
+fn components(labels: &[u16], w: usize, h: usize, job: &Job) -> Option<Vec<u32>> {
     let mut parent: Vec<u32> = (0..labels.len() as u32).collect();
     fn find(parent: &mut [u32], mut i: u32) -> u32 {
         while parent[i as usize] != i {
@@ -623,6 +735,9 @@ fn components(labels: &[u16], w: usize, h: usize) -> Vec<u32> {
         i
     }
     for y in 0..h {
+        if job.cancelled() {
+            return None;
+        }
         for x in 0..w {
             let i = y * w + x;
             let mut join = |j: usize| {
@@ -641,9 +756,11 @@ fn components(labels: &[u16], w: usize, h: usize) -> Vec<u32> {
             }
         }
     }
-    (0..labels.len() as u32)
-        .map(|i| find(&mut parent, i))
-        .collect()
+    for i in 0..labels.len() as u32 {
+        let r = find(&mut parent, i);
+        parent[i as usize] = r;
+    }
+    Some(parent)
 }
 
 /// How outlines become curves.
@@ -653,8 +770,19 @@ struct Fit {
     smoothing: usize,
 }
 
-/// The fitted outline of the pixels `inside` says are in.
-fn outline(labels: &[u16], w: u32, h: u32, inside: impl Fn(u16) -> bool, fit: &Fit) -> Path {
+/// The fitted outline of the pixels `inside` says are in; `tick` is given
+/// `share` in parts as its contours are fitted. `None` if cancelled.
+#[allow(clippy::too_many_arguments)]
+fn outline(
+    labels: &[u16],
+    w: u32,
+    h: u32,
+    inside: impl Fn(u16) -> bool,
+    fit: &Fit,
+    job: &Job,
+    share: u64,
+    tick: &(dyn Fn(u64) + Sync),
+) -> Option<Path> {
     // Only the box of those pixels is outlined.
     let (mut x0, mut y0, mut x1, mut y1) = (u32::MAX, u32::MAX, 0, 0);
     for y in 0..h {
@@ -666,38 +794,60 @@ fn outline(labels: &[u16], w: u32, h: u32, inside: impl Fn(u16) -> bool, fit: &F
         }
     }
     if x0 >= x1 {
-        return Path::default();
+        tick(share);
+        return Some(Path::default());
     }
     let mask = GrayImage::from_fn(x1 - x0, y1 - y0, |x, y| {
         let l = labels[((y + y0) * w + x + x0) as usize];
         image::Luma([if inside(l) { 255 } else { 0 }])
     });
     let origin = pt(x0 as f32, y0 as f32);
-    let mut parts: Vec<(f32, SubPath)> = contours(&mask)
-        .iter()
+    let loops = contours_unless(&mask, &job.cancel)?;
+    drop(mask);
+    // The box scanned and the contours found: a tenth of its share.
+    let found = share / 10;
+    tick(found);
+    let n = loops.len() as u64;
+    let each = (share - found) / n.max(1);
+    let mut parts: Vec<(f32, SubPath)> = loops
+        .into_par_iter()
         .filter_map(|points| {
-            let area = signed_area(points);
-            if area.abs() < 0.75 {
+            if job.cancelled() {
                 return None;
             }
-            let mut sub = fit_loop(points, fit)?;
-            sub.map(&|p| p + origin);
-            // Outlines run counterclockwise on screen, holes the other way.
-            sub.op = if area < 0.0 {
-                PathOp::Combine
-            } else {
-                PathOp::Subtract
-            };
-            let b = sub.bounds()?;
-            Some((b.width() * b.height(), sub))
+            tick(each);
+            fitted(&points, fit, origin)
         })
         .collect();
+    if job.cancelled() {
+        return None;
+    }
+    tick(share - found - each * n);
     // An enclosing outline before what it encloses: a hole cuts only what
     // is below it, and the islands in it come after.
     parts.sort_by(|a, b| b.0.total_cmp(&a.0));
-    Path {
+    Some(Path {
         subpaths: parts.into_iter().map(|(_, s)| s).collect(),
+    })
+}
+
+/// A contour of a mask at `origin` fitted, with its box's area; holes
+/// subtracted.
+fn fitted(points: &[Pt], fit: &Fit, origin: Pt) -> Option<(f32, SubPath)> {
+    let area = signed_area(points);
+    if area.abs() < 0.75 {
+        return None;
     }
+    let mut sub = fit_loop(points, fit)?;
+    sub.map(&|p| p + origin);
+    // Outlines run counterclockwise on screen, holes the other way.
+    sub.op = if area < 0.0 {
+        PathOp::Combine
+    } else {
+        PathOp::Subtract
+    };
+    let b = sub.bounds()?;
+    Some((b.width() * b.height(), sub))
 }
 
 /// Shoelace area: negative for a counterclockwise loop on screen (y down).

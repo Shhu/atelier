@@ -736,6 +736,7 @@ fn keywords(action: Action) -> String {
         Action::Workspace(workspace::Command::Diagnostics) => t!("diag-palette-keywords"),
         Action::Workspace(workspace::Command::OpenRecent(_)) => t!("ui3-palette-keywords-recent"),
         Action::Filter(kind) => filters_ui::keywords(kind),
+        Action::ImageTrace => t!("trc-palette-keywords"),
         _ => String::new(),
     }
 }
@@ -1331,6 +1332,20 @@ mod tests {
         let own = score("Select Subject", "Select", "", "subject").unwrap();
         let path = score("All", "Select", "", "select all").unwrap();
         assert!(own > path);
+    }
+
+    /// Image Trace is found by "vectorize" and "vectoriser".
+    #[test]
+    fn image_trace_is_found_by_vectorize() {
+        for (lang, query) in [(Lang::En, "vectorize"), (Lang::Fr, "vectoriser")] {
+            let h = app(true, lang);
+            let found = found(&h, query);
+            i18n::set_lang(Lang::En);
+            assert!(
+                found.iter().any(|(_, a)| matches!(a, Action::ImageTrace)),
+                "{query}: {found:?}"
+            );
+        }
     }
 
     #[test]

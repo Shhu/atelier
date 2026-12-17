@@ -4,6 +4,7 @@
 //! holes added back.
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use image::GrayImage;
 
@@ -46,6 +47,12 @@ pub fn trace(mask: &GrayImage, origin: (i64, i64), tolerance: f32) -> Path {
 /// Closed 50 % contours of the coverage (pixel centers at x + 0.5), outside
 /// counting as empty.
 pub(super) fn contours(mask: &GrayImage) -> Vec<Vec<Pt>> {
+    let never = AtomicBool::new(false);
+    contours_unless(mask, &never).unwrap_or_default()
+}
+
+/// [`contours`], or `None` once `cancel` is set (checked on every row).
+pub(super) fn contours_unless(mask: &GrayImage, cancel: &AtomicBool) -> Option<Vec<Vec<Pt>>> {
     let (w, h) = (mask.width() as i64, mask.height() as i64);
     let v = |x: i64, y: i64| -> f32 {
         if x < 0 || y < 0 || x >= w || y >= h {
@@ -63,11 +70,22 @@ pub(super) fn contours(mask: &GrayImage) -> Vec<Vec<Pt>> {
         pt(ax + (b.0 - a.0) as f32 * t, ay + (b.1 - a.1) as f32 * t)
     };
     // Edges of a cell are named by their sample pair; a segment goes from
-    // one edge to another, the inside on its right.
+    // one edge to another, the inside on its right. An edge is kept as a
+    // number: its first sample (top or left) and whether it goes down.
     type Edge = ((i64, i64), (i64, i64));
-    let mut next: HashMap<Edge, Edge> = HashMap::new();
+    let row = w + 2;
+    let key = |(a, b): Edge| -> u64 { (((a.1 + 1) * row + a.0 + 1) * 2 + (b.1 - a.1)) as u64 };
+    let edge = |k: u64| -> Edge {
+        let (i, down) = ((k / 2) as i64, (k % 2) as i64);
+        let a = (i % row - 1, i / row - 1);
+        (a, (a.0 + 1 - down, a.1 + down))
+    };
+    let mut next: HashMap<u64, u64> = HashMap::new();
     let mut order = Vec::new();
     for y in -1..h {
+        if cancel.load(Ordering::Relaxed) {
+            return None;
+        }
         for x in -1..w {
             let (tl, tr, br, bl) = ((x, y), (x + 1, y), (x + 1, y + 1), (x, y + 1));
             let on = |p: (i64, i64)| v(p.0, p.1) > ISO;
@@ -97,8 +115,8 @@ pub(super) fn contours(mask: &GrayImage) -> Vec<Vec<Pt>> {
                 _ => &[(top, right), (bottom, left)],
             };
             for &(a, b) in segments {
-                next.insert(a, b);
-                order.push(a);
+                next.insert(key(a), key(b));
+                order.push(key(a));
             }
         }
     }
@@ -107,14 +125,15 @@ pub(super) fn contours(mask: &GrayImage) -> Vec<Vec<Pt>> {
         let mut points = Vec::new();
         let mut at = start;
         while let Some(to) = next.remove(&at) {
-            points.push(cross(at.0, at.1));
+            let (a, b) = edge(at);
+            points.push(cross(a, b));
             at = to;
         }
         if points.len() >= 3 {
             loops.push(points);
         }
     }
-    loops
+    Some(loops)
 }
 
 /// Even-odd point-in-polygon test.
