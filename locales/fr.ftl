@@ -3600,3 +3600,217 @@ pdf-anti-aliased = Lissé
 ## Import PDF: errors (after "Could not open …:")
 pdf-error-not-pdf-compatible = ce fichier Illustrator ne contient pas de PDF : enregistrez-le à nouveau depuis Illustrator avec l'option « Créer un fichier compatible PDF » cochée
 pdf-error-protected = le PDF est protégé par un mot de passe
+
+
+## Vector figures, Scissors and Knife: tools and the names of their layers
+shp-tool-star = Étoile
+shp-tool-spiral = Spirale
+shp-tool-arc = Arc
+shp-tool-rect-grid = Grille rectangulaire
+shp-tool-polar-grid = Grille polaire
+shp-tool-scissors = Ciseaux
+shp-tool-knife = Cutter
+shp-kind-star = Étoile
+shp-kind-spiral = Spirale
+shp-kind-arc = Arc
+shp-kind-rect-grid = Grille rectangulaire
+shp-kind-polar-grid = Grille polaire
+
+## Vector figures: dialogs (a click on the canvas) and options bar
+shp-arc-title = Options de l'outil Segment d'arc
+shp-grid-title = Options de l'outil Grille rectangulaire
+shp-polar-title = Options de l'outil Grille polaire
+shp-radius-1 = Rayon 1
+shp-radius-2 = Rayon 2
+shp-points = Branches
+shp-radius = Rayon
+shp-decay = Décroissance
+shp-segments = Segments
+shp-style = Style
+shp-counterclockwise = Sens inverse des aiguilles d'une montre
+shp-clockwise = Sens des aiguilles d'une montre
+shp-length-x = Longueur de l'axe X
+shp-length-y = Longueur de l'axe Y
+shp-type = Type
+shp-open = Ouvert
+shp-closed = Fermé
+shp-base-along = Base sur
+shp-x-axis = Axe X
+shp-y-axis = Axe Y
+shp-slope = Pente
+shp-slope-tip = De concave (−100) à convexe (100) ; 0 : droit
+shp-fill-arc = Remplir l'arc
+shp-default-size = Taille par défaut
+shp-width = Largeur
+shp-height = Hauteur
+shp-horizontal = Séparateurs horizontaux
+shp-vertical = Séparateurs verticaux
+shp-concentric = Séparateurs concentriques
+shp-radial = Séparateurs radiaux
+shp-number = Nombre
+shp-skew = Inclinaison
+shp-skew-horizontal-tip = Du bas (−100) vers le haut (100)
+shp-skew-vertical-tip = De la gauche (−100) vers la droite (100)
+shp-skew-concentric-tip = De l'intérieur (−100) vers l'extérieur (100)
+shp-skew-radial-tip = Du bas (−100) vers le haut (100)
+shp-frame = Utiliser le rectangle extérieur comme cadre
+shp-compound = Créer un tracé transparent à partir des ellipses
+shp-fill-grid = Remplir la grille
+shp-figure-hint = Faites glisser pour dessiner · cliquez pour des valeurs précises
+shp-scissors-hint = Cliquez sur un tracé pour le couper à cet endroit
+shp-knife-hint = Faites glisser à travers des tracés fermés pour les découper
+
+## Vector figures, Scissors and Knife: status bar hints
+shp-hint-exact = valeurs précises
+shp-hint-points = plus / moins de branches
+shp-hint-inner-radius = garder le rayon intérieur
+shp-hint-shoulders = aligner les épaules
+shp-hint-upright = droite
+shp-hint-segments = plus / moins de segments
+shp-hint-decay = modifier la décroissance
+shp-hint-slope = pente
+shp-hint-concave = concave / convexe
+shp-hint-closed = ouvert / fermé
+shp-hint-flip = retourner
+shp-hint-equal = longueurs égales
+shp-hint-rows = plus / moins de rangées
+shp-hint-columns = plus / moins de colonnes
+shp-hint-concentric = plus / moins de cercles
+shp-hint-radial = plus / moins de rayons
+shp-hint-skew-first = incliner les rangées ou les cercles
+shp-hint-skew-second = incliner les colonnes ou les rayons
+shp-hint-scissors = couper le tracé
+shp-hint-knife = découper
+shp-hint-knife-straight = découpe droite
+
+## Path commands (Layer › Path, canvas context menu) and their dialogs
+shp-menu-path = Tracé
+shp-cmd-join = Joindre
+shp-cmd-average = Moyenne
+shp-cmd-average-menu = Moyenne…
+shp-cmd-average-dialog = Moyenne
+shp-cmd-corners-menu = Angles…
+shp-cmd-reverse = Inverser le sens du tracé
+shp-axis = Axe
+shp-horizontal-axis = Horizontal
+shp-vertical-axis = Vertical
+shp-both-axes = Les deux
+shp-corners-title = Angles
+shp-corner = Angle
+shp-corner-round = Arrondi
+shp-corner-inverted = Arrondi inversé
+shp-corner-chamfer = Chanfrein
+shp-hist-corners = Arrondi des angles
+shp-status-join-nothing = Sélectionnez deux extrémités, ou des tracés ouverts, à joindre.
+shp-status-average-nothing = Sélectionnez au moins deux points d'ancrage.
+shp-status-corners-nothing = Sélectionnez d'abord des points d'angle avec la Sélection directe.
+shp-status-scissors-miss = Cliquez sur un tracé pour le couper.
+shp-status-scissors-end = L'extrémité d'un tracé ouvert ne peut pas être coupée.
+shp-status-knife-nothing = La découpe n'a traversé aucun tracé fermé.
+
+
+## Rasterize SVG: opening an SVG file
+svg-title = Pixellisation du format SVG
+## File › Export: the document written as SVG (vectors, images)
+svg-export-menu = Exporter au format SVG…
+## SVG Options window, after the file is chosen
+svg-export-title = Options SVG
+svg-export-styling = Style
+svg-styling-attributes = Attributs de présentation
+svg-styling-inline = Style en ligne
+svg-styling-css = CSS interne
+svg-export-images = Images
+svg-images-embed = Incorporer
+svg-images-link = Lier
+svg-images-none = Aucune
+svg-export-ids = ID d'objet
+svg-ids-layer-names = Noms des calques
+svg-ids-minimal = Minimal
+svg-ids-unique = Unique
+svg-export-decimals = Décimales
+svg-export-minify = Minimiser
+svg-export-responsive = Responsive
+svg-export-paths = Inclure les tracés
+## Export As SVG: what the file could not hold
+svg-status-exported-simplified = Exporté : { $path } — non conservé : { $notes }
+svg-note-text = le texte modifiable de { $names }
+svg-note-styles = les styles de calque de { $names }
+svg-note-masks = les masques de { $names }
+svg-note-blend = les modes de fusion de { $names }
+svg-note-adjustments = les calques de réglage { $names }
+svg-note-patterns = les remplissages de motif { $names }
+svg-note-gradients = les dégradés exacts de { $names } (dégradés inclinés et en losange approchés)
+
+## Vector operations: Layer › Path, Repeat and Blend submenus, Edit › Transform › Transform Each
+vop-menu-offset-path = Décalage du tracé…
+vop-menu-outline-stroke = Vectoriser le contour
+vop-menu-transform-each = Transformer individuellement…
+vop-menu-repeat = Répétition
+vop-menu-radial = Radiale…
+vop-menu-grid = Grille…
+vop-menu-mirror = Miroir…
+vop-menu-blend = Dégradé de formes
+vop-menu-make-blend = Créer
+vop-menu-blend-options = Options de dégradé de formes…
+
+## Vector operations: dialog titles (also history steps)
+vop-offset-title = Décalage du tracé
+vop-each-title = Transformer individuellement
+vop-radial-title = Répétition radiale
+vop-grid-title = Répétition en grille
+vop-mirror-title = Répétition miroir
+vop-blend-title = Options de dégradé de formes
+vop-hist-blend = Créer un dégradé de formes
+
+## Vector operations: dialog fields
+vop-offset = Décalage
+vop-joins = Angles
+vop-miter-limit = Limite de pointe
+vop-scale = Mise à l'échelle
+vop-move = Déplacement
+vop-rotate = Rotation
+vop-angle = Angle
+vop-options = Options
+vop-scale-strokes = Mettre à l'échelle les contours
+vop-reflect-x = Symétrie axe X
+vop-reflect-y = Symétrie axe Y
+vop-random = Aléatoire
+vop-reference = Point de référence
+## Button between Cancel and OK: the transformation applied to copies
+vop-copy = Copier
+vop-instances = Nombre d'occurrences
+vop-radius = Rayon
+vop-reverse-overlap = Inverser le chevauchement
+vop-columns = Colonnes
+vop-rows = Rangées
+vop-spacing-h = Espacement horizontal
+vop-spacing-v = Espacement vertical
+vop-axis = Axe
+## Mirror repeat: distance between the shapes and their reflection
+vop-gap = Espacement
+vop-spacing = Espacement
+vop-smooth-color = Couleur lissée
+vop-specified-steps = Nombre de pas spécifié
+vop-specified-distance = Distance spécifiée
+vop-steps = Pas
+vop-distance = Distance
+
+## Vector operations: names of the layers and groups made
+vop-fill-layer = { $name } fond
+vop-stroke-layer = { $name } contour
+vop-repeat-group = Répétition { $number }
+vop-blend-group = Dégradé de formes { $number }
+
+## Vector operations: status bar ($what: the command's name)
+vop-status-no-shape = Sélectionnez d'abord un ou plusieurs calques de forme.
+vop-status-two-shapes = Sélectionnez au moins deux calques de forme pour créer un dégradé de formes.
+vop-status-no-stroke = Aucune des formes sélectionnées n'a de contour.
+vop-status-nothing = { $what } : rien à créer avec ces réglages.
+vop-status-done = { $what } : { $count ->
+    [one] { $count } forme
+   *[other] { $count } formes
+}
+vop-status-blend = { $count ->
+    [one] Dégradé de formes créé : { $count } pas.
+   *[other] Dégradé de formes créé : { $count } pas.
+}

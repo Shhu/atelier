@@ -9,6 +9,8 @@ pub mod trace;
 pub mod figures;
 pub mod path_edit;
 pub mod cut;
+pub mod outline;
+pub mod copies;
 
 pub use geom::{Anchor, Bounds, Path, PathOp, Pt, SubPath, pt};
 pub use raster::{Cap, Join};

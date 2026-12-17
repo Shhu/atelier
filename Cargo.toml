@@ -60,6 +60,9 @@ hayro = "0.10.0"
 resvg = { version = "0.51.0", default-features = false, features = ["text", "raster-images"] }
 usvg = { version = "0.51.0", default-features = false, features = ["text"] }
 skrifa = "0.50"
+# Vector geometry: boolean operations, offsets and strokes of polygons
+# (Offset Path, Outline Stroke). Pure Rust, small (four crates of its own).
+i_overlay = "9.3"
 
 # The monitor's profile, published by the desktop on the X root window.
 [target.'cfg(target_os = "linux")'.dependencies]

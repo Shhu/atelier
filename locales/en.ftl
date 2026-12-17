@@ -3595,3 +3595,217 @@ pdf-anti-aliased = Anti-aliased
 ## Import PDF: errors (after "Could not open …:")
 pdf-error-not-pdf-compatible = this Illustrator file holds no PDF: save it again from Illustrator with "Create PDF Compatible File" checked
 pdf-error-protected = the PDF is protected by a password
+
+
+## Vector figures, Scissors and Knife: tools and the names of their layers
+shp-tool-star = Star
+shp-tool-spiral = Spiral
+shp-tool-arc = Arc
+shp-tool-rect-grid = Rectangular Grid
+shp-tool-polar-grid = Polar Grid
+shp-tool-scissors = Scissors
+shp-tool-knife = Knife
+shp-kind-star = Star
+shp-kind-spiral = Spiral
+shp-kind-arc = Arc
+shp-kind-rect-grid = Rectangular Grid
+shp-kind-polar-grid = Polar Grid
+
+## Vector figures: dialogs (a click on the canvas) and options bar
+shp-arc-title = Arc Segment Tool Options
+shp-grid-title = Rectangular Grid Tool Options
+shp-polar-title = Polar Grid Tool Options
+shp-radius-1 = Radius 1
+shp-radius-2 = Radius 2
+shp-points = Points
+shp-radius = Radius
+shp-decay = Decay
+shp-segments = Segments
+shp-style = Style
+shp-counterclockwise = Counterclockwise
+shp-clockwise = Clockwise
+shp-length-x = Length X-Axis
+shp-length-y = Length Y-Axis
+shp-type = Type
+shp-open = Open
+shp-closed = Closed
+shp-base-along = Base Along
+shp-x-axis = X Axis
+shp-y-axis = Y Axis
+shp-slope = Slope
+shp-slope-tip = Concave (−100) to convex (100); 0: straight
+shp-fill-arc = Fill Arc
+shp-default-size = Default Size
+shp-width = Width
+shp-height = Height
+shp-horizontal = Horizontal Dividers
+shp-vertical = Vertical Dividers
+shp-concentric = Concentric Dividers
+shp-radial = Radial Dividers
+shp-number = Number
+shp-skew = Skew
+shp-skew-horizontal-tip = Bottom (−100) to top (100)
+shp-skew-vertical-tip = Left (−100) to right (100)
+shp-skew-concentric-tip = In (−100) to out (100)
+shp-skew-radial-tip = Bottom (−100) to top (100)
+shp-frame = Use Outside Rectangle As Frame
+shp-compound = Create Compound Path From Ellipses
+shp-fill-grid = Fill Grid
+shp-figure-hint = Drag to draw · click for exact values
+shp-scissors-hint = Click a path to cut it there
+shp-knife-hint = Drag through closed paths to cut them
+
+## Vector figures, Scissors and Knife: status bar hints
+shp-hint-exact = exact values
+shp-hint-points = more / fewer points
+shp-hint-inner-radius = keep the inner radius
+shp-hint-shoulders = align the shoulders
+shp-hint-upright = upright
+shp-hint-segments = more / fewer segments
+shp-hint-decay = change the decay
+shp-hint-slope = slope
+shp-hint-concave = concave / convex
+shp-hint-closed = open / closed
+shp-hint-flip = flip
+shp-hint-equal = equal lengths
+shp-hint-rows = more / fewer rows
+shp-hint-columns = more / fewer columns
+shp-hint-concentric = more / fewer circles
+shp-hint-radial = more / fewer radial lines
+shp-hint-skew-first = skew the rows or circles
+shp-hint-skew-second = skew the columns or radial lines
+shp-hint-scissors = cut the path
+shp-hint-knife = cut through
+shp-hint-knife-straight = straight cut
+
+## Path commands (Layer › Path, canvas context menu) and their dialogs
+shp-menu-path = Path
+shp-cmd-join = Join
+shp-cmd-average = Average
+shp-cmd-average-menu = Average…
+shp-cmd-average-dialog = Average
+shp-cmd-corners-menu = Corners…
+shp-cmd-reverse = Reverse Path Direction
+shp-axis = Axis
+shp-horizontal-axis = Horizontal
+shp-vertical-axis = Vertical
+shp-both-axes = Both
+shp-corners-title = Corners
+shp-corner = Corner
+shp-corner-round = Round
+shp-corner-inverted = Inverted Round
+shp-corner-chamfer = Chamfer
+shp-hist-corners = Round Corners
+shp-status-join-nothing = Select two end points, or open paths, to join.
+shp-status-average-nothing = Select at least two anchor points to average.
+shp-status-corners-nothing = Select corner points with Direct Selection first.
+shp-status-scissors-miss = Click on a path to cut it.
+shp-status-scissors-end = The end of an open path can't be cut.
+shp-status-knife-nothing = The cut went through no closed path.
+
+
+## Rasterize SVG: opening an SVG file
+svg-title = Rasterize SVG
+## File › Export: the document written as SVG (vectors, images)
+svg-export-menu = Export As SVG…
+## SVG Options window, after the file is chosen
+svg-export-title = SVG Options
+svg-export-styling = Styling
+svg-styling-attributes = Presentation Attributes
+svg-styling-inline = Inline Style
+svg-styling-css = Internal CSS
+svg-export-images = Images
+svg-images-embed = Embed
+svg-images-link = Link
+svg-images-none = None
+svg-export-ids = Object IDs
+svg-ids-layer-names = Layer Names
+svg-ids-minimal = Minimal
+svg-ids-unique = Unique
+svg-export-decimals = Decimal
+svg-export-minify = Minify
+svg-export-responsive = Responsive
+svg-export-paths = Include Paths
+## Export As SVG: what the file could not hold
+svg-status-exported-simplified = Exported: { $path } — not kept: { $notes }
+svg-note-text = the editable type of { $names }
+svg-note-styles = the layer styles of { $names }
+svg-note-masks = the masks of { $names }
+svg-note-blend = the blend modes of { $names }
+svg-note-adjustments = the adjustment layers { $names }
+svg-note-patterns = the Pattern Fills { $names }
+svg-note-gradients = the exact gradients of { $names } (angle and diamond gradients are approximated)
+
+## Vector operations: Layer › Path, Repeat and Blend submenus, Edit › Transform › Transform Each
+vop-menu-offset-path = Offset Path…
+vop-menu-outline-stroke = Outline Stroke
+vop-menu-transform-each = Transform Each…
+vop-menu-repeat = Repeat
+vop-menu-radial = Radial…
+vop-menu-grid = Grid…
+vop-menu-mirror = Mirror…
+vop-menu-blend = Blend
+vop-menu-make-blend = Make
+vop-menu-blend-options = Blend Options…
+
+## Vector operations: dialog titles (also history steps)
+vop-offset-title = Offset Path
+vop-each-title = Transform Each
+vop-radial-title = Radial Repeat
+vop-grid-title = Grid Repeat
+vop-mirror-title = Mirror Repeat
+vop-blend-title = Blend Options
+vop-hist-blend = Make Blend
+
+## Vector operations: dialog fields
+vop-offset = Offset
+vop-joins = Joins
+vop-miter-limit = Miter limit
+vop-scale = Scale
+vop-move = Move
+vop-rotate = Rotate
+vop-angle = Angle
+vop-options = Options
+vop-scale-strokes = Scale Strokes
+vop-reflect-x = Reflect X
+vop-reflect-y = Reflect Y
+vop-random = Random
+vop-reference = Reference point
+## Button between Cancel and OK: the transformation applied to copies
+vop-copy = Copy
+vop-instances = Number of instances
+vop-radius = Radius
+vop-reverse-overlap = Reverse Overlap
+vop-columns = Columns
+vop-rows = Rows
+vop-spacing-h = Horizontal spacing
+vop-spacing-v = Vertical spacing
+vop-axis = Axis
+## Mirror repeat: distance between the shapes and their reflection
+vop-gap = Spacing
+vop-spacing = Spacing
+vop-smooth-color = Smooth Color
+vop-specified-steps = Specified Steps
+vop-specified-distance = Specified Distance
+vop-steps = Steps
+vop-distance = Distance
+
+## Vector operations: names of the layers and groups made
+vop-fill-layer = { $name } fill
+vop-stroke-layer = { $name } stroke
+vop-repeat-group = Repeat { $number }
+vop-blend-group = Blend { $number }
+
+## Vector operations: status bar ($what: the command's name)
+vop-status-no-shape = Select one or more shape layers first.
+vop-status-two-shapes = Select at least two shape layers to blend.
+vop-status-no-stroke = None of the selected shapes has a stroke.
+vop-status-nothing = { $what }: nothing to make with these settings.
+vop-status-done = { $what }: { $count ->
+    [one] { $count } shape
+   *[other] { $count } shapes
+}
+vop-status-blend = { $count ->
+    [one] Blend made: { $count } step.
+   *[other] Blend made: { $count } steps.
+}

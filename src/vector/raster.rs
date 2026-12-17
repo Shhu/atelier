@@ -40,7 +40,7 @@ pub struct StrokeStyle {
 }
 
 /// Miter limit of the strokes, Photoshop's.
-const MITER_LIMIT: f32 = 4.0;
+pub const MITER_LIMIT: f32 = 4.0;
 
 /// Flattening tolerance of the fills (px): the area stays exact to a
 /// fraction of a pixel along the outline (`zeno`'s own is coarser).

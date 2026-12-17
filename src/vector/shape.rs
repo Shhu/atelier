@@ -100,7 +100,7 @@ impl ShapeStroke {
 
     /// The stroke as drawn on the outline: twice as wide when only one side
     /// of it shows.
-    fn style(&self) -> StrokeStyle {
+    pub fn style(&self) -> StrokeStyle {
         let k = if self.align == Align::Center {
             1.0
         } else {
