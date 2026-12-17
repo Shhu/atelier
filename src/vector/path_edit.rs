@@ -73,6 +73,39 @@ pub fn join_ends(path: &mut Path, from: (usize, usize), to: (usize, usize)) -> O
     Some(if to.0 < from.0 { from.0 - 1 } else { from.0 })
 }
 
+/// The components all of whose anchors are among `anchors`.
+fn whole_components(path: &Path, anchors: &[(usize, usize)]) -> Vec<usize> {
+    let mut counts = vec![0usize; path.subpaths.len()];
+    let mut sorted = anchors.to_vec();
+    sorted.sort_unstable();
+    sorted.dedup();
+    for (k, i) in sorted {
+        if path.subpaths.get(k).is_some_and(|s| i < s.anchors.len()) {
+            counts[k] += 1;
+        }
+    }
+    (0..path.subpaths.len())
+        .filter(|&k| counts[k] == path.subpaths[k].anchors.len())
+        .collect()
+}
+
+/// Whether [`join`] would join something (without changing the path).
+pub fn can_join(path: &Path, anchors: &[(usize, usize)], components: &[usize]) -> bool {
+    let ends = anchors.iter().filter(|&&e| is_end(path, e)).take(3).count();
+    if ends == 2 {
+        let e: Vec<_> = anchors.iter().filter(|&&e| is_end(path, e)).collect();
+        return e[0] != e[1];
+    }
+    let mut subs: Vec<usize> = components.to_vec();
+    if subs.is_empty() {
+        subs = whole_components(path, anchors);
+    }
+    subs.sort_unstable();
+    subs.dedup();
+    subs.retain(|&k| is_end(path, (k, 0)));
+    matches!(subs.len(), 1 | 2)
+}
+
 /// Join on a selection, like the Join command: two end anchors selected
 /// are joined; else one open component selected (or all its anchors) is
 /// closed, two are joined by their nearest ends. Returns the joined
@@ -89,12 +122,7 @@ pub fn join(path: &mut Path, anchors: &[(usize, usize)], components: &[usize]) -
     // Else the components selected, or those whose anchors all are.
     let mut subs: Vec<usize> = components.to_vec();
     if subs.is_empty() {
-        subs = (0..path.subpaths.len())
-            .filter(|&k| {
-                let n = path.subpaths[k].anchors.len();
-                (0..n).all(|i| anchors.contains(&(k, i)))
-            })
-            .collect();
+        subs = whole_components(path, anchors);
     }
     subs.sort_unstable();
     subs.dedup();
@@ -200,11 +228,15 @@ fn along(p: Pt, h: Pt, far: Pt, end: Pt) -> Option<Pt> {
 
 fn corner(s: &SubPath, i: usize) -> Option<Corner> {
     let n = s.anchors.len();
-    if n < 3 && !(n == 2 && s.closed) || (!s.closed && (i == 0 || i + 1 >= n)) {
+    if n < 3 && !(n == 2 && s.closed) || (!s.closed && (i == 0 || i + 1 >= n)) || i >= n {
         return None;
     }
-    let a = s.anchors[i];
     let (prev, next) = (s.anchors[(i + n - 1) % n], s.anchors[(i + 1) % n]);
+    corner_between(prev, s.anchors[i], next)
+}
+
+/// The corner at `a`, between `prev` and `next`.
+fn corner_between(prev: Anchor, a: Anchor, next: Anchor) -> Option<Corner> {
     let u = along(a.p, a.before, prev.after, prev.p)?;
     let v = along(a.p, a.after, next.before, next.p)?;
     let half = u.dot(v).clamp(-1.0, 1.0).acos() / 2.0;
@@ -212,8 +244,8 @@ fn corner(s: &SubPath, i: usize) -> Option<Corner> {
     if !(1e-3..=PI / 2.0 - 1e-3).contains(&half) {
         return None;
     }
-    let incoming = s.segment((i + n - 1) % n);
-    let outgoing = s.segment(i);
+    let incoming = [prev.p, prev.after, a.before, a.p];
+    let outgoing = [a.p, a.after, next.before, next.p];
     Some(Corner {
         p: a.p,
         u,
@@ -263,75 +295,110 @@ fn at_distance(seg: &Cubic, d: f32, from_end: bool) -> f32 {
     if from_end { 1.0 - mid } else { mid }
 }
 
-/// Corner `i` of `s` cut at `d` from it along both segments: the anchor
-/// becomes two, joined by an arc, a hollow arc or a straight line.
-fn cut_corner(s: &mut SubPath, i: usize, d: f32, kind: CornerKind) {
-    let n = s.anchors.len();
-    let Some(c) = corner(s, i) else { return };
-    if d <= 1e-4 {
-        return;
+/// A component's anchors while its corners are cut, from the last: each
+/// anchor and the second anchor its cut made, if any.
+struct Cuts {
+    anchors: Vec<Anchor>,
+    second: Vec<Option<Anchor>>,
+}
+
+impl Cuts {
+    /// The anchor a segment leaves from at `i`.
+    fn last(&mut self, i: usize) -> &mut Anchor {
+        match &mut self.second[i] {
+            Some(a) => a,
+            None => &mut self.anchors[i],
+        }
     }
-    let (pi, ni) = ((i + n - 1) % n, (i + 1) % n);
-    let incoming = s.segment(pi);
-    let outgoing = s.segment(i);
-    let t_in = at_distance(&incoming, d, true);
-    let t_out = at_distance(&outgoing, d, false);
-    let (keep_in, _) = split_cubic(incoming, t_in);
-    let (_, keep_out) = split_cubic(outgoing, t_out);
-    let (a, z) = (keep_in[3], keep_out[0]);
-    // Directions of travel at both ends of the cut.
-    let ta = unit(keep_in[3] - keep_in[2]).unwrap_or(-c.u);
-    let tz = unit(keep_out[1] - keep_out[0]).unwrap_or(c.v);
-    let (after, before, smooth) = match kind {
-        CornerKind::Round => {
-            let r = d * c.half.tan();
-            let sweep = PI - 2.0 * c.half;
-            let h = 4.0 / 3.0 * (sweep / 4.0).tan() * r;
-            (a + ta * h, z - tz * h, true)
+
+    /// Corner `i` cut at `d` from it along both segments: the anchor
+    /// becomes two, joined by an arc, a hollow arc or a straight line.
+    fn cut(&mut self, i: usize, d: f32, kind: CornerKind) {
+        let n = self.anchors.len();
+        let (pi, ni) = ((i + n - 1) % n, (i + 1) % n);
+        let (prev, next) = (*self.last(pi), self.anchors[ni]);
+        let Some(c) = corner_between(prev, self.anchors[i], next) else {
+            return;
+        };
+        if d <= 1e-4 {
+            return;
         }
-        CornerKind::Inverted => {
-            // Around the corner itself: leaving `a` square to its radius.
-            let wa = unit(c.v - c.u * c.u.dot(c.v)).unwrap_or(ta);
-            let wz = unit(c.u - c.v * c.u.dot(c.v)).unwrap_or(-tz);
-            let h = 4.0 / 3.0 * (c.half / 2.0).tan() * d;
-            (a + wa * h, z + wz * h, false)
-        }
-        CornerKind::Chamfer => (a, z, false),
-    };
-    s.anchors[pi].after = keep_in[1];
-    s.anchors[ni].before = keep_out[2];
-    let first = Anchor {
-        p: a,
-        before: keep_in[2],
-        after,
-        smooth,
-    };
-    let second = Anchor {
-        p: z,
-        before,
-        after: keep_out[1],
-        smooth,
-    };
-    s.anchors[i] = first;
-    s.anchors.insert(i + 1, second);
+        let a = self.anchors[i];
+        let incoming = [prev.p, prev.after, a.before, a.p];
+        let outgoing = [a.p, a.after, next.before, next.p];
+        let t_in = at_distance(&incoming, d, true);
+        let t_out = at_distance(&outgoing, d, false);
+        let (keep_in, _) = split_cubic(incoming, t_in);
+        let (_, keep_out) = split_cubic(outgoing, t_out);
+        let (a, z) = (keep_in[3], keep_out[0]);
+        // Directions of travel at both ends of the cut.
+        let ta = unit(keep_in[3] - keep_in[2]).unwrap_or(-c.u);
+        let tz = unit(keep_out[1] - keep_out[0]).unwrap_or(c.v);
+        let (after, before, smooth) = match kind {
+            CornerKind::Round => {
+                let r = d * c.half.tan();
+                let sweep = PI - 2.0 * c.half;
+                let h = 4.0 / 3.0 * (sweep / 4.0).tan() * r;
+                (a + ta * h, z - tz * h, true)
+            }
+            CornerKind::Inverted => {
+                // Around the corner itself: leaving `a` square to its radius.
+                let wa = unit(c.v - c.u * c.u.dot(c.v)).unwrap_or(ta);
+                let wz = unit(c.u - c.v * c.u.dot(c.v)).unwrap_or(-tz);
+                let h = 4.0 / 3.0 * (c.half / 2.0).tan() * d;
+                (a + wa * h, z + wz * h, false)
+            }
+            CornerKind::Chamfer => (a, z, false),
+        };
+        self.last(pi).after = keep_in[1];
+        self.anchors[ni].before = keep_out[2];
+        self.anchors[i] = Anchor {
+            p: a,
+            before: keep_in[2],
+            after,
+            smooth,
+        };
+        self.second[i] = Some(Anchor {
+            p: z,
+            before,
+            after: keep_out[1],
+            smooth,
+        });
+    }
 }
 
 /// The corners `which` of `path` rounded (or cut) by `radius`, each cut at
 /// most halfway along its segments.
 pub fn round_corners(path: &Path, which: &[(usize, usize)], radius: f32, kind: CornerKind) -> Path {
+    let mut which = which.to_vec();
+    which.sort_unstable();
+    which.dedup();
     let mut out = path.clone();
+    let mut from = 0;
     for (si, s) in out.subpaths.iter_mut().enumerate() {
-        let original = path.subpaths[si].clone();
-        let mut mine: Vec<(usize, f32)> = which
+        let to = from + which[from..].partition_point(|&(k, _)| k <= si);
+        let original = &path.subpaths[si];
+        let mine: Vec<(usize, f32)> = which[from..to]
             .iter()
-            .filter(|&&(k, _)| k == si)
-            .filter_map(|&(_, i)| Some((i, reach(&corner(&original, i)?, radius))))
+            .filter_map(|&(_, i)| Some((i, reach(&corner(original, i)?, radius))))
             .collect();
-        mine.sort_by_key(|x| std::cmp::Reverse(x.0));
-        mine.dedup_by_key(|x| x.0);
-        // From the last: the earlier indices stay.
-        for (i, d) in mine {
-            cut_corner(s, i, d, kind);
+        from = to;
+        if mine.is_empty() {
+            continue;
+        }
+        let n = s.anchors.len();
+        let mut cuts = Cuts {
+            anchors: std::mem::take(&mut s.anchors),
+            second: vec![None; n],
+        };
+        // From the last: what was cut after a corner is its next segment.
+        for &(i, d) in mine.iter().rev() {
+            cuts.cut(i, d, kind);
+        }
+        s.anchors = Vec::with_capacity(n + mine.len());
+        for (a, second) in cuts.anchors.into_iter().zip(cuts.second) {
+            s.anchors.push(a);
+            s.anchors.extend(second);
         }
     }
     out
@@ -543,5 +610,51 @@ mod tests {
                 .iter()
                 .all(|a| a.p.x.is_finite() && a.after.y.is_finite())
         );
+    }
+
+    #[test]
+    fn many_corners_at_once_take_one_pass() {
+        // A polygon of `n` corners, all of them selected.
+        let polygon = |n: usize| Path {
+            subpaths: vec![SubPath::polygon((0..n).map(|i| {
+                let a = i as f32 / n as f32 * std::f32::consts::TAU;
+                let r = if i % 2 == 0 { 1000.0 } else { 990.0 };
+                pt(r * a.cos(), r * a.sin())
+            }))],
+        };
+        let all = |n: usize| (0..n).map(|i| (0, i)).collect::<Vec<_>>();
+        let (small, large) = (polygon(400), polygon(400));
+        // The same as cut one by one, from the last.
+        let mut one_by_one = small.subpaths[0].clone();
+        let reach_of = |i| reach(&corner(&large.subpaths[0], i).unwrap(), 2.0);
+        for i in (0..400).rev() {
+            let n = one_by_one.anchors.len();
+            let mut cuts = Cuts {
+                anchors: one_by_one.anchors.clone(),
+                second: vec![None; n],
+            };
+            cuts.cut(i, reach_of(i), CornerKind::Round);
+            one_by_one.anchors = cuts
+                .anchors
+                .into_iter()
+                .zip(cuts.second)
+                .flat_map(|(a, b)| std::iter::once(a).chain(b))
+                .collect();
+        }
+        let rounded = round_corners(&small, &all(400), 2.0, CornerKind::Round);
+        assert_eq!(rounded.subpaths[0], one_by_one);
+        assert_eq!(rounded.subpaths[0].anchors.len(), 800);
+        // Linear (geom m1: 50k corners took 0.94 s), and so is Join's
+        // check with every anchor selected (geom C3: 535 ms per frame).
+        let timed = |n: usize| {
+            let (p, which) = (polygon(n), all(n));
+            let t = std::time::Instant::now();
+            let r = round_corners(&p, &which, 2.0, CornerKind::Chamfer);
+            assert_eq!(r.subpaths[0].anchors.len(), 2 * n);
+            assert!(!can_join(&p, &which, &[]));
+            t.elapsed().as_secs_f64()
+        };
+        let (a, b) = (timed(2000), timed(40_000));
+        assert!(b < a * 60.0 + 0.05, "{a} s, then {b} s");
     }
 }

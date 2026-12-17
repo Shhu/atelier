@@ -10,6 +10,7 @@ pub mod figures;
 pub mod path_edit;
 pub mod cut;
 pub mod outline;
+pub mod fitting;
 pub mod copies;
 pub mod image_trace;
 pub mod stroke_gradient;
