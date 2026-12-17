@@ -32,6 +32,22 @@ pub(super) struct SmartEntry {
     filters_enabled: bool,
     #[serde(default)]
     filter_mask: Option<MaskEntry>,
+    /// A placed PDF: the file and the page area its contents show.
+    #[serde(default)]
+    pdf: Option<PdfEntry>,
+}
+
+/// The PDF (or Illustrator) file of a placed PDF, as it was placed
+/// (`smart/<id>.pdf`), and the area of the page shown.
+#[derive(Serialize, Deserialize)]
+struct PdfEntry {
+    data: String,
+    page: usize,
+    crop: crate::pdf::CropTo,
+    /// In points, y up: x0, y0, x1, y1.
+    area: [f64; 4],
+    /// Clockwise.
+    rotation: u16,
 }
 
 fn yes() -> bool {
@@ -150,6 +166,9 @@ pub(super) fn write_all(
                 let mut data = Cursor::new(Vec::new());
                 write(&Document::from_contents(&s.contents), &mut data, folder)?;
                 files.push((format!("smart/{id}.atelier"), data.into_inner()));
+                if let Some(pdf) = s.contents.pdf() {
+                    files.push((format!("smart/{id}.pdf"), pdf.data.to_vec()));
+                }
                 written.push((s.contents.id, &s.contents, id));
                 id
             }
@@ -198,6 +217,13 @@ pub(super) fn write_all(
                 .collect(),
             filters_enabled: s.filters_enabled,
             filter_mask,
+            pdf: s.contents.pdf().map(|p| PdfEntry {
+                data: format!("smart/{id}.pdf"),
+                page: p.page,
+                crop: p.crop,
+                area: p.area,
+                rotation: p.rotation,
+            }),
         });
     }
     Ok(())
@@ -314,8 +340,15 @@ pub(super) fn smart_of(
     let contents = match read.get(&e.id) {
         Some(c) => c.clone(),
         None => {
-            let c = (claims.document(zip, &e.contents, MAX_CONTENTS)?)
+            let mut c = (claims.document(zip, &e.contents, MAX_CONTENTS)?)
                 .to_contents(e.id, e.name.clone());
+            if let Some(p) = &e.pdf {
+                let data = claims.bytes(zip, &p.data, MAX_PDF, PDF_RATIO)?;
+                // A page that no longer reads: its pixels only.
+                if let Some(source) = pdf_source(data, p) {
+                    c = c.with_pdf(source);
+                }
+            }
             read.insert(e.id, c.clone());
             c
         }
@@ -386,6 +419,28 @@ pub(super) fn smart_of(
     }
     Ok(s)
 }
+
+/// The page area `p` of the PDF `data`, if it can be read.
+fn pdf_source(data: Vec<u8>, p: &PdfEntry) -> Option<crate::pdf::Source> {
+    let file = crate::pdf::PdfFile::from_bytes(Arc::new(data), false).ok()?;
+    let [x0, y0, x1, y1] = p.area;
+    let valid = p.area.iter().all(|v| v.is_finite()) && x1 - x0 >= 1.0 && y1 - y0 >= 1.0;
+    let fits = valid && p.page < file.pages.len() && [0, 90, 180, 270].contains(&p.rotation);
+    fits.then_some(crate::pdf::Source {
+        data: file.data,
+        page: p.page,
+        crop: p.crop,
+        area: p.area,
+        rotation: p.rotation,
+    })
+}
+
+/// Read limit of a placed PDF.
+const MAX_PDF: u64 = 4 << 30;
+
+/// Most a placed PDF's stored bytes may inflate (it is mostly compressed
+/// streams already).
+const PDF_RATIO: u64 = 64;
 
 /// Read limit of an embedded document.
 const MAX_CONTENTS: u64 = 16 << 30;

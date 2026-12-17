@@ -2786,17 +2786,19 @@ mod tests {
         assert!(doc.add_mask(crate::document::NewMask::RevealAll, None));
         assert!(doc.mask_targeted());
         app.run(Action::Filter(FilterKind::Clouds));
-        // Clouds in the mask (the filter may not have started yet when the
-        // first frames run, under a loaded test machine).
-        let clouds = |app: &AtelierApp| {
-            let doc = app.doc.as_ref().unwrap();
-            let mask = doc.active_layer().mask.as_ref().expect("mask kept");
-            let values: std::collections::HashSet<u8> =
-                mask.image().pixels().map(|p| p.0[0]).collect();
-            values.len() > 10
-        };
-        settle(&mut h, |app| applied(app) && clouds(app));
+        // Applied (the filter may not have started yet when the first
+        // frames run, under a loaded test machine).
+        settle(&mut h, |app| applied(app) && app.filters.last.is_some());
         assert_eq!(pixels(&h), original);
+        // The mask has the clouds of the seed drawn: compared with the same
+        // clouds, as a random pattern may be almost flat on 64 px.
+        let app = h.state();
+        let mut expected = RgbaImage::new(64, 64);
+        app.filters.last.unwrap().apply(&mut expected, (0, 0));
+        let mask = app.doc.as_ref().unwrap().active_layer().mask.as_ref().expect("mask kept");
+        let got: Vec<u8> = mask.image().pixels().map(|p| p.0[0]).collect();
+        let want: Vec<u8> = expected.pixels().map(|p| p.0[0]).collect();
+        assert_eq!(got, want);
     }
 
     #[test]

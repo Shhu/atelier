@@ -49,6 +49,10 @@ zune-core = "0.5"
 # A pool of worker threads for the brush engine's large dabs (already
 # built for `image`).
 rayon = "1.12"
+# PDF and Illustrator (.ai, PDF-compatible) files: opened and placed as
+# vectors, rendered in pure Rust (with its substitutes for the 14 standard
+# PDF fonts and Adobe's CMaps).
+hayro = "0.10.0"
 
 # The monitor's profile, published by the desktop on the X root window.
 [target.'cfg(target_os = "linux")'.dependencies]

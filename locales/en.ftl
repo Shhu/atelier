@@ -3575,3 +3575,23 @@ update-error-folder = Atelier can't replace itself in { $folder }: the folder ca
 update-flatpak-empty = The new version is not in the Flatpak repository yet. Try again later.
 ## Log: the new version could not be started after Restart Now
 update-log-restart-failed = The new version could not be started: { $error }
+
+## Import PDF: opening a PDF or Illustrator file
+pdf-title = Import PDF
+pdf-file-filter = PDF and Illustrator
+pdf-page = Page
+pdf-crop-to = Crop To
+pdf-crop-bounding-box = Bounding Box
+pdf-crop-media-box = Media Box
+pdf-crop-crop-box = Crop Box
+pdf-crop-bleed-box = Bleed Box
+pdf-crop-trim-box = Trim Box
+pdf-crop-art-box = Art Box
+pdf-image-size = Image Size
+pdf-resolution = Resolution
+pdf-background = Background
+pdf-background-transparent = Transparent
+pdf-anti-aliased = Anti-aliased
+## Import PDF: errors (after "Could not open …:")
+pdf-error-not-pdf-compatible = this Illustrator file holds no PDF: save it again from Illustrator with "Create PDF Compatible File" checked
+pdf-error-protected = the PDF is protected by a password

@@ -32,6 +32,7 @@ mod layers;
 mod masks;
 mod measures;
 mod native;
+mod pdf_open;
 mod psd;
 mod quick_mask;
 pub mod recovery;
@@ -61,6 +62,7 @@ pub use masks::{Mask, NewMask, set_display_level};
 #[cfg(test)]
 pub(crate) use masks::TEST_BIG_FEATHERS;
 pub use native::is_native;
+pub use pdf_open::PdfImport;
 pub use native::{adjustment_from_json, adjustment_to_json};
 pub use psd::is_psd;
 pub use shared_composite::{forget_shared_composite, note_painted};
@@ -1104,6 +1106,9 @@ impl Document {
                 animated: false,
                 notes,
             });
+        }
+        if crate::pdf::is_pdf(path) {
+            return Self::open_pdf(path, memory);
         }
         if crate::camera_raw::raw::is_raw(path) {
             let (image, preview_only) =

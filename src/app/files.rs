@@ -9,7 +9,7 @@ use crate::document::is_native;
 /// What Open and Import as Layer offer.
 pub(super) const OPEN_EXTENSIONS: &[&str] = &[
     "atelier", "psd", "psb", "png", "jpg", "jpeg", "jpe", "jfif", "bmp", "gif", "webp", "tif",
-    "tiff", "tga", "ico", "qoi",
+    "tiff", "tga", "ico", "qoi", "pdf", "ai",
 ];
 
 /// A save as a Photoshop document that can't hold everything: asked first.
@@ -26,6 +26,8 @@ pub(super) struct OpenAnyway {
     pub(super) path: PathBuf,
     /// What is free, in bytes.
     pub(super) free: u64,
+    /// A PDF's page asked for in Import PDF: rendered then.
+    pub(super) pdf: Option<(Arc<crate::pdf::PdfFile>, crate::document::PdfImport)>,
 }
 
 impl AtelierApp {
@@ -35,6 +37,15 @@ impl AtelierApp {
 
     /// [`Self::open_path`], taking at most `memory`.
     fn open_path_within(&mut self, path: &Path, memory: crate::document::MemoryUse) {
+        // A PDF opens in Import PDF first, another page of it as well
+        // (Batch opens its first page as it is).
+        if crate::pdf::is_pdf(path) && !self.automate.running() {
+            let later = path.to_path_buf();
+            if !self.crop_first(move |app| app.open_path_within(&later, memory)) {
+                self.open_pdf(path, memory);
+            }
+            return;
+        }
         // Already open: show its tab, like Photoshop.
         if let Some(i) = self.tab_of(path) {
             self.switch_tab(i);
@@ -60,6 +71,7 @@ impl AtelierApp {
                 self.open_anyway = Some(OpenAnyway {
                     path: path.to_path_buf(),
                     free,
+                    pdf: None,
                 });
             }
             Ok(opened) => {
@@ -134,7 +146,9 @@ impl AtelierApp {
         let Some(ask) = self.open_anyway.take() else {
             return;
         };
-        if out.ok {
+        if let (true, Some((file, import))) = (out.ok, ask.pdf) {
+            self.render_pdf(ask.path, file, import, crate::document::MemoryUse::Anyway);
+        } else if out.ok {
             self.open_path_within(&ask.path, crate::document::MemoryUse::Anyway);
         } else {
             self.status.set(t!("files6-status-open-cancelled", name = name.as_str()));
@@ -151,6 +165,7 @@ impl AtelierApp {
                 &[OPEN_EXTENSIONS, RAW].concat(),
             )
             .filter(t!("raw-file-filter"), RAW)
+            .filter(t!("pdf-file-filter"), crate::pdf::EXTENSIONS)
             .filter(t!("app-file-filter-all"), &["*"]);
         if let Some(dir) = self.current_dir() {
             dialog = dialog.set_directory(dir);
@@ -884,6 +899,7 @@ mod tests {
         harness.state_mut().open_anyway = Some(OpenAnyway {
             path: dir.join("other.png"),
             free: 1,
+            pdf: None,
         });
         crate::system::open([b.clone()]);
         harness.run_steps(2);

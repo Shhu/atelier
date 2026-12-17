@@ -56,6 +56,11 @@ pub enum FileError {
     LowMemory(u64),
     /// Smart objects nested deeper than Atelier reads (the limit).
     NestedTooDeep(u32),
+    /// An Illustrator file saved without its PDF (Illustrator 8 or older,
+    /// or PDF compatibility turned off).
+    NotPdfCompatible,
+    /// A PDF that needs a password to be read.
+    PdfProtected,
 }
 
 impl From<std::io::Error> for FileError {
@@ -114,6 +119,8 @@ impl std::fmt::Display for FileError {
                 free = (*free as f64 / f64::from(1 << 30)).round().max(1.0)
             ),
             FileError::NestedTooDeep(max) => t!("readers14-error-nested", max = *max),
+            FileError::NotPdfCompatible => t!("pdf-error-not-pdf-compatible"),
+            FileError::PdfProtected => t!("pdf-error-protected"),
         };
         f.write_str(&text)
     }
@@ -548,6 +555,9 @@ pub fn file_size(path: &Path) -> Option<(u32, u32)> {
         super::psd::canvas_size(path)
     } else if crate::camera_raw::raw::is_raw(path) {
         crate::camera_raw::raw::size(path)
+    } else if crate::pdf::is_pdf(path) {
+        let file = crate::pdf::PdfFile::read(path, &mut Budget::new()).ok()?;
+        Some(super::PdfImport::default_for(&file, path)?.size)
     } else {
         image_size(path)
     }
@@ -568,6 +578,14 @@ fn thumbnail_unguarded(path: &Path, width: u32, height: u32) -> Option<RgbaImage
         super::psd::thumbnail_of(path, budget)?
     } else if crate::camera_raw::raw::is_raw(path) {
         crate::camera_raw::raw::thumbnail(path, budget)?
+    } else if crate::pdf::is_pdf(path) {
+        // Drawn at the thumbnail's size straight away.
+        let file = crate::pdf::PdfFile::read(path, budget).ok()?;
+        let source = file.source(0, crate::pdf::CropTo::default_for(path))?;
+        let (w, h) = source.size();
+        let k = (f64::from(width) / w).min(f64::from(height) / h);
+        let size = ((w * k).round().max(1.0) as u32, (h * k).round().max(1.0) as u32);
+        return source.render(size, crate::pdf::Look::default(), None, None);
     } else {
         read_image(path, budget).ok()?.image
     };

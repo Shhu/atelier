@@ -34,6 +34,10 @@ pub struct Contents {
     icc_profile: Option<Arc<Vec<u8>>>,
     /// Its composite: what the smart object transforms.
     flat: Arc<RgbaImage>,
+    /// A placed PDF (or Illustrator file): the page its renderings are
+    /// drawn from at the size they show, its layers being that page at
+    /// the canvas size (what Edit Contents opens).
+    pdf: Option<Arc<crate::pdf::Source>>,
 }
 
 impl Contents {
@@ -46,6 +50,26 @@ impl Contents {
     /// Canvas size.
     pub fn size(&self) -> (u32, u32) {
         self.canvas
+    }
+
+    /// The resolution a placed PDF was drawn at for these contents (pixels
+    /// per inch), if they are one.
+    pub fn pdf_resolution(&self) -> Option<f64> {
+        let (w, _) = self.pdf.as_ref()?.size();
+        Some(self.canvas.0 as f64 / w * crate::pdf::POINTS)
+    }
+
+    /// The placed PDF page these contents show, if they are one.
+    pub fn pdf(&self) -> Option<&Arc<crate::pdf::Source>> {
+        self.pdf.as_ref()
+    }
+
+    /// These contents drawn from `pdf` (the page they show).
+    pub fn with_pdf(self, pdf: crate::pdf::Source) -> Self {
+        Self {
+            pdf: Some(Arc::new(pdf)),
+            ..self
+        }
     }
 
     fn bounds(&self) -> Bounds {
@@ -253,6 +277,8 @@ impl SmartObject {
         if let Some(icc) = icc {
             c.icc_profile = Some(Arc::clone(icc));
         }
+        // Its colors changed: pixels from now on, no longer the page's.
+        c.pdf = None;
         c.flat = Arc::new(Document::from_contents(c).flatten());
         self.cache = None;
     }
@@ -282,6 +308,7 @@ impl SmartObject {
             .map(|m| MaskSample::of(m, offset));
         RenderJob {
             flat: Arc::clone(&self.contents.flat),
+            pdf: self.contents.pdf.clone(),
             t,
             interpolation: self.interpolation,
             filters,
@@ -393,6 +420,8 @@ impl MaskSample {
 /// The work of rendering a smart object, to run on any thread.
 pub struct RenderJob {
     flat: Arc<RgbaImage>,
+    /// The PDF page the contents are, drawn again at the size shown.
+    pdf: Option<Arc<crate::pdf::Source>>,
     /// Contents → canvas.
     t: Transform,
     interpolation: xform::Filter,
@@ -517,6 +546,14 @@ impl RenderJob {
         if r.w == 0 || r.h == 0 || w == 0 || h == 0 {
             return (RgbaImage::new(0, 0), (r.x, r.y));
         }
+        // A placed PDF: its vectors drawn at the size they show (sharp
+        // when scaled up); moved by whole pixels, its pixels as they are.
+        if let Some(pdf) = &self.pdf
+            && whole_move(&self.t.map).is_none()
+            && let Some(image) = self.vector(pdf, r)
+        {
+            return (image, (r.x, r.y));
+        }
         // A whole-pixel move: the contents' pixels as they are.
         if let Some((dx, dy)) = whole_move(&self.t.map) {
             let mut out = RgbaImage::new(r.w, r.h);
@@ -537,6 +574,83 @@ impl RenderJob {
         };
         let image = xform::transform_rgba(src, &self.t, grid, self.interpolation);
         (image, (r.x, r.y))
+    }
+}
+
+/// Most pixels a placed PDF is drawn on before a perspective or a warp
+/// maps it (more would show no more detail than the screen).
+const MAX_VECTOR_PIXELS: u64 = 1 << 26;
+
+impl RenderJob {
+    /// The placed PDF `pdf` drawn over `r` (canvas) through the
+    /// transform: straight from its vectors through an affine map; drawn
+    /// as large as it shows, then mapped, through a perspective or a warp
+    /// (`None`: the composite is large enough, or the page failed).
+    fn vector(&self, pdf: &crate::pdf::Source, r: PixelRect) -> Option<RgbaImage> {
+        let (w, h) = self.flat.dimensions();
+        let (pw, ph) = pdf.size();
+        // Points as shown → contents pixels.
+        let (kx, ky) = (w as f64 / pw, h as f64 / ph);
+        let look = crate::pdf::Look::default();
+        if let Map::Projective(m) = &self.t.map
+            && m.is_affine()
+        {
+            let [a, b, c, d, e, f, ..] = m.0.map(|v| v / m.0[8]);
+            let to = [
+                a * kx,
+                d * kx,
+                b * ky,
+                e * ky,
+                c - r.x as f64,
+                f - r.y as f64,
+            ];
+            return pdf.render_mapped(to, (r.w, r.h), look, None, None);
+        }
+        let s = self.largest_scale()?;
+        let room = (MAX_VECTOR_PIXELS as f64 / (w as f64 * h as f64)).sqrt();
+        let s = s.min(room);
+        if s <= 1.0 {
+            return None;
+        }
+        let size = (
+            (w as f64 * s).round().max(1.0) as u32,
+            (h as f64 * s).round().max(1.0) as u32,
+        );
+        let raster = pdf.render(size, look, None, None)?;
+        let src = Source {
+            image: &raster,
+            origin: [0.0, 0.0],
+            px: w as f64 / size.0 as f64,
+        };
+        let grid = Grid {
+            x: r.x,
+            y: r.y,
+            w: r.w,
+            h: r.h,
+            px: 1.0,
+        };
+        Some(xform::transform_rgba(src, &self.t, grid, self.interpolation))
+    }
+
+    /// How much the transform enlarges the contents where it enlarges
+    /// them most (canvas pixels per contents pixel), sampled.
+    fn largest_scale(&self) -> Option<f64> {
+        let [x0, y0, x1, y1] = self.t.src;
+        const N: usize = 8;
+        let mut most: f64 = 0.0;
+        for k in 0..(N + 1) * (N + 1) {
+            let (i, j) = ((k % (N + 1)) as f64 / N as f64, (k / (N + 1)) as f64 / N as f64);
+            // Steps inward from the far edges.
+            let p = [x0 + (x1 - x0) * i, y0 + (y1 - y0) * j];
+            let dx = if i < 1.0 { 1.0 } else { -1.0 };
+            let dy = if j < 1.0 { 1.0 } else { -1.0 };
+            let at = self.t.forward(p)?;
+            for q in [[p[0] + dx, p[1]], [p[0], p[1] + dy]] {
+                let to = self.t.forward(q)?;
+                most = most.max((to[0] - at[0]).hypot(to[1] - at[1]));
+            }
+        }
+        most.is_finite().then_some(most)
     }
 }
 
@@ -893,10 +1007,13 @@ impl LinkRead {
         if stamp == self.known && !self.missing {
             return fresh(stamp, LinkState::Unchanged);
         }
-        let Ok(opened) = Document::open(&self.path) else {
+        // A PDF is read at the resolution its contents had.
+        let ppi = (self.instances.first())
+            .and_then(|i| i.smart.contents.pdf_resolution())
+            .unwrap_or(crate::pdf::POINTS);
+        let Ok((contents, _)) = Document::placed_contents(&self.path, self.id, ppi) else {
             return fresh(stamp, LinkState::Unreadable);
         };
-        let contents = opened.doc.to_contents(self.id, file_name(&self.path));
         let renders = self
             .instances
             .into_iter()
@@ -965,6 +1082,7 @@ impl Document {
             work_path: self.work_path.clone(),
             icc_profile: self.icc_profile.clone(),
             flat: Arc::new(self.flatten()),
+            pdf: None,
         }
     }
 
@@ -1128,8 +1246,7 @@ impl Document {
     /// active layer, centered, reduced to fit the canvas if larger.
     /// Returns whether only the first frame of an animation was taken.
     pub fn place_file(&mut self, path: &Path, linked: bool) -> Result<bool, FileError> {
-        let opened = Self::open(path)?;
-        let contents = opened.doc.to_contents(next_rev(), file_name(path));
+        let (contents, animated) = Self::placed_contents(path, next_rev(), self.resolution())?;
         let (w, h) = contents.size();
         // Fitted and centered in the active layer's artboard, or the canvas.
         let (x0, y0, cw, ch) = match self.artboard_of(self.active) {
@@ -1166,7 +1283,33 @@ impl Document {
         layer.smart = Some(Box::new(smart));
         layer.render_smart(self.shape_limit());
         self.insert_layer(layer);
-        Ok(opened.animated)
+        Ok(animated)
+    }
+
+    /// The contents of a file placed under `id`: an image or a document
+    /// opened, or a PDF's first page (in its default box) at `ppi`, drawn
+    /// from its vectors. Also whether only the first frame of an
+    /// animation was taken.
+    pub(super) fn placed_contents(
+        path: &Path,
+        id: u64,
+        ppi: f64,
+    ) -> Result<(Contents, bool), FileError> {
+        if !crate::pdf::is_pdf(path) {
+            let opened = Self::open(path)?;
+            return Ok((opened.doc.to_contents(id, file_name(path)), opened.animated));
+        }
+        let budget = &mut MemoryUse::Free.budget();
+        let file = crate::pdf::PdfFile::read(path, budget)?;
+        let crop = crate::pdf::CropTo::default_for(path);
+        let source = file.source(0, crop).ok_or(FileError::Damaged)?;
+        let (w, h) = source.pixels_at(ppi);
+        file_io::check_size(w, h)?;
+        budget.take(w, h, 8)?;
+        let look = crate::pdf::Look::default();
+        let image = (source.render((w, h), look, None, None)).ok_or(FileError::Damaged)?;
+        let doc = Self::new(image, Some(path.to_path_buf()));
+        Ok((doc.to_contents(id, file_name(path)).with_pdf(source), false))
     }
 
     /// Replace Contents: smart object `active` and the other instances of
@@ -1177,10 +1320,9 @@ impl Document {
             return Ok(());
         };
         let id = old.contents.id;
-        let opened = Self::open(path)?;
         // New contents, a new id (shared by the instances): an Edit
         // Contents tab of the old ones no longer saves over them.
-        let contents = opened.doc.to_contents(next_rev(), file_name(path));
+        let (contents, _) = Self::placed_contents(path, next_rev(), self.resolution())?;
         let (ow, oh) = old.contents.size();
         let (nw, nh) = contents.size();
         let d = [(ow as f64 - nw as f64) / 2.0, (oh as f64 - nh as f64) / 2.0];

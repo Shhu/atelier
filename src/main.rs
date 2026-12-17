@@ -23,6 +23,7 @@ mod mask_ops;
 mod memory;
 mod paint;
 mod patterns;
+mod pdf;
 mod pixel_ops;
 mod recent;
 mod retouch;

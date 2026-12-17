@@ -682,7 +682,11 @@ impl AtelierApp {
             (Err(FileError::LowMemory(free)), Purpose::Open { path, .. })
                 if !self.automate.running() =>
             {
-                self.open_anyway = Some(files::OpenAnyway { path, free });
+                self.open_anyway = Some(files::OpenAnyway {
+                    path,
+                    free,
+                    pdf: None,
+                });
             }
             (Err(e), Purpose::Open { path, .. }) => {
                 let path = files::file_name(&path);

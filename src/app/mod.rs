@@ -61,6 +61,7 @@ mod new_document;
 mod object_select;
 mod options_bar;
 mod patterns_ui;
+mod pdf_import;
 #[cfg(test)]
 mod paint_tests;
 #[cfg(test)]
@@ -1063,6 +1064,9 @@ pub struct AtelierApp {
     filters: filters_ui::Filters,
     /// Camera Raw: its window, RAW files being read, developments.
     camera_raw: camera_raw_ui::CameraRaw,
+    /// Import PDF: a PDF or Illustrator file being read, its window, a
+    /// page being rendered.
+    pdf_import: pdf_import::PdfImports,
     /// Filter › Liquify: its workspace, the result being computed.
     liquify: liquify_ui::LiquifyState,
     /// Histograms of the active layer, for levels and curves: (layer, revision).
@@ -1730,6 +1734,7 @@ impl AtelierApp {
             adjust: None,
             filters: Default::default(),
             camera_raw: Default::default(),
+            pdf_import: Default::default(),
             liquify: Default::default(),
             preview_shown: None,
             histogram: None,
@@ -3117,6 +3122,7 @@ impl AtelierApp {
             || self.layer_style.is_some()
             || self.filters.busy()
             || self.camera_raw.busy()
+            || self.pdf_import.busy()
             || self.liquify.busy()
             || self.smart.busy()
             || self.smart.link_save.is_some()
@@ -4560,6 +4566,7 @@ impl AtelierApp {
         self.layer_style_window(&ctx);
         self.filter_window(&ctx);
         self.camera_raw_window(&ctx);
+        self.pdf_import_window(&ctx);
         self.smart_windows(&ctx);
         self.liquify_window(&ctx);
         self.transform_window(&ctx);

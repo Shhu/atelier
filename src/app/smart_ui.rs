@@ -997,11 +997,24 @@ impl AtelierApp {
         contents.embedded_in = None;
         let atelier = t!("file-filter-atelier");
         let psd = t!("xchg-file-filter-psd");
-        let filters = [
+        // A placed PDF: its file as it was placed, first.
+        let smart = doc.active_layer().smart.as_deref();
+        let pdf = smart.and_then(|s| s.contents.pdf().cloned());
+        let placed = smart.map_or(String::new(), |s| s.contents.name.clone());
+        let name = contents.display_name();
+        let original = [Path::new(&placed)
+            .extension()
+            .and_then(|e| e.to_str())
+            .filter(|e| crate::pdf::EXTENSIONS.iter().any(|x| x.eq_ignore_ascii_case(e)))
+            .unwrap_or("pdf")];
+        let label = t!("pdf-file-filter");
+        let mut filters = vec![
             (atelier.as_str(), &["atelier"][..]),
             (psd.as_str(), &["psd"][..]),
         ];
-        let name = contents.display_name();
+        if pdf.is_some() {
+            filters.insert(0, (label.as_str(), &original[..]));
+        }
         let stem = Path::new(&name)
             .file_stem()
             .map_or(name.clone(), |s| s.to_string_lossy().into_owned());
@@ -1015,7 +1028,14 @@ impl AtelierApp {
             return;
         };
         let shown = path.display().to_string();
-        match contents.save(&path) {
+        let saved = match pdf.filter(|_| crate::pdf::is_pdf(&path)) {
+            Some(pdf) => crate::document::write_atomic(&path, |out| {
+                std::io::Write::write_all(out, &pdf.data).map_err(Into::into)
+            })
+            .map(|_| Vec::new()),
+            None => contents.save(&path),
+        };
+        match saved {
             Ok(_) => self.status.set(t!("status-saved", path = shown)),
             Err(e) => self.report_error(tm!(
                 "file-status-save-failed",

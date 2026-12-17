@@ -258,6 +258,7 @@ impl AtelierApp {
     pub(super) fn work_under_way(&self) -> bool {
         self.liquify.applying()
             || self.camera_raw.working()
+            || self.pdf_import.working()
             || self.retouch.busy()
             || self.filters.working()
             || self.artboards.exporting()

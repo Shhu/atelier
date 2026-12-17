@@ -1035,7 +1035,7 @@ mod tests {
         }
         let request = String::from_utf8_lossy(&request).to_lowercase();
         if request.starts_with("get /r ") {
-            let _ = write!(s, "HTTP/1.1 302 Found\r\nLocation: /f\r\nContent-Length: 0\r\n\r\n");
+            let _ = write!(s, "HTTP/1.1 302 Found\r\nLocation: /f\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
             return;
         }
         let start = request
@@ -1050,7 +1050,8 @@ mod tests {
         } else {
             "HTTP/1.1 200 OK\r\n".to_owned()
         };
-        let _ = write!(s, "{head}Content-Length: {}\r\n\r\n", rest.len());
+        // Each answer closes its connection: none is reused from the pool.
+        let _ = write!(s, "{head}Content-Length: {}\r\nConnection: close\r\n\r\n", rest.len());
         let _ = s.write_all(&rest[..rest.len().min(cut)]);
         let _ = s.flush();
     }

@@ -430,6 +430,7 @@ impl AtelierApp {
             (self.filters.stroke_open, "Stroke"),
             (self.filters.busy(), "Filter"),
             (self.camera_raw.busy(), "Camera Raw"),
+            (self.pdf_import.busy(), "Import PDF"),
             (self.liquify.busy(), "Liquify"),
             (self.smart.busy(), "Smart Filter"),
             (self.fill_dialog.is_some(), "Fill"),

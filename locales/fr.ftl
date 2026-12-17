@@ -3580,3 +3580,23 @@ update-error-folder = Atelier ne peut pas se remplacer dans { $folder } : le do
 update-flatpak-empty = La nouvelle version n'est pas encore dans le dépôt Flatpak. Réessayez plus tard.
 ## Log: the new version could not be started after Restart Now
 update-log-restart-failed = La nouvelle version n'a pas pu être démarrée : { $error }
+
+## Import PDF: opening a PDF or Illustrator file
+pdf-title = Importer le PDF
+pdf-file-filter = PDF et Illustrator
+pdf-page = Page
+pdf-crop-to = Recadrer selon
+pdf-crop-bounding-box = Cadre de sélection
+pdf-crop-media-box = Zone de média
+pdf-crop-crop-box = Zone de recadrage
+pdf-crop-bleed-box = Zone de fond perdu
+pdf-crop-trim-box = Zone de rognage
+pdf-crop-art-box = Zone graphique
+pdf-image-size = Taille de l'image
+pdf-resolution = Résolution
+pdf-background = Arrière-plan
+pdf-background-transparent = Transparent
+pdf-anti-aliased = Lissé
+## Import PDF: errors (after "Could not open …:")
+pdf-error-not-pdf-compatible = ce fichier Illustrator ne contient pas de PDF : enregistrez-le à nouveau depuis Illustrator avec l'option « Créer un fichier compatible PDF » cochée
+pdf-error-protected = le PDF est protégé par un mot de passe
