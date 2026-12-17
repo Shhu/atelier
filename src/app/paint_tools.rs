@@ -469,7 +469,7 @@ impl AtelierApp {
                             while HOLD_STROKE_COPY.load(std::sync::atomic::Ordering::SeqCst) {
                                 std::thread::sleep(std::time::Duration::from_millis(1));
                             }
-                            (*source).clone()
+                            crate::mask_ops::par_clone(&source)
                         });
                     self.paint.copy = job.ok().map(|job| StrokeCopy { of, job });
                 }

@@ -589,27 +589,17 @@ fn reduce_gray_into(out: &mut GrayImage, image: &GrayImage, b: u32, [x, y, w, h]
 /// Runs `f` on each (index, row), spread over the cores when there are many.
 fn parallel_rows(rows: Vec<(usize, &mut [u8])>, f: impl Fn(usize, &mut [u8]) + Sync) {
     let total: usize = rows.iter().map(|(_, r)| r.len()).sum();
-    if total < 1 << 16 {
+    if total < 1 << 16 || crate::mask_ops::in_pool() {
         for (i, row) in rows {
             f(i, row);
         }
         return;
     }
-    let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
-    let chunk = rows.len().div_ceil(threads).max(1);
-    let f = &f;
-    let mut rows = rows;
-    std::thread::scope(|s| {
-        while !rows.is_empty() {
-            let rest = rows.split_off(chunk.min(rows.len()));
-            let part = std::mem::replace(&mut rows, rest);
-            s.spawn(move || {
-                for (i, row) in part {
-                    f(i, row);
-                }
-            });
-        }
-    });
+    use rayon::prelude::*;
+    let chunk = rows.len().div_ceil(rayon::current_num_threads()).max(1);
+    rows.into_par_iter()
+        .with_min_len(chunk)
+        .for_each(|(i, row)| f(i, row));
 }
 
 #[cfg(test)]
