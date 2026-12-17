@@ -3899,3 +3899,9 @@ dock-collapse = Réduire aux onglets
 dock-expand = Développer les panneaux
 # Window menu: submenu holding Reset Workspace.
 dock-menu-workspace = Espace de travail
+
+## Image Trace: a tracing that failed, layers that would need more memory
+## than is free, and the command palette's keywords.
+trc-failed = Ces réglages n'ont pas pu être vectorisés.
+trc-status-low-memory = Les calques vectorisés demanderaient plus de mémoire qu'il n'y en a de libre maintenant (environ { $memory } Go) : essayez moins de couleurs.
+trc-palette-keywords = vectoriser vectorisation tracer bitmap

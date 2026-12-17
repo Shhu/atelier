@@ -3894,3 +3894,9 @@ dock-collapse = Collapse to Tabs
 dock-expand = Expand Panels
 # Window menu: submenu holding Reset Workspace.
 dock-menu-workspace = Workspace
+
+## Image Trace: a tracing that failed, layers that would need more memory
+## than is free, and the command palette's keywords.
+trc-failed = These settings could not be traced.
+trc-status-low-memory = The traced layers would need more memory than is free now (about { $memory } GB): try fewer colors.
+trc-palette-keywords = vectorize vectorise trace bitmap autotrace
