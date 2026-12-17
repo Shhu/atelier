@@ -22,6 +22,72 @@ pub fn write(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
         })
 }
 
+/// Files waiting for [`write_later`]'s thread: the latest bytes of each,
+/// and whether it is writing one.
+struct Later {
+    files: std::collections::BTreeMap<PathBuf, Vec<u8>>,
+    writing: bool,
+}
+
+static LATER: (std::sync::Mutex<Later>, std::sync::Condvar) = (
+    std::sync::Mutex::new(Later {
+        files: std::collections::BTreeMap::new(),
+        writing: false,
+    }),
+    std::sync::Condvar::new(),
+);
+
+#[cfg(test)]
+/// Tests: held, the writer thread waits before each file.
+pub static WRITER_GATE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// The writer thread: the files waiting, as they come.
+fn write_waiting() {
+    let (lock, ready) = &LATER;
+    let mut later = lock.lock().unwrap_or_else(|e| e.into_inner());
+    loop {
+        let Some((path, bytes)) = later.files.pop_first() else {
+            later = ready.wait(later).unwrap_or_else(|e| e.into_inner());
+            continue;
+        };
+        later.writing = true;
+        drop(later);
+        #[cfg(test)]
+        drop(WRITER_GATE.lock());
+        let _ = write(&path, &bytes);
+        later = lock.lock().unwrap_or_else(|e| e.into_inner());
+        later.writing = false;
+        ready.notify_all();
+    }
+}
+
+/// [`write`] on a thread of its own: the caller (a frame) does not wait
+/// for the disk. Newer bytes for a file replace those not written yet.
+pub fn write_later(path: PathBuf, bytes: Vec<u8>) {
+    static THREAD: std::sync::Once = std::sync::Once::new();
+    THREAD.call_once(|| {
+        std::thread::Builder::new()
+            .name("settings writer".into())
+            .spawn(write_waiting)
+            .expect("settings writer thread");
+    });
+    let (lock, ready) = &LATER;
+    lock.lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .files
+        .insert(path, bytes);
+    ready.notify_all();
+}
+
+/// Waits until what [`write_later`] was given is written (on quitting).
+pub fn flush() {
+    let (lock, ready) = &LATER;
+    let mut later = lock.lock().unwrap_or_else(|e| e.into_inner());
+    while later.writing || !later.files.is_empty() {
+        later = ready.wait(later).unwrap_or_else(|e| e.into_inner());
+    }
+}
+
 /// How a store's file holds its value.
 #[derive(Clone, Copy)]
 pub struct Format {
