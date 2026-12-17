@@ -139,6 +139,7 @@ mod view_tests;
 mod vector_tools;
 mod welcome;
 mod workspace;
+mod image_trace_ui;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -866,6 +867,8 @@ enum Action {
     Color(color_ui::Command),
     /// File › Open Recent, the Window menu's workspace, the Help menu.
     Workspace(workspace::Command),
+    /// Layer › Image Trace…
+    ImageTrace,
 }
 
 /// Work to run on the app once something it waits for is done.
@@ -1067,6 +1070,8 @@ pub struct AtelierApp {
     /// Import PDF: a PDF or Illustrator file being read, its window, a
     /// page being rendered.
     pdf_import: pdf_import::PdfImports,
+    /// Layer › Image Trace: its window, a tracing being applied.
+    image_trace: image_trace_ui::ImageTrace,
     /// Filter › Liquify: its workspace, the result being computed.
     liquify: liquify_ui::LiquifyState,
     /// Histograms of the active layer, for levels and curves: (layer, revision).
@@ -1735,6 +1740,7 @@ impl AtelierApp {
             filters: Default::default(),
             camera_raw: Default::default(),
             pdf_import: Default::default(),
+            image_trace: Default::default(),
             liquify: Default::default(),
             preview_shown: None,
             histogram: None,
@@ -2956,6 +2962,7 @@ impl AtelierApp {
             Action::Artboard(command) => self.artboard_command(command),
             Action::Color(command) => self.color_command(command),
             Action::Workspace(command) => self.workspace_command(command),
+            Action::ImageTrace => self.open_image_trace(),
         }
     }
 
@@ -3123,6 +3130,7 @@ impl AtelierApp {
             || self.filters.busy()
             || self.camera_raw.busy()
             || self.pdf_import.busy()
+            || self.image_trace.busy()
             || self.liquify.busy()
             || self.smart.busy()
             || self.smart.link_save.is_some()
@@ -4567,6 +4575,7 @@ impl AtelierApp {
         self.filter_window(&ctx);
         self.camera_raw_window(&ctx);
         self.pdf_import_window(&ctx);
+        self.image_trace_window(&ctx);
         self.smart_windows(&ctx);
         self.liquify_window(&ctx);
         self.transform_window(&ctx);

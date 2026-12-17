@@ -468,6 +468,12 @@ impl AtelierApp {
                         None,
                         Action::Rasterize,
                     ),
+                    Item(
+                        t!("trc-menu"),
+                        layer.is_some_and(|l| matches!(l.kind, LayerKind::Pixels)),
+                        None,
+                        Action::ImageTrace,
+                    ),
                     Separator,
                     Item(
                         t!("core-menu-group-layers"),

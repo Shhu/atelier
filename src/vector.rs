@@ -6,6 +6,7 @@ pub mod geom;
 pub mod raster;
 pub mod shape;
 pub mod trace;
+pub mod image_trace;
 
 pub use geom::{Anchor, Bounds, Path, PathOp, Pt, SubPath, pt};
 pub use raster::{Cap, Join};
