@@ -8,6 +8,7 @@ use image::RgbaImage;
 
 use super::geom::{Anchor, Bounds, Path, Pt, SubPath, pt};
 use super::raster::{self, Cap, Join, StrokeStyle};
+use super::stroke_gradient::{StrokeGradient, StrokeMap};
 use crate::compose::gradient::{GradientFill, Ramp};
 use crate::document::PixelRect;
 use crate::mask_ops::{Affine, par_rows};
@@ -56,6 +57,14 @@ impl Source {
             Source::Ramp(r) => r.at(x, y, bounds),
         }
     }
+
+    /// Color at position `t` (0..1) of a gradient.
+    fn at_t(&self, t: f32) -> [f32; 4] {
+        match self {
+            Source::Color(c) => *c,
+            Source::Ramp(r) => r.at_t(t),
+        }
+    }
 }
 
 /// Where the stroke lies on the outline.
@@ -77,6 +86,8 @@ pub struct ShapeStroke {
     pub join: Join,
     /// Dash and gap, in stroke widths; `None`: solid.
     pub dash: Option<[f32; 2]>,
+    /// How a gradient lies on it.
+    pub gradient: StrokeGradient,
 }
 
 impl Default for ShapeStroke {
@@ -89,6 +100,7 @@ impl Default for ShapeStroke {
             cap: Cap::Butt,
             join: Join::Miter,
             dash: None,
+            gradient: StrokeGradient::Within,
         }
     }
 }
@@ -408,6 +420,15 @@ impl Shape {
             stroke.then(|| raster::stroke_coverage(&self.path, &self.stroke.style(), window));
         let bounds = [b.min.x, b.min.y, b.width(), b.height()];
         let (fill_paint, stroke_paint) = (self.fill.source(), self.stroke.paint.source());
+        // A gradient along or across the stroke: where each pixel is on it.
+        let laid = match (&self.stroke.paint, self.stroke.gradient) {
+            (Paint::Gradient(_), g) if stroke && g != StrokeGradient::Within => {
+                let reach = self.stroke.style().width / 2.0 + 2.0;
+                Some((g, StrokeMap::new(&self.path, reach)))
+            }
+            _ => None,
+        };
+        let stroke_width = self.stroke.width.max(1e-3);
         let w = window.w as usize;
         par_rows(out.as_mut(), w * 4, |y0, band| {
             for (i, px) in band.chunks_exact_mut(4).enumerate() {
@@ -427,7 +448,19 @@ impl Shape {
                     c[3] *= f;
                 }
                 if s > 0.0 {
-                    let mut t = stroke_paint.at(cx, cy, bounds);
+                    let mut t = match &laid {
+                        Some((how, map)) => {
+                            let (along, side) = map.locate(pt(cx, cy)).unwrap_or((0.0, 0.0));
+                            let at = match (how, self.stroke.align) {
+                                (StrokeGradient::Along, _) => along,
+                                (_, Align::Center) => 0.5 + side / stroke_width,
+                                // From the outline to the stroke's other edge.
+                                _ => side.abs() / stroke_width,
+                            };
+                            stroke_paint.at_t(at.clamp(0.0, 1.0))
+                        }
+                        None => stroke_paint.at(cx, cy, bounds),
+                    };
                     t[3] *= s;
                     let a = t[3] + c[3] * (1.0 - t[3]);
                     if a > 0.0 {

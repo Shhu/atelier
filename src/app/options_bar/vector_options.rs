@@ -7,7 +7,7 @@ use crate::app::gradient_editor::paint_ramp;
 use crate::app::vector_tools::{PenTool, ShapeTool, ToolMode};
 use crate::compose::gradient::GradientFill;
 use crate::paint::gradient::Preset;
-use crate::vector::{Align, Cap, Custom, Join, Paint, PathOp, ShapeStroke};
+use crate::vector::{Align, Cap, Custom, Join, Paint, PathOp, ShapeStroke, StrokeGradient};
 
 pub(in crate::app) fn op_label(op: Option<PathOp>) -> String {
     match op {
@@ -196,6 +196,30 @@ pub(in crate::app) fn stroke_fields(
                 ui_kit::number_field(ui, &t!("vector-dash"), dash, 0.0..=100.0, "", 100.0);
                 ui_kit::number_field(ui, &t!("vector-gap"), gap, 0.0..=100.0, "", 100.0);
             });
+        }
+        if matches!(s.paint, Paint::Gradient(_)) {
+            ui_kit::field_label(ui, &t!("trc-stroke-gradient"));
+            ui_kit::segmented(
+                ui,
+                &mut s.gradient,
+                &[
+                    (
+                        StrokeGradient::Within,
+                        &t!("trc-stroke-gradient-within"),
+                        &t!("trc-stroke-gradient-within-tip"),
+                    ),
+                    (
+                        StrokeGradient::Along,
+                        &t!("trc-stroke-gradient-along"),
+                        &t!("trc-stroke-gradient-along-tip"),
+                    ),
+                    (
+                        StrokeGradient::Across,
+                        &t!("trc-stroke-gradient-across"),
+                        &t!("trc-stroke-gradient-across-tip"),
+                    ),
+                ],
+            );
         }
     })
     .response

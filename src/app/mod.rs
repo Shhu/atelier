@@ -140,6 +140,8 @@ mod vector_tools;
 mod welcome;
 mod workspace;
 mod image_trace_ui;
+#[cfg(test)]
+mod stroke_gradient_tests;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
