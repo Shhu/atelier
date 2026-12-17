@@ -2691,7 +2691,6 @@ perf4-diag-memory-detail = { $private } en propre · { $display } pour l'afficha
 perf4-diag-memory-display = { $display } pour l'affichage
 
 ## Window menu: the side panel
-ui4-menu-layers-properties = Calques et propriétés
 
 ## Command palette: other words commands are found by
 ui4-palette-keywords-quick-export = png exporter enregistrer web
@@ -3888,3 +3887,15 @@ trc-path-align-descender = Jambage descendant
 trc-path-align-center = Centre
 trc-path-status-typing = Saisissez votre texte sur le tracé ; faites glisser ses crochets pour le déplacer, celui du milieu de l'autre côté du tracé pour le retourner
 trc-path-status-none = Le calque actif n'est pas un texte curviligne.
+
+
+## Panel docking (tab strips, Window menu)
+# A panel tab's menu: closes that panel.
+dock-close-tab = Fermer
+# A tab strip's menu, and the close button of a floating panel group.
+dock-close-group = Fermer le groupe d'onglets
+# A tab strip's menu: shows only the group's tabs, or its panel again.
+dock-collapse = Réduire aux onglets
+dock-expand = Développer les panneaux
+# Window menu: submenu holding Reset Workspace.
+dock-menu-workspace = Espace de travail

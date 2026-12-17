@@ -2686,7 +2686,6 @@ perf4-diag-memory-detail = { $private } of its own · { $display } for the displ
 perf4-diag-memory-display = { $display } for the display
 
 ## Window menu: the side panel
-ui4-menu-layers-properties = Layers and Properties
 
 ## Command palette: other words commands are found by
 ui4-palette-keywords-quick-export = png export save web
@@ -3883,3 +3882,15 @@ trc-path-align-descender = Descender
 trc-path-align-center = Center
 trc-path-status-typing = Type your text on the path; drag its brackets to move it along, the middle one across the path to flip it
 trc-path-status-none = The active layer isn't a text on a path.
+
+
+## Panel docking (tab strips, Window menu)
+# A panel tab's menu: closes that panel.
+dock-close-tab = Close
+# A tab strip's menu, and the close button of a floating panel group.
+dock-close-group = Close Tab Group
+# A tab strip's menu: shows only the group's tabs, or its panel again.
+dock-collapse = Collapse to Tabs
+dock-expand = Expand Panels
+# Window menu: submenu holding Reset Workspace.
+dock-menu-workspace = Workspace
