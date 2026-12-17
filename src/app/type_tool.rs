@@ -130,7 +130,7 @@ pub(super) fn text_to_canvas(offset: (i64, i64), t: &TextData, (x, y): (f32, f32
 }
 
 /// Text point of the canvas point `p` of a text layer.
-fn canvas_to_text(offset: (i64, i64), t: &TextData, p: Pos2) -> (f32, f32) {
+pub(super) fn canvas_to_text(offset: (i64, i64), t: &TextData, p: Pos2) -> (f32, f32) {
     let [a, b, c, d] = t.transform;
     let inverse = Affine([a, b, 0.0, c, d, 0.0]).inverse();
     let (x, y) = (
@@ -238,7 +238,8 @@ impl AtelierApp {
         let (id, offset) = (layer.id, layer.offset);
         let undo_len = doc.history_mark();
         let (x, y) = canvas_to_text(offset, &t, at);
-        let caret = self.text_engine().layout(&t).hit(x, y);
+        let layout = self.text_engine().layout(&t);
+        let caret = super::type_path::hit(&t, &layout, (x, y));
         self.prop_session = None;
         let mut edit = TypeEdit::new(id, caret, undo_len, false, now);
         edit.original = Some(t);
@@ -793,6 +794,12 @@ impl AtelierApp {
             return CursorIcon::Text;
         };
         let ip = view.to_image(p);
+        // Type on a path: its brackets, a new text on the path.
+        if self.type_tool.drag.is_none()
+            && let Some(cursor) = self.type_path_input(view, ip, start, down, shift)
+        {
+            return cursor;
+        }
         if let Some(drag) = self.type_tool.drag.take() {
             return self.type_drag(drag, view, ip, down, shift);
         }
@@ -824,13 +831,12 @@ impl AtelierApp {
             }
             let margin = 8.0 / scale.max(1e-3);
             let [x0, y0, x1, y1] = layout.extent;
-            let inside = q.0 >= x0 - margin
-                && q.0 <= x1 + margin
-                && q.1 >= y0 - margin
-                && q.1 <= y1 + margin;
+            let inside = super::type_path::on_line(&t, &layout, q, margin).unwrap_or(
+                q.0 >= x0 - margin && q.0 <= x1 + margin && q.1 >= y0 - margin && q.1 <= y1 + margin,
+            );
             if inside {
                 if start {
-                    let i = layout.hit(q.0, q.1);
+                    let i = super::type_path::hit(&t, &layout, q);
                     let now = self.ctx.input(|i| i.time);
                     let edit = self.type_tool.edit.as_mut().expect("editing");
                     edit.place(i, shift);
@@ -915,7 +921,7 @@ impl AtelierApp {
                     && let Some(edit) = &mut self.type_tool.edit
                 {
                     let q = canvas_to_text(offset, &t, ip);
-                    let i = layout.hit(q.0, q.1);
+                    let i = super::type_path::hit(&t, &layout, q);
                     // Released after a double click: the word; a triple
                     // click: the paragraph.
                     let whole = if triple {
@@ -982,6 +988,9 @@ impl AtelierApp {
             ui_kit::dashed_rect(painter, r, UiStroke::new(1.0, accent), 6.0, 4.0);
         }
         self.sync_type_edit();
+        if self.draw_type_path_overlay(painter, view) {
+            return;
+        }
         let Some((t, offset, layout)) = self.edited_layout() else {
             return;
         };

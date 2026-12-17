@@ -140,6 +140,7 @@ mod vector_tools;
 mod welcome;
 mod workspace;
 mod image_trace_ui;
+mod type_path;
 #[cfg(test)]
 mod stroke_gradient_tests;
 
@@ -871,6 +872,8 @@ enum Action {
     Workspace(workspace::Command),
     /// Layer › Image Trace…
     ImageTrace,
+    /// Layer › Type on a Path.
+    TypePath(type_path::Command),
 }
 
 /// Work to run on the app once something it waits for is done.
@@ -1074,6 +1077,9 @@ pub struct AtelierApp {
     pdf_import: pdf_import::PdfImports,
     /// Layer › Image Trace: its window, a tracing being applied.
     image_trace: image_trace_ui::ImageTrace,
+    /// Type on a Path: the path under the Type tool, a bracket dragged,
+    /// the options window.
+    type_path: type_path::TypePath,
     /// Filter › Liquify: its workspace, the result being computed.
     liquify: liquify_ui::LiquifyState,
     /// Histograms of the active layer, for levels and curves: (layer, revision).
@@ -1743,6 +1749,7 @@ impl AtelierApp {
             camera_raw: Default::default(),
             pdf_import: Default::default(),
             image_trace: Default::default(),
+            type_path: Default::default(),
             liquify: Default::default(),
             preview_shown: None,
             histogram: None,
@@ -2965,6 +2972,7 @@ impl AtelierApp {
             Action::Color(command) => self.color_command(command),
             Action::Workspace(command) => self.workspace_command(command),
             Action::ImageTrace => self.open_image_trace(),
+            Action::TypePath(command) => self.type_path_command(command),
         }
     }
 
@@ -3133,6 +3141,7 @@ impl AtelierApp {
             || self.camera_raw.busy()
             || self.pdf_import.busy()
             || self.image_trace.busy()
+            || self.type_path.options.is_some()
             || self.liquify.busy()
             || self.smart.busy()
             || self.smart.link_save.is_some()
@@ -4578,6 +4587,7 @@ impl AtelierApp {
         self.camera_raw_window(&ctx);
         self.pdf_import_window(&ctx);
         self.image_trace_window(&ctx);
+        self.type_path_window(&ctx);
         self.smart_windows(&ctx);
         self.liquify_window(&ctx);
         self.transform_window(&ctx);

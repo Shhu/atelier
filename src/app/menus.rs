@@ -474,6 +474,7 @@ impl AtelierApp {
                         None,
                         Action::ImageTrace,
                     ),
+                    Submenu(t!("trc-path-menu"), self.type_path_menu()),
                     Separator,
                     Item(
                         t!("core-menu-group-layers"),
