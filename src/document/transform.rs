@@ -77,6 +77,9 @@ fn transform_mask(
     let Some(g) = grid(t, area, Some(limit)) else {
         return (GrayImage::new(0, 0), origin);
     };
+    if let Some(data) = moved_exactly(image.as_raw(), image.dimensions(), origin, t, g, [outside]) {
+        return (GrayImage::from_raw(g.w, g.h, data).expect("size"), (g.x, g.y));
+    }
     let src = Source {
         image,
         origin: [origin.0 as f64, origin.1 as f64],
@@ -86,6 +89,66 @@ fn transform_mask(
         xform::transform_gray(src, t, g, filter, outside),
         (g.x, g.y),
     )
+}
+
+/// The pixels of `raw` (`size`, `C` bytes each, its top-left corner at
+/// `origin`) moved onto `out` by `t` when it only flips them, turns them by
+/// quarter turns and moves them by whole pixels: each comes whole, none
+/// resampled (exact, and a single copy); `outside` where none comes.
+fn moved_exactly<const C: usize>(
+    raw: &[u8],
+    size: (u32, u32),
+    origin: (i64, i64),
+    t: &Transform,
+    out: Grid,
+    outside: [u8; C],
+) -> Option<Vec<u8>> {
+    let xform::Map::Projective(h) = t.map else {
+        return None;
+    };
+    if !h.is_affine() || out.px != 1.0 {
+        return None;
+    }
+    // From a destination pixel's center to its source.
+    let inv = h.inverse()?;
+    let [a, b, c, d, e, f, ..] = inv.0.map(|v| v / inv.0[8]);
+    let whole = |v: f64| (v - v.round()).abs() < 1e-9;
+    let unit = |v: f64| whole(v) && v.round().abs() <= 1.0;
+    let (ia, ib, id, ie) = (a.round() as i64, b.round() as i64, d.round() as i64, e.round() as i64);
+    let permutation = [a, b, d, e].into_iter().all(unit)
+        && ia * ib == 0
+        && id * ie == 0
+        && (ia * ie - ib * id).abs() == 1;
+    if !permutation {
+        return None;
+    }
+    let (cx, cy) = (out.x as f64 + 0.5, out.y as f64 + 0.5);
+    let sx = a * cx + b * cy + c - 0.5 - origin.0 as f64;
+    let sy = d * cx + e * cy + f - 0.5 - origin.1 as f64;
+    if !whole(sx) || !whole(sy) {
+        return None;
+    }
+    let (sx, sy) = (sx.round() as i64, sy.round() as i64);
+    let (w, h) = (size.0 as i64, size.1 as i64);
+    let row = out.w as usize * C;
+    let mut data: Vec<u8> = outside.iter().copied().cycle().take(row * out.h as usize).collect();
+    if row == 0 {
+        return Some(data);
+    }
+    par_rows(&mut data, row, |first, band| {
+        for (k, line) in band.chunks_exact_mut(row).enumerate() {
+            let y = (first + k) as i64;
+            for (x, px) in line.chunks_exact_mut(C).enumerate() {
+                let x = x as i64;
+                let (u, v) = (sx + ia * x + ib * y, sy + id * x + ie * y);
+                if u >= 0 && v >= 0 && u < w && v < h {
+                    let at = (v * w + u) as usize * C;
+                    px.copy_from_slice(&raw[at..at + C]);
+                }
+            }
+        }
+    });
+    Some(data)
 }
 
 /// Integer offset of a transform that only moves by whole pixels.
@@ -293,6 +356,15 @@ impl TransformJob {
                 id: l.id,
                 pixels: l.pixels.and_then(|(image, offset, c)| {
                     let g = grid(&t, c, None)?;
+                    // Flips and quarter turns: the pixels moved, from the
+                    // layer itself (no copy of its area first; the grid
+                    // covers what its content's box becomes, nothing more).
+                    if let Some(data) =
+                        moved_exactly(image.as_raw(), image.dimensions(), offset, &t, g, [0; 4])
+                    {
+                        let moved = RgbaImage::from_raw(g.w, g.h, data).expect("size");
+                        return Some((moved, (g.x, g.y)));
+                    }
                     let region = if (c.x, c.y, c.w, c.h)
                         == (offset.0, offset.1, image.width(), image.height())
                     {
@@ -588,9 +660,10 @@ impl Document {
                     layer.map_shape_with(old, |p| vector_point(&h, p), limit);
                 }
             }
-            if let Some((image, at)) = &result.pixels {
-                layer.replace_pixels(image.clone());
-                layer.offset = *at;
+            // Taken, not copied (a whole layer's pixels, on the UI thread).
+            if let Some((image, at)) = result.pixels.take() {
+                layer.replace_pixels(image);
+                layer.offset = at;
             }
             if let Some(r) = result.smart.take() {
                 layer.put_smart(r);
@@ -608,8 +681,8 @@ impl Document {
                 f.transformed(m, (point(old), point(new)));
             }
             if let Some(m) = &mut layer.mask {
-                match &result.mask {
-                    Some((image, origin)) => m.replace(image.clone(), *origin, new),
+                match result.mask.take() {
+                    Some((image, origin)) => m.replace(image, origin, new),
                     // Its default everywhere: nothing moves.
                     None => {
                         let origin = m.origin(old);
@@ -759,6 +832,49 @@ mod tests {
         // One undo step.
         assert!(doc.undo());
         assert_eq!(mask_at(doc.active_layer(), 4, 3), 0.0);
+    }
+
+    /// Flips and quarter turns move the pixels as they are: exact, even
+    /// half-transparent ones (no resampling, which also cost a copy of
+    /// the area and most of a second at 24 megapixels).
+    #[test]
+    fn flips_and_quarter_turns_move_pixels_exactly() {
+        let image = RgbaImage::from_fn(7, 4, |x, y| {
+            Rgba([x as u8 * 30, y as u8 * 50, 77, 1 + (x + 7 * y) as u8 * 9])
+        });
+        use image::imageops::{flip_horizontal, flip_vertical, rotate90, rotate180};
+        type Expected = fn(&RgbaImage) -> RgbaImage;
+        let turns: [(&str, Expected, [[f64; 2]; 4]); 4] = [
+            ("flip h", flip_horizontal, [[7.0, 0.0], [0.0, 0.0], [0.0, 4.0], [7.0, 4.0]]),
+            ("flip v", flip_vertical, [[0.0, 4.0], [7.0, 4.0], [7.0, 0.0], [0.0, 0.0]]),
+            ("half turn", rotate180, [[7.0, 4.0], [0.0, 4.0], [0.0, 0.0], [7.0, 0.0]]),
+            // Clockwise into (0, 0)–(4, 7).
+            ("quarter turn", rotate90, [[4.0, 0.0], [4.0, 7.0], [0.0, 7.0], [0.0, 0.0]]),
+        ];
+        for (name, expected, quad) in turns {
+            let mut doc = Document::new(RgbaImage::new(10, 10), None);
+            doc.add_layer("l".into(), image.clone(), (0, 0));
+            let src = doc.active_layer().rect();
+            let h = Homography::rect_to_quad(bounds(src), quad).unwrap();
+            transform(&mut doc, &Transform::projective(bounds(src), h), FilterType::CatmullRom);
+            let l = doc.active_layer();
+            assert_eq!(l.offset, (0, 0), "{name}");
+            assert!(*l.image() == expected(&image), "{name}");
+        }
+    }
+
+    /// The transformed pixels go into the layer as they are: no copy of
+    /// them on the UI thread (a hundred megabytes at 24 megapixels).
+    #[test]
+    fn transformed_pixels_are_taken_not_copied() {
+        let mut doc = doc();
+        let src = doc.element_bounds(doc.active).unwrap();
+        let t = flip(src);
+        let layers: Vec<usize> = doc.block(doc.active).collect();
+        let done = doc.transform_job(Target::Layer, &layers, &t, FilterType::Triangle).run();
+        let made = done[0].pixels.as_ref().unwrap().0.as_raw().as_ptr();
+        doc.apply_transformed(Target::Layer, &t, done, "Flip".into());
+        assert_eq!(doc.active_layer().image().as_raw().as_ptr(), made);
     }
 
     #[test]
