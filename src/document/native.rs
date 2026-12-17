@@ -66,6 +66,7 @@ use crate::text::{self, AntiAlias, CharStyle, Kerning, ParagraphStyle, TextAlign
 
 mod smart;
 mod vectors;
+mod text_path;
 
 pub(super) use smart::remote;
 
@@ -700,6 +701,9 @@ struct TextEntry {
     /// Origin of the text in the layer's pixels.
     #[serde(default)]
     anchor: Option<[f32; 2]>,
+    /// Type on a path.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    path: Option<text_path::TextPathEntry>,
 }
 
 fn identity() -> [f32; 4] {
@@ -907,6 +911,7 @@ fn text_entry(t: &TextData) -> TextEntry {
         },
         transform: t.transform,
         anchor: Some([t.anchor.0, t.anchor.1]),
+        path: t.path.as_ref().map(text_path::entry),
     }
 }
 
@@ -971,6 +976,7 @@ fn text_data(t: TextEntry, image: &RgbaImage) -> TextData {
             (x, pad + style.size * 0.95)
         }
     };
+    data.path = t.path.as_ref().and_then(text_path::text_path);
     data.repair();
     data
 }

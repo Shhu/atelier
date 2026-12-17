@@ -45,7 +45,7 @@ pub fn trace(mask: &GrayImage, origin: (i64, i64), tolerance: f32) -> Path {
 
 /// Closed 50 % contours of the coverage (pixel centers at x + 0.5), outside
 /// counting as empty.
-fn contours(mask: &GrayImage) -> Vec<Vec<Pt>> {
+pub(super) fn contours(mask: &GrayImage) -> Vec<Vec<Pt>> {
     let (w, h) = (mask.width() as i64, mask.height() as i64);
     let v = |x: i64, y: i64| -> f32 {
         if x < 0 || y < 0 || x >= w || y >= h {

@@ -62,6 +62,8 @@ struct Glyph {
     stretch_y: f32,
     color: [u8; 4],
     faux_bold: bool,
+    /// Middle of its advance (type on a path places it by it).
+    mid: f32,
 }
 
 /// Underline or strikethrough: a band of the text.
@@ -521,6 +523,7 @@ impl TextEngine {
                     stretch_y: style.vertical_scale / style.horizontal_scale,
                     color: style.color,
                     faux_bold: style.faux_bold,
+                    mid: x0 + g.x + g.w / 2.0,
                 });
             }
         }
@@ -576,7 +579,8 @@ impl TextEngine {
         let m = data.transform;
         let map = move |x: f32, y: f32| (m[0] * x + m[1] * y, m[2] * x + m[3] * y);
         let scale = (m[0] * m[3] - m[1] * m[2]).abs().sqrt();
-        let hint = data.antialias != AntiAlias::Smooth && m == IDENTITY;
+        let placer = super::on_path::Placer::of(data, &layout);
+        let hint = data.antialias != AntiAlias::Smooth && m == IDENTITY && placer.is_none();
 
         // Shapes relative to the anchor.
         let mut shapes: Vec<Shape> = Vec::with_capacity(layout.glyphs.len() + layout.bands.len());
@@ -591,7 +595,22 @@ impl TextEngine {
             let Some(commands) = self.cache.get_outline_commands(&mut self.fonts, key) else {
                 continue;
             };
-            let place = |x: f32, y: f32| map(g.x + x, g.y - y * g.stretch_y);
+            // On a path: the glyph's frame there, unless it is past the end.
+            let frame = match &placer {
+                Some(p) if !p.shows(g.mid) => continue,
+                Some(p) => Some((p, p.frame(g.mid))),
+                None => None,
+            };
+            let place = |x: f32, y: f32| {
+                let (x, y) = (g.x + x, g.y - y * g.stretch_y);
+                match &frame {
+                    Some((p, f)) => {
+                        let q = p.glyph_point(f, g.mid, x, y);
+                        map(q.x, q.y)
+                    }
+                    None => map(x, y),
+                }
+            };
             let path: Vec<Seg> = commands
                 .iter()
                 .map(|c| match *c {
@@ -616,6 +635,23 @@ impl TextEngine {
         }
         for b in &layout.bands {
             let (t0, t1) = (b.y - b.thickness / 2.0, b.y + b.thickness / 2.0);
+            if let Some(p) = &placer {
+                // Along the path, in short pieces.
+                let n = (((b.x1 - b.x0) / 2.0).ceil() as usize).clamp(1, 10_000);
+                let xs: Vec<f32> = (0..=n)
+                    .map(|i| b.x0 + (b.x1 - b.x0) * i as f32 / n as f32)
+                    .collect();
+                let at = |x: f32, y: f32| {
+                    let q = p.warp(x, y);
+                    map(q.x, q.y)
+                };
+                let mut path = vec![Seg::Move(at(xs[0], t0))];
+                path.extend(xs[1..].iter().map(|&x| Seg::Line(at(x, t0))));
+                path.extend(xs.iter().rev().map(|&x| Seg::Line(at(x, t1))));
+                path.push(Seg::Close);
+                shapes.push(Shape::new(path, b.color, 0.0));
+                continue;
+            }
             let path = vec![
                 Seg::Move(map(b.x0, t0)),
                 Seg::Line(map(b.x1, t0)),
@@ -627,7 +663,14 @@ impl TextEngine {
         }
 
         // The image holds the shapes and the text's box.
-        let [ex0, ey0, ex1, ey1] = layout.extent;
+        let [ex0, ey0, ex1, ey1] = match &placer {
+            // On a path: where it starts, the glyphs do the rest.
+            Some(p) => {
+                let q = p.warp(0.0, 0.0);
+                [q.x, q.y, q.x, q.y]
+            }
+            None => layout.extent,
+        };
         let mut bounds = [ex0, ey0, ex1, ey1, ex0, ey1, ex1, ey0]
             .chunks(2)
             .map(|c| map(c[0], c[1]))

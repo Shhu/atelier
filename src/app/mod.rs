@@ -148,6 +148,10 @@ mod vector_edit;
 #[cfg(test)]
 mod vector_extra_tests;
 mod workspace;
+mod image_trace_ui;
+mod type_path;
+#[cfg(test)]
+mod stroke_gradient_tests;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -898,6 +902,10 @@ enum Action {
     ExportSvg,
     /// Offset Path, Outline Stroke, Transform Each, Repeat, Blend.
     VectorOps(vector_ops::Command),
+    /// Layer › Image Trace…
+    ImageTrace,
+    /// Layer › Type on a Path.
+    TypePath(type_path::Command),
 }
 
 /// Work to run on the app once something it waits for is done.
@@ -1105,6 +1113,11 @@ pub struct AtelierApp {
     /// File › Export › Export As SVG: its SVG Options window, the last
     /// options.
     svg_export: svg_export::SvgExport,
+    /// Layer › Image Trace: its window, a tracing being applied.
+    image_trace: image_trace_ui::ImageTrace,
+    /// Type on a Path: the path under the Type tool, a bracket dragged,
+    /// the options window.
+    type_path: type_path::TypePath,
     /// Filter › Liquify: its workspace, the result being computed.
     liquify: liquify_ui::LiquifyState,
     /// Histograms of the active layer, for levels and curves: (layer, revision).
@@ -1777,6 +1790,8 @@ impl AtelierApp {
             pdf_import: Default::default(),
             svg_import: Default::default(),
             svg_export: Default::default(),
+            image_trace: Default::default(),
+            type_path: Default::default(),
             liquify: Default::default(),
             preview_shown: None,
             histogram: None,
@@ -3002,6 +3017,8 @@ impl AtelierApp {
             Action::Workspace(command) => self.workspace_command(command),
             Action::PathEdit(command) => self.path_edit_command(command),
             Action::VectorOps(command) => self.vector_ops_command(command),
+            Action::ImageTrace => self.open_image_trace(),
+            Action::TypePath(command) => self.type_path_command(command),
         }
     }
 
@@ -3171,6 +3188,8 @@ impl AtelierApp {
             || self.pdf_import.busy()
             || self.svg_import.busy()
             || self.svg_export.dialog.is_some()
+            || self.image_trace.busy()
+            || self.type_path.options.is_some()
             || self.liquify.busy()
             || self.smart.busy()
             || self.smart.link_save.is_some()
@@ -4627,6 +4646,8 @@ impl AtelierApp {
         self.pdf_import_window(&ctx);
         self.svg_import_window(&ctx);
         self.svg_export_window(&ctx);
+        self.image_trace_window(&ctx);
+        self.type_path_window(&ctx);
         self.smart_windows(&ctx);
         self.liquify_window(&ctx);
         self.transform_window(&ctx);

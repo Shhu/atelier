@@ -3814,3 +3814,77 @@ vop-status-blend = { $count ->
     [one] Dégradé de formes créé : { $count } pas.
    *[other] Dégradé de formes créé : { $count } pas.
 }
+
+## Image Trace (Layer menu)
+
+trc-menu = Vectorisation de l'image…
+trc-title = Vectorisation de l'image
+trc-trace = Vectoriser
+trc-preset = Paramètre prédéfini
+trc-preset-custom = Personnalisé
+trc-preset-default = Par défaut
+trc-preset-high-fidelity = Photo haute fidélité
+trc-preset-low-fidelity = Photo basse fidélité
+trc-preset-colors = { $count } couleurs
+trc-preset-grays = Nuances de gris
+trc-preset-logo = Logo noir et blanc
+trc-preset-sketch = Croquis
+trc-preset-silhouettes = Silhouettes
+trc-mode = Mode
+trc-mode-color = Couleur
+trc-mode-grayscale = Niveaux de gris
+trc-mode-black-white = Noir et blanc
+trc-colors = Couleurs
+trc-grays = Gris
+trc-threshold = Seuil
+trc-advanced = Avancé
+trc-paths = Tracés
+trc-corners = Angles
+trc-noise = Bruit
+trc-px = px
+trc-method = Méthode
+trc-method-abutting = Contiguë
+trc-method-overlapping = Superposée
+trc-ignore-white = Ignorer le blanc
+trc-group = Grouper les calques
+trc-info = Tracés : { $paths }   Couleurs : { $colors }   Points d'ancrage : { $anchors }
+trc-tracing = Vectorisation…
+trc-reduced = L'image est vectorisée à { $width } × { $height } pixels.
+trc-layer-name = Couleur { $color }
+trc-group-name = Vectorisation de l'image
+trc-status-no-pixels = La vectorisation de l'image demande un calque de pixels.
+trc-status-nothing = Rien à vectoriser : le calque n'a plus de pixels visibles.
+trc-status-done = « { $name } » vectorisé : { $colors ->
+        [one] { $colors } couleur
+       *[other] { $colors } couleurs
+    }, { $anchors } points d'ancrage
+
+## Gradient on strokes (stroke options)
+
+trc-stroke-gradient = Dégradé
+trc-stroke-gradient-within = Dans
+trc-stroke-gradient-within-tip = Appliquer le dégradé dans le contour
+trc-stroke-gradient-along = Le long
+trc-stroke-gradient-along-tip = Appliquer le dégradé le long du contour
+trc-stroke-gradient-across = En travers
+trc-stroke-gradient-across-tip = Appliquer le dégradé en travers du contour
+
+## Type on a Path (Type tool, Layer menu)
+
+trc-path-menu = Texte curviligne
+trc-path-rainbow = Arc-en-ciel
+trc-path-skew = Inclinaison
+trc-path-ribbon = Ruban 3D
+trc-path-stair-step = Escalier
+trc-path-gravity = Gravité
+trc-path-flip = Symétrie
+trc-path-options-menu = Options de texte curviligne…
+trc-path-options-title = Options de texte curviligne
+trc-path-effect = Effet
+trc-path-align = Aligner sur le tracé
+trc-path-align-baseline = Ligne de base
+trc-path-align-ascender = Jambage ascendant
+trc-path-align-descender = Jambage descendant
+trc-path-align-center = Centre
+trc-path-status-typing = Saisissez votre texte sur le tracé ; faites glisser ses crochets pour le déplacer, celui du milieu de l'autre côté du tracé pour le retourner
+trc-path-status-none = Le calque actif n'est pas un texte curviligne.

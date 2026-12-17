@@ -3809,3 +3809,77 @@ vop-status-blend = { $count ->
     [one] Blend made: { $count } step.
    *[other] Blend made: { $count } steps.
 }
+
+## Image Trace (Layer menu)
+
+trc-menu = Image Trace…
+trc-title = Image Trace
+trc-trace = Trace
+trc-preset = Preset
+trc-preset-custom = Custom
+trc-preset-default = Default
+trc-preset-high-fidelity = High Fidelity Photo
+trc-preset-low-fidelity = Low Fidelity Photo
+trc-preset-colors = { $count } Colors
+trc-preset-grays = Shades of Gray
+trc-preset-logo = Black and White Logo
+trc-preset-sketch = Sketched Art
+trc-preset-silhouettes = Silhouettes
+trc-mode = Mode
+trc-mode-color = Color
+trc-mode-grayscale = Grayscale
+trc-mode-black-white = Black and White
+trc-colors = Colors
+trc-grays = Grays
+trc-threshold = Threshold
+trc-advanced = Advanced
+trc-paths = Paths
+trc-corners = Corners
+trc-noise = Noise
+trc-px = px
+trc-method = Method
+trc-method-abutting = Abutting
+trc-method-overlapping = Overlapping
+trc-ignore-white = Ignore White
+trc-group = Group the layers
+trc-info = Paths: { $paths }   Colors: { $colors }   Anchors: { $anchors }
+trc-tracing = Tracing…
+trc-reduced = The image is traced at { $width } × { $height } pixels.
+trc-layer-name = Color { $color }
+trc-group-name = Image Trace
+trc-status-no-pixels = Image Trace needs a layer with pixels.
+trc-status-nothing = Nothing to trace: the layer has no visible pixels left.
+trc-status-done = "{ $name }" traced: { $colors ->
+        [one] { $colors } color
+       *[other] { $colors } colors
+    }, { $anchors } anchor points
+
+## Gradient on strokes (stroke options)
+
+trc-stroke-gradient = Gradient
+trc-stroke-gradient-within = Within
+trc-stroke-gradient-within-tip = Apply gradient within stroke
+trc-stroke-gradient-along = Along
+trc-stroke-gradient-along-tip = Apply gradient along stroke
+trc-stroke-gradient-across = Across
+trc-stroke-gradient-across-tip = Apply gradient across stroke
+
+## Type on a Path (Type tool, Layer menu)
+
+trc-path-menu = Type on a Path
+trc-path-rainbow = Rainbow
+trc-path-skew = Skew
+trc-path-ribbon = 3D Ribbon
+trc-path-stair-step = Stair Step
+trc-path-gravity = Gravity
+trc-path-flip = Flip
+trc-path-options-menu = Type on a Path Options…
+trc-path-options-title = Type on a Path Options
+trc-path-effect = Effect
+trc-path-align = Align to Path
+trc-path-align-baseline = Baseline
+trc-path-align-ascender = Ascender
+trc-path-align-descender = Descender
+trc-path-align-center = Center
+trc-path-status-typing = Type your text on the path; drag its brackets to move it along, the middle one across the path to flip it
+trc-path-status-none = The active layer isn't a text on a path.

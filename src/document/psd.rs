@@ -921,6 +921,7 @@ mod tests {
             cap: Cap::Round,
             join: Join::Bevel,
             dash: None,
+            ..Default::default()
         };
         let shape = Shape::live(live, Paint::Color([10, 20, 30]), stroke);
         doc.add_shape_layer("Polygon".into(), "Polygon", shape);

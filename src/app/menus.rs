@@ -488,6 +488,13 @@ impl AtelierApp {
                     }),
                     Submenu(t!("vop-menu-repeat"), self.vop_repeat_menu()),
                     Submenu(t!("vop-menu-blend"), self.vop_blend_menu()),
+                    Item(
+                        t!("trc-menu"),
+                        layer.is_some_and(|l| matches!(l.kind, LayerKind::Pixels)),
+                        None,
+                        Action::ImageTrace,
+                    ),
+                    Submenu(t!("trc-path-menu"), self.type_path_menu()),
                     Separator,
                     Item(
                         t!("core-menu-group-layers"),

@@ -3,6 +3,7 @@
 //! fonts installed on the system (see [`TextEngine`]).
 
 mod layout;
+pub mod on_path;
 mod raster;
 
 use std::ops::Range;
@@ -192,6 +193,8 @@ pub struct TextData {
     /// first baseline at the alignment point (point text), or the box's
     /// top-left corner (paragraph text). Set by each rendering.
     pub anchor: (f32, f32),
+    /// Type on a path: the path its line follows.
+    pub path: Option<on_path::TextPath>,
 }
 
 pub const IDENTITY: [f32; 4] = [1.0, 0.0, 0.0, 1.0];
@@ -213,6 +216,7 @@ impl TextData {
             antialias: AntiAlias::Sharp,
             transform: IDENTITY,
             anchor: (0.0, 0.0),
+            path: None,
         }
     }
 
@@ -405,6 +409,11 @@ impl TextData {
         if !(self.anchor.0.is_finite() && self.anchor.1.is_finite()) {
             self.anchor = (0.0, 0.0);
         }
+        if let Some(p) = &mut self.path {
+            p.sanitize();
+            // A path text is a point text.
+            self.frame = None;
+        }
     }
 
     /// Everything that has a size, scaled by `s` (Image Size).
@@ -430,6 +439,9 @@ impl TextData {
         out.frame = self
             .frame
             .map(|(w, h)| ((w * s).max(1.0), (h * s).max(1.0)));
+        if let Some(p) = &mut out.path {
+            p.path.map(&|q| q * s);
+        }
         out
     }
 

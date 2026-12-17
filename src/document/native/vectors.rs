@@ -7,7 +7,7 @@ use super::{GradientFillEntry, finite_or, gradient_fill_entry, gradient_fill_of}
 use crate::document::SavedPath;
 use crate::vector::{
     Align, Anchor, Bounds, Cap, Custom, Join, Live, Paint, Path, PathOp, Shape, ShapeKind,
-    ShapeStroke, SubPath, pt,
+    ShapeStroke, StrokeGradient, SubPath, pt,
 };
 
 /// A path: its components from the bottom up.
@@ -80,6 +80,22 @@ struct StrokeEntry {
     /// Dash and gap, in stroke widths.
     #[serde(default)]
     dash: Option<[f32; 2]>,
+    /// How a gradient lies on it.
+    #[serde(default, skip_serializing_if = "is_within")]
+    gradient: StrokeGradientEntry,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Default, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+enum StrokeGradientEntry {
+    #[default]
+    Within,
+    Along,
+    Across,
+}
+
+fn is_within(g: &StrokeGradientEntry) -> bool {
+    *g == StrokeGradientEntry::Within
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy)]
@@ -265,6 +281,11 @@ pub(super) fn shape_entry(s: &Shape) -> ShapeEntry {
                 Join::Bevel => JoinEntry::Bevel,
             },
             dash: k.dash,
+            gradient: match k.gradient {
+                StrokeGradient::Within => StrokeGradientEntry::Within,
+                StrokeGradient::Along => StrokeGradientEntry::Along,
+                StrokeGradient::Across => StrokeGradientEntry::Across,
+            },
         },
         live: s.live.map(|l| LiveEntry {
             kind: KINDS
@@ -328,6 +349,11 @@ pub(super) fn shape_of(e: &ShapeEntry) -> Shape {
             dash: k
                 .dash
                 .filter(|d| d.iter().all(|v| v.is_finite() && *v >= 0.0)),
+            gradient: match k.gradient {
+                StrokeGradientEntry::Within => StrokeGradient::Within,
+                StrokeGradientEntry::Along => StrokeGradient::Along,
+                StrokeGradientEntry::Across => StrokeGradient::Across,
+            },
         },
         live,
     }
@@ -355,6 +381,7 @@ mod tests {
             cap: Cap::Round,
             join: Join::Bevel,
             dash: Some([2.0, 1.0]),
+            gradient: StrokeGradient::Along,
         };
         doc.add_shape_layer(
             "Polygon".into(),

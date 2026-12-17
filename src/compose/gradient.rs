@@ -102,6 +102,18 @@ impl Ramp {
         let t = self.fill.t(x, y, bounds);
         self.colors[(t * (RAMP_SIZE - 1) as f32).round() as usize]
     }
+
+    /// Non-premultiplied color at position `t` (0..1) of the gradient
+    /// (reversed if it is).
+    pub fn at_t(&self, t: f32) -> [f32; 4] {
+        let t = if t.is_finite() {
+            t.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let t = if self.fill.reverse { 1.0 - t } else { t };
+        self.colors[(t * (RAMP_SIZE - 1) as f32).round() as usize]
+    }
 }
 
 #[cfg(test)]
