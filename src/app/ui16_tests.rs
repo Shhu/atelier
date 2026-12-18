@@ -497,3 +497,31 @@ fn a_number_field_typed_in_keeps_its_unit() {
         .count();
     assert_eq!(units, 1, "the unit of the field typed in");
 }
+
+// ---- Texts -----------------------------------------------------------------------
+
+/// At 1280 px in French, the figure tools' status bar keeps the modifier
+/// hints (they were the ones dropped), and each grid speaks of its own
+/// rows, columns, circles or radial lines.
+#[test]
+fn figure_hints_keep_their_modifiers_and_speak_of_their_grid() {
+    use vector_tools::ShapeTool;
+    for (tool, own, other) in [
+        (ShapeTool::Arc, None, None),
+        (ShapeTool::RectGrid, Some("shp-hint-skew-rows"), Some("shp-hint-skew-circles")),
+        (ShapeTool::PolarGrid, Some("shp-hint-skew-circles"), Some("shp-hint-skew-rows")),
+    ] {
+        let mut h = start(builder(1280.0, 720.0), Lang::Fr);
+        h.state_mut().set_tool(Tool::Shape(tool));
+        h.run_steps(2);
+        h.hover_at(pos2(500.0, 400.0));
+        h.run_steps(3);
+        assert!(h.query_by_label(&t!("hint-from-center")).is_some(), "{tool:?}: Alt");
+        assert!(h.query_by_label(&t!("vector-hint-square")).is_some() || tool == ShapeTool::Arc, "{tool:?}: Shift");
+        if let (Some(own), Some(other)) = (own, other) {
+            let (own, other) = (i18n::tr(own, None), i18n::tr(other, None));
+            assert!(own != other && h.query_by_label(&other).is_none(), "{tool:?}: {other}");
+        }
+    }
+    i18n::set_lang(Lang::En);
+}
