@@ -632,7 +632,7 @@ impl AtelierApp {
         };
         match vector_import::start(&self.ctx, files::file_name(path), wait, false, work) {
             vector_import::Started::Done(Ok(read)) => self.placed_read(path, doc, read),
-            vector_import::Started::Done(Err(_)) => self.task_failed(&files::file_name(path)),
+            vector_import::Started::Done(Err(_)) => self.file_task_failed(&files::file_name(path)),
             vector_import::Started::Running(job) => {
                 self.smart.reading = Some(PlacedRead {
                     path: path.to_path_buf(),
@@ -651,7 +651,7 @@ impl AtelierApp {
                 if let Some(r) = self.smart.reading.take() {
                     match read {
                         Ok(read) => self.placed_read(&r.path, r.doc, read),
-                        Err(jobs::Failed) => self.task_failed(&r.job.name),
+                        Err(jobs::Failed) => self.file_task_failed(&r.job.name),
                     }
                 }
             }

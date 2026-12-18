@@ -109,21 +109,23 @@ const MAX_EVICTED: usize = 16;
 
 /// [`history_budget`] in tests.
 #[cfg(test)]
-pub const HISTORY_BUDGET: usize = 1 << 30;
+pub const HISTORY_BUDGET: usize = 1_000_000_000;
 
 /// [`total_history_budget`] in tests.
 #[cfg(test)]
-const TOTAL_HISTORY_BUDGET: usize = 2 << 30;
+const TOTAL_HISTORY_BUDGET: usize = 2_000_000_000;
 
 /// Memory the undo history of a document may keep beyond its current state,
 /// and the histories of all open documents together, on a computer of `ram`
-/// bytes: a quarter of it (at least 512 MiB), and three eighths (at least
-/// 1 GiB). The history keeps only the tiles a step changed (see
-/// `history_tiles`): 512 MiB holds dozens of brush strokes on a 24 MP
-/// layer. The last step is always kept.
+/// bytes: a quarter of it (at least 500 MB), and three eighths (at least
+/// 1 GB), rounded down to 100 MB so that the diagnostics show them as
+/// they are ("4.2 GB", decimal units). The history keeps only the tiles a
+/// step changed (see `history_tiles`): 500 MB holds dozens of brush
+/// strokes on a 24 MP layer. The last step is always kept.
 pub fn history_budgets(ram: u64) -> (usize, usize) {
-    let one = (ram / 4).max(512 << 20);
-    let all = (ram / 8 * 3).max(one).max(1 << 30);
+    const STEP: u64 = 100_000_000;
+    let one = (ram / 4 / STEP * STEP).max(500_000_000);
+    let all = (ram / 8 * 3 / STEP * STEP).max(one).max(1_000_000_000);
     let size = |b: u64| usize::try_from(b).unwrap_or(usize::MAX);
     (size(one), size(all))
 }

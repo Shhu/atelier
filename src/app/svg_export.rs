@@ -225,7 +225,7 @@ impl AtelierApp {
         let path = r.path;
         let shown = path.display().to_string();
         let Ok(outcome) = outcome else {
-            self.task_failed(&r.task.name);
+            self.file_task_failed(&r.task.name);
             return;
         };
         match outcome {

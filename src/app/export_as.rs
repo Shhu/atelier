@@ -160,16 +160,6 @@ fn preview_of(
     )
 }
 
-/// "1.2 MB", "350 KB" ("1,2 Mo" in French).
-fn file_size(bytes: usize) -> String {
-    let kb = bytes as f64 / 1024.0;
-    if kb < 1024.0 {
-        t!("words3-size-kb", size = i18n::decimal(kb.max(0.1), 1))
-    } else {
-        t!("models-size-mb", size = i18n::decimal(kb / 1024.0, 1))
-    }
-}
-
 impl AtelierApp {
     /// Export As's window, with `options`.
     pub(super) fn open_export(&mut self, options: ExportOptions) {
@@ -486,7 +476,7 @@ fn export_preview(ui: &mut egui::Ui, d: &ExportDialog, canvas: (u32, u32)) {
         .as_ref()
         .filter(|(o, ..)| *o == d.options)
         .and_then(|(_, _, b)| *b);
-    let size = bytes.map_or_else(|| "—".to_owned(), file_size);
+    let size = bytes.map_or_else(|| "—".to_owned(), |b| i18n::size(b as u64));
     ui.add_space(6.0);
     ui.vertical_centered(|ui| {
         let line = format!("{} · {size} · {w} × {h} px", d.options.format.name());

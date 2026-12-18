@@ -514,9 +514,23 @@ impl AtelierApp {
         let tools = Tool::ALL.into_iter().map(|t| (Action::Tool(t), t.name()));
         commands
             .into_iter()
-            .map(|e| (e.action, e.label.trim_end_matches('…').to_owned()))
+            .map(|e| {
+                let label = full_name(e.action).unwrap_or(e.label);
+                (e.action, label.trim_end_matches('…').to_owned())
+            })
             .chain(tools)
             .collect()
+    }
+}
+
+/// The full name of a command that the Layer › New submenu shortens
+/// ("Layer", "Group"), for the names of what was measured.
+fn full_name(action: Action) -> Option<String> {
+    match action {
+        Action::NewLayer => Some(t!("menu-layer-new")),
+        Action::NewGroup => Some(t!("core-menu-new-group")),
+        Action::Artboard(artboard_tool::Command::New) => Some(t!("artboard-menu-new")),
+        _ => None,
     }
 }
 

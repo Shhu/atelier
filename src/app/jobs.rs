@@ -212,6 +212,12 @@ impl AtelierApp {
     pub(super) fn task_failed(&mut self, name: &str) {
         self.status_failed(tm!("fix18-jobs-failed", name = name));
     }
+
+    /// A task on the file `name` (opening, placing, exporting it) that
+    /// failed: said like the other file messages, with nothing changed.
+    pub(super) fn file_task_failed(&mut self, name: &str) {
+        self.status_failed(tm!("jobs-status-file-failed", name = name));
+    }
 }
 
 #[cfg(test)]

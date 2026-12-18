@@ -279,7 +279,7 @@ fn shortcuts_tell_what_the_keys_really_do() {
         h.state()
             .shortcut_rows(&h.ctx)
             .iter()
-            .any(|(_, what, key)| what == &t!("panels8-menu-info") && key == "F8")
+            .any(|(_, what, key)| what == &t!("panels8-info-title") && key == "F8")
     };
     assert!(f8(&h));
     let rows = h.state().shortcut_rows(&h.ctx);

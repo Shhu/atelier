@@ -158,7 +158,7 @@ impl AtelierApp {
             }
             Some(Err(jobs::Failed)) => {
                 let r = slot(self).take()?;
-                self.task_failed(&r.job.name);
+                self.file_task_failed(&r.job.name);
                 None
             }
             None => {
@@ -190,7 +190,7 @@ impl AtelierApp {
             }
             Some(Err(jobs::Failed)) => {
                 let r = slot(self).take()?;
-                self.task_failed(&r.job.name);
+                self.file_task_failed(&r.job.name);
                 None
             }
             None => {

@@ -247,7 +247,7 @@ const INLINE_ANCHORS: usize = 100_000;
 
 /// Most anchors of a path in an entry of its own (bytes of the entry
 /// inflated: [`MAX_PATH_BYTES`]).
-const MAX_PATH_ANCHORS: u64 = 1 << 26;
+const MAX_PATH_ANCHORS: u64 = 64_000_000;
 pub(super) const MAX_PATH_BYTES: u64 = 8 + MAX_PATH_ANCHORS * ANCHOR_BYTES;
 /// Most bytes an anchor takes in an entry: flags, point, two handles.
 const ANCHOR_BYTES: u64 = 1 + 6 * 4;

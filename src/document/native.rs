@@ -90,10 +90,10 @@ const PSD_RESOURCES: &str = "metadata/photoshop-resources.bin";
 const THUMBNAIL_SIZE: u32 = 256;
 /// Read limit of the manifest and color profile (damaged files); the
 /// largest manifest written.
-const MAX_SMALL_ENTRY: u64 = 64 << 20;
+const MAX_SMALL_ENTRY: u64 = 64_000_000;
 /// Read limit of a manifest written by Atelier 0.5.5 or older, which
 /// held long paths (traces) at ~400 bytes an anchor.
-const MAX_OLD_MANIFEST: u64 = 4 << 30;
+const MAX_OLD_MANIFEST: u64 = 4_000_000_000;
 
 /// Whether `path` names an Atelier document (by its extension).
 pub fn is_native(path: &Path) -> bool {
@@ -2522,6 +2522,30 @@ mod tests {
     use super::*;
     use crate::document::ExportFormat;
     use image::Rgba;
+
+    /// The limits a "too large" message names read as round numbers in
+    /// the decimal units it shows ("more than 64 MB", not "67 MB").
+    #[test]
+    fn file_limits_read_as_round_numbers() {
+        crate::i18n::set_lang(crate::i18n::Lang::En);
+        let shown = |limit: u64| FileError::FileTooLarge(limit).to_string();
+        assert!(shown(MAX_SMALL_ENTRY).ends_with("(more than 64\u{a0}MB)"));
+        assert!(shown(MAX_OLD_MANIFEST).ends_with("(more than 4\u{a0}GB)"));
+        assert!(shown(vectors::MAX_PATH_BYTES).ends_with("(more than 1.6\u{a0}GB)"));
+        assert!(shown(crate::svg::MAX_BYTES).ends_with("(more than 1\u{a0}GB)"));
+    }
+
+    /// Large numbers in file messages have their thousands grouped.
+    #[test]
+    fn file_messages_group_thousands() {
+        crate::i18n::set_lang(crate::i18n::Lang::En);
+        let said = FileError::TooLarge(40_000, 120_000).to_string();
+        assert!(said.contains("(40,000 × 120,000 px; at most 30,000 px per side)"), "{said}");
+        crate::i18n::set_lang(crate::i18n::Lang::Fr);
+        let said = FileError::FormatTooSmall(ExportFormat::Jpeg, 65_535).to_string();
+        crate::i18n::set_lang(crate::i18n::Lang::En);
+        assert!(said.ends_with("limitées à 65\u{202f}535 px par côté"), "{said}");
+    }
 
     fn temp(name: &str) -> std::path::PathBuf {
         let dir = crate::testing::test_dir(&format!("native-{name}"));

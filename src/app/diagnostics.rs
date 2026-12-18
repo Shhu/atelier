@@ -7,7 +7,6 @@ use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use super::dialogs::{DialogSpec, floating_dialog};
-use super::models_window::size_text;
 use super::*;
 use crate::ai::models::Model;
 use crate::ai::runtime::Device;
@@ -785,8 +784,8 @@ impl AtelierApp {
             t!("diag-sys-history-budget"),
             t!(
                 "diag-sys-history-budget-value",
-                active = size_text(history_budget() as u64),
-                total = size_text(total_history_budget() as u64)
+                active = i18n::size(history_budget() as u64),
+                total = i18n::size(total_history_budget() as u64)
             ),
         ));
         rows.push((t!("diag-sys-since"), ago(snap.since.elapsed())));
@@ -1184,16 +1183,16 @@ fn cards(snap: &Snapshot) -> Vec<Card> {
             tip: t!("ui4-diag-tip-memory"),
             value: snap
                 .memory
-                .map_or_else(|| "–".to_owned(), |m| size_text(m.resident)),
+                .map_or_else(|| "–".to_owned(), |m| i18n::size(m.resident)),
             detail: match snap.memory.and_then(|m| m.private) {
                 Some(p) => t!(
                     "perf4-diag-memory-detail",
-                    private = size_text(p),
-                    display = size_text(snap.display_bytes as u64)
+                    private = i18n::size(p),
+                    display = i18n::size(snap.display_bytes as u64)
                 ),
                 None => t!(
                     "perf4-diag-memory-display",
-                    display = size_text(snap.display_bytes as u64)
+                    display = i18n::size(snap.display_bytes as u64)
                 ),
             },
             warn: false,
@@ -1202,10 +1201,10 @@ fn cards(snap: &Snapshot) -> Vec<Card> {
             glyph: icon::CLOCK_COUNTER_CLOCKWISE,
             title: t!("diag-card-history"),
             tip: t!("ui4-diag-tip-history"),
-            value: size_text(history as u64),
+            value: i18n::size(history as u64),
             detail: t!(
                 "diag-card-history-detail",
-                budget = size_text(total_history_budget() as u64),
+                budget = i18n::size(total_history_budget() as u64),
                 steps = steps
             ),
             warn: history > total_history_budget() / 10 * 8,
@@ -1528,14 +1527,14 @@ fn documents(ui: &mut egui::Ui, snap: &Snapshot) {
                 t!("diag-doc-layers"),
                 format!("{} · {}", d.layers(), d.kinds_text()),
             ),
-            (t!("diag-doc-pixels"), size_text(d.layer_bytes as u64)),
+            (t!("diag-doc-pixels"), i18n::size(d.layer_bytes as u64)),
             (
                 t!("diag-doc-history"),
                 t!(
                     "diag-doc-history-value",
                     done = d.done,
                     steps = d.steps,
-                    memory = size_text(d.history_bytes as u64)
+                    memory = i18n::size(d.history_bytes as u64)
                 ),
             ),
             (t!("diag-doc-profile"), d.profile.clone()),
@@ -1701,14 +1700,7 @@ fn en_duration(d: Duration) -> String {
 
 /// "820 MB", "1.2 GB" (decimal units, like the rest of the interface).
 fn en_size(bytes: usize) -> String {
-    let mb = bytes as f64 / 1e6;
-    if mb >= 1000.0 {
-        format!("{:.1} GB", mb / 1000.0)
-    } else if mb >= 10.0 || bytes == 0 {
-        format!("{mb:.0} MB")
-    } else {
-        format!("{mb:.1} MB")
-    }
+    i18n::in_lang(i18n::Lang::En, || i18n::size(bytes as u64)).replace('\u{a0}', " ")
 }
 
 fn on_off(on: bool) -> &'static str {

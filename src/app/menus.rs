@@ -421,7 +421,7 @@ impl AtelierApp {
                         t!("menu-layer-new-submenu"),
                         vec![
                             Item(
-                                t!("menu-layer-new"),
+                                t!("menu-layer-new-layer"),
                                 has_doc,
                                 Some(&SHORTCUT_NEW_LAYER),
                                 Action::NewLayer,
@@ -438,10 +438,10 @@ impl AtelierApp {
                                 Some(&SHORTCUT_LAYER_VIA_CUT),
                                 Action::LayerViaCut,
                             ),
-                            Item(t!("core-menu-new-group"), has_doc, None, Action::NewGroup),
+                            Item(t!("menu-layer-new-group"), has_doc, None, Action::NewGroup),
                             Separator,
                             Item(
-                                t!("artboard-menu-new"),
+                                t!("menu-layer-new-artboard"),
                                 has_doc,
                                 None,
                                 Action::Artboard(artboard_tool::Command::New),

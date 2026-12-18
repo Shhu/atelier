@@ -363,3 +363,52 @@ fn counts_and_memory_read_well() {
     assert_eq!(i18n::memory(1_300_000_000), "1,3\u{a0}Go");
     i18n::set_lang(Lang::En);
 }
+
+/// A failed task says the file like every other file message (« … » in
+/// French), and a command's name without them; both say nothing changed.
+#[test]
+fn failed_tasks_name_files_like_file_messages() {
+    let mut h = app_with(1280.0, 800.0, Lang::Fr);
+    h.state_mut().file_task_failed("logo.svg");
+    let file = h.state().status.to_string();
+    h.state_mut().task_failed(&t!("trc-title"));
+    let command = h.state().status.to_string();
+    i18n::set_lang(Lang::En);
+    assert_eq!(file, "«\u{a0}logo.svg\u{a0}»\u{a0}: échec inattendu, rien n'a été modifié.");
+    assert!(command.ends_with("\u{a0}: échec inattendu, rien n'a été modifié."), "{command}");
+    assert!(!command.contains('«'), "{command}");
+}
+
+/// Layer › New doesn't repeat "New" in its items: Layer, Group, Artboard…;
+/// the commands keep their full names elsewhere (Diagnostics).
+#[test]
+fn the_new_submenu_does_not_repeat_new() {
+    for lang in [Lang::En, Lang::Fr] {
+        let h = app_with(1280.0, 800.0, lang);
+        let menus = h.state().menus();
+        let (_, layer) = menus.iter().find(|(title, _)| *title == t!("menu-layer")).unwrap();
+        let new = layer
+            .iter()
+            .find_map(|e| match e {
+                MenuEntry::Submenu(label, sub) if *label == t!("menu-layer-new-submenu") => Some(sub),
+                _ => None,
+            })
+            .expect("Layer › New");
+        let first = t!("menu-layer-new-submenu");
+        for e in new {
+            if let MenuEntry::Item(label, ..) = e {
+                assert!(!label.starts_with(&first), "{label}");
+            }
+        }
+        let names = h.state().command_names(&h.ctx);
+        let named = |new_layer: bool| {
+            names
+                .iter()
+                .find(|(a, _)| matches!((a, new_layer), (Action::NewLayer, true) | (Action::NewGroup, false)))
+                .map(|(_, n)| n.clone())
+        };
+        assert_eq!(named(true), Some(t!("menu-layer-new")));
+        assert_eq!(named(false), Some(t!("core-menu-new-group")));
+    }
+    i18n::set_lang(Lang::En);
+}

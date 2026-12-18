@@ -208,8 +208,8 @@ fn menu_options_are_named_and_say_whether_they_are_on() {
             .unwrap_or_else(|| panic!("{label} in {rows:?}"))
             .clone()
     };
-    assert_eq!(named(&t!("panels8-menu-histogram")).2, Some(Toggled::True));
-    assert_eq!(named(&t!("panels8-menu-navigator")).2, Some(Toggled::False));
+    assert_eq!(named(&t!("panels8-histogram-title")).2, Some(Toggled::True));
+    assert_eq!(named(&t!("panels8-navigator-title")).2, Some(Toggled::False));
     let glyph = |c: char| ('\u{e000}'..='\u{f8ff}').contains(&c);
     let labels: Vec<String> = h
         .query_all(By::new().predicate(|_| true))

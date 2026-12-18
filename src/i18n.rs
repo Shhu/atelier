@@ -278,15 +278,38 @@ pub fn grouped(n: u64) -> String {
     out
 }
 
-/// An amount of memory, with its unit: whole megabytes under a gigabyte
-/// ("350 MB", at least 1), gigabytes with a decimal above ("1.3 GB").
-/// Decimal units (1 GB = 10⁹ bytes) everywhere, like download sizes.
+/// An amount of memory or a limit, with its unit: whole megabytes under a
+/// gigabyte ("350 MB", at least 1), gigabytes with a decimal above
+/// ("1.3 GB"). Decimal units (1 GB = 10⁹ bytes) everywhere, like download
+/// sizes: limits are written in decimal (`1_000_000_000`) so that they
+/// read as round numbers ("more than 1 GB").
 pub fn memory(bytes: u64) -> String {
     let mb = bytes as f64 / 1e6;
     if mb < 999.5 {
         t!("models-size-mb", size = format!("{:.0}", mb.max(1.0)))
     } else {
-        t!("models-size-gb", size = decimal(mb / 1000.0, 1))
+        t!("models-size-gb", size = short_decimal(mb / 1000.0))
+    }
+}
+
+/// The size of a file or a download, with its unit, more precisely than
+/// [`memory`]: "350 KB" under a megabyte, "4.5 MB" (a decimal under 10),
+/// "350 MB", "1.3 GB". Decimal units, like [`memory`].
+pub fn size(bytes: u64) -> String {
+    // A decimal under 10 of the unit.
+    let number = |value: f64| {
+        if value < 9.95 { short_decimal(value) } else { format!("{value:.0}") }
+    };
+    let kb = bytes as f64 / 1e3;
+    let mb = kb / 1e3;
+    if bytes == 0 {
+        t!("models-size-mb", size = "0")
+    } else if kb < 999.5 {
+        t!("words3-size-kb", size = number(kb.max(0.1)))
+    } else if mb < 999.5 {
+        t!("models-size-mb", size = number(mb))
+    } else {
+        t!("models-size-gb", size = short_decimal(mb / 1000.0))
     }
 }
 
@@ -458,7 +481,14 @@ mod tests {
         }
     }
 
-    /// Keys passed to `t!` in the code (tests excluded).
+    /// Whether `path` holds tests only (`…_tests.rs`, `tests.rs`, `src/x/tests/`).
+    fn test_file(path: &std::path::Path) -> bool {
+        path.file_name().is_some_and(|n| n.to_string_lossy().ends_with("tests.rs"))
+            || path.components().any(|c| c.as_os_str() == "tests")
+    }
+
+    /// Keys passed to `t!` in the code (tests excluded: a key only tests
+    /// use is not used).
     fn used_keys() -> BTreeSet<String> {
         let mut keys = BTreeSet::new();
         let mut dirs = vec![PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src")];
@@ -467,6 +497,9 @@ mod tests {
                 let path = entry.expect("directory entry").path();
                 if path.is_dir() {
                     dirs.push(path);
+                    continue;
+                }
+                if test_file(&path) {
                     continue;
                 }
                 let source = std::fs::read_to_string(&path).expect("readable source");
@@ -645,6 +678,28 @@ mod tests {
         assert_eq!(percent(""), "%");
         set_lang(Lang::Fr);
         assert_eq!(percent(""), "\u{a0}%");
+        set_lang(Lang::En);
+    }
+
+    /// Sizes and limits in decimal units read as round numbers: a limit of
+    /// 1 GB is "more than 1 GB", not "1.1 GB" (1 GiB), and every size
+    /// says the unit it is divided by.
+    #[test]
+    fn sizes_and_limits_read_as_round_numbers() {
+        set_lang(Lang::En);
+        assert_eq!(memory(crate::svg::MAX_BYTES), "1\u{a0}GB");
+        assert_eq!(memory(1_300_000_000), "1.3\u{a0}GB");
+        assert_eq!(memory(64_000_000), "64\u{a0}MB");
+        assert_eq!(size(1_500_000), "1.5\u{a0}MB");
+        assert_eq!(size(350_000), "350\u{a0}KB");
+        assert_eq!(size(4_500), "4.5\u{a0}KB");
+        assert_eq!(size(20), "0.1\u{a0}KB");
+        assert_eq!(size(0), "0\u{a0}MB");
+        assert_eq!(size(24_400_000), "24\u{a0}MB");
+        assert_eq!(size(2_000_000_000), "2\u{a0}GB");
+        set_lang(Lang::Fr);
+        assert_eq!(size(1_500_000), "1,5\u{a0}Mo");
+        assert_eq!(memory(4_000_000_000), "4\u{a0}Go");
         set_lang(Lang::En);
     }
 

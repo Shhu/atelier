@@ -3108,7 +3108,8 @@ impl AtelierApp {
         let (w, h) = (frame.width() as u32, frame.height() as u32);
         let (w, h) = (w.max(1), h.max(1));
         if !fits_max_dimension(vec2(w as f32, h as f32), angle) {
-            self.status_cannot(t!("select-element-too-large", max = MAX_DIMENSION));
+            let max = i18n::grouped(MAX_DIMENSION.into());
+            self.status_cannot(t!("select-element-too-large", max = max));
             self.reset_transform();
             return;
         }

@@ -113,7 +113,7 @@ impl AtelierApp {
         };
         match vector_import::start(&self.ctx, file_name(path), wait, false, work) {
             vector_import::Started::Done(Ok(read)) => self.document_read(path, read),
-            vector_import::Started::Done(Err(_)) => self.task_failed(&file_name(path)),
+            vector_import::Started::Done(Err(_)) => self.file_task_failed(&file_name(path)),
             vector_import::Started::Running(job) => {
                 self.opening = Some(Opening {
                     path: path.to_path_buf(),
@@ -157,7 +157,7 @@ impl AtelierApp {
                 if let Some(o) = self.opening.take() {
                     match read {
                         Ok(read) => self.document_read(&o.path, read),
-                        Err(jobs::Failed) => self.task_failed(&o.job.name),
+                        Err(jobs::Failed) => self.file_task_failed(&o.job.name),
                     }
                 }
             }
