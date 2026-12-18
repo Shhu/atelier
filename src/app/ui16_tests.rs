@@ -382,11 +382,15 @@ fn tab_walk(h: &mut H, n: usize) -> Vec<String> {
 /// went W, H, Cancel; Offset Path and Layer Style lost the keyboard).
 #[test]
 fn tab_stays_on_the_fields_of_a_dialog() {
-    let cases: Vec<(Action, [&str; 2])> = vec![
-        (Action::ImageSize, ["SpinButton W", "SpinButton H"]),
-        (Action::LayerStyle(None), ["SpinButton Opacity", "SpinButton Fill"]),
-        (Action::CanvasSize, ["SpinButton W", "SpinButton H"]),
-        (Action::VectorOps(vector_ops::Command::OffsetPath), ["SpinButton Offset", "SpinButton Miter limit"]),
+    let spin = |key: &str| format!("SpinButton {}", i18n::tr(key, None));
+    let cases: Vec<(Action, [String; 2])> = vec![
+        (Action::ImageSize, ["SpinButton W".into(), "SpinButton H".into()]),
+        (Action::LayerStyle(None), [spin("panel-opacity"), spin("core-fill-opacity")]),
+        (Action::CanvasSize, ["SpinButton W".into(), "SpinButton H".into()]),
+        (
+            Action::VectorOps(vector_ops::Command::OffsetPath),
+            [spin("vop-offset"), spin("vop-miter-limit")],
+        ),
     ];
     for (action, [a, b]) in cases {
         let mut h = app(1280.0, 720.0);
@@ -394,6 +398,7 @@ fn tab_stays_on_the_fields_of_a_dialog() {
         h.state_mut().run(action);
         h.run_steps(4);
         let walk = tab_walk(&mut h, 5);
+        let (a, b) = (a.as_str(), b.as_str());
         assert_eq!(walk, [a, b, a, b, a, b], "Tab");
         let mut back = vec![];
         for _ in 0..3 {
