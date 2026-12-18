@@ -347,6 +347,10 @@ impl Document {
     /// groups among them) go into a new group, where the topmost of them
     /// was. Refused if one of them is locked.
     pub fn group_layers(&mut self, indices: &[usize]) -> bool {
+        // Never deeper than a file keeps (empty groups would be left).
+        if self.group_too_deep(indices) {
+            return false;
+        }
         let mut blocks: Vec<Range<usize>> = indices
             .iter()
             .filter(|&&i| i < self.layers.len())
@@ -400,6 +404,27 @@ impl Document {
         self.active = at + n - 1;
         self.fix_depths();
         true
+    }
+
+    /// Whether grouping the layers `indices` would nest a layer deeper than
+    /// [`MAX_GROUP_DEPTH`].
+    pub fn group_too_deep(&self, indices: &[usize]) -> bool {
+        // Each block goes one level below where the topmost one is.
+        let blocks: Vec<Range<usize>> = indices
+            .iter()
+            .filter(|&&i| i < self.layers.len())
+            .map(|&i| self.block(i))
+            .collect();
+        let Some(top) = blocks.iter().max_by_key(|r| r.end) else {
+            return false;
+        };
+        let depth = i64::from(self.layers[top.end - 1].depth) + 1;
+        blocks.iter().any(|r| {
+            let shift = depth - i64::from(self.layers[r.end - 1].depth);
+            self.layers[r.clone()]
+                .iter()
+                .any(|l| i64::from(l.depth) + shift > i64::from(MAX_GROUP_DEPTH))
+        })
     }
 
     /// Ungroup Layers (Ctrl+Shift+G): the active group goes, its layers
@@ -715,7 +740,7 @@ impl Document {
     /// Box of what layers `indices` show on their own, their styles
     /// included (the canvas for those reaching everywhere; a group's layers
     /// count on their own). Refused if too large.
-    fn merge_region(
+    pub(super) fn merge_region(
         &self,
         indices: impl IntoIterator<Item = usize>,
     ) -> Result<PixelRect, MergeError> {

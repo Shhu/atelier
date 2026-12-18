@@ -1469,6 +1469,62 @@ mod interop_tests {
         assert_eq!(back.layers[1].mask.as_ref().unwrap().image(), &mask);
     }
 
+    /// A mask unlinked from its layer stays unlinked (flag bit 0, which
+    /// Photoshop sets on unlinked masks), a linked one linked: moved
+    /// after the round trip, each follows its layer or not as before.
+    #[test]
+    fn mask_links_survive_a_psd() {
+        let mut doc = Document::new(RgbaImage::from_pixel(40, 30, Rgba([255; 4])), None);
+        for (name, linked) in [("linked", true), ("unlinked", false)] {
+            doc.add_layer(name.into(), RgbaImage::from_pixel(10, 10, Rgba([200, 0, 0, 255])), (5, 6));
+            let mut m = Mask::new(GrayImage::from_pixel(8, 7, Luma([128])), (3, 4), 0, (5, 6));
+            m.set_linked(linked, (5, 6));
+            doc.active_layer_mut().mask = Some(m);
+        }
+        let (data, _) = write::document(&doc, None, false).unwrap();
+        let mut back = read::document(&data).unwrap().doc;
+        for (i, linked) in [(1, true), (2, false)] {
+            let (a, b) = (&doc.layers[i], &back.layers[i]);
+            let (ma, mb) = (a.mask.as_ref().unwrap(), b.mask.as_ref().unwrap());
+            assert_eq!(mb.linked(), linked, "{}", a.name);
+            assert_eq!(mb.origin(b.offset), ma.origin(a.offset));
+            assert_eq!(b.offset, a.offset);
+        }
+        // Moved: the unlinked mask stays where it was.
+        let unlinked = &mut back.layers[2];
+        unlinked.offset = (15, 16);
+        assert_eq!(unlinked.mask.as_ref().unwrap().origin((15, 16)), (3, 4));
+    }
+
+    /// Groups nested deeper than Atelier keeps: their layers go in the
+    /// deepest group kept, and the opening says so.
+    #[test]
+    fn groups_nested_too_deep_are_noted() {
+        let max = crate::document::MAX_GROUP_DEPTH;
+        let mut doc = Document::new(RgbaImage::from_pixel(8, 8, Rgba([255; 4])), None);
+        doc.add_layer("deep".into(), RgbaImage::from_pixel(2, 2, Rgba([0, 0, 255, 255])), (0, 0));
+        for _ in 0..max + 3 {
+            doc.add_group();
+        }
+        // Each layer in the group above it, past the limit, as another
+        // application's file may nest them.
+        let n = doc.layers.len();
+        for (i, l) in doc.layers.iter_mut().enumerate().skip(1) {
+            l.depth = (n - 1 - i) as u32;
+        }
+        assert_eq!(doc.layers[1].name, "deep");
+        let (data, _) = write::document(&doc, None, false).unwrap();
+        let opened = read::document(&data).unwrap();
+        let note = t!("fix18-native-psd-note-deep-groups", max = max);
+        assert!(opened.notes.contains(&note), "{:?}", opened.notes);
+        assert_eq!(opened.doc.layers.iter().map(|l| l.depth).max(), Some(max));
+        // Within the limit: no note.
+        let mut doc = Document::new(RgbaImage::from_pixel(8, 8, Rgba([255; 4])), None);
+        doc.add_group();
+        let (data, _) = write::document(&doc, None, false).unwrap();
+        assert!(read::document(&data).unwrap().notes.is_empty());
+    }
+
     /// Saving to a .psb writes a PSB, which Save keeps.
     #[test]
     fn a_psb_file_is_saved_as_a_psb() {
@@ -1634,5 +1690,38 @@ mod interop_tests {
         doc.add_adjustment_layer(Adjustment::BrightnessContrast(Default::default()), None);
         let (data, _) = write::document(&doc, None, false).unwrap();
         assert!(read::document(&data).unwrap().notes.is_empty());
+    }
+
+    /// Many layers of one color: kept as covers once opened, and the memory
+    /// asked counts their planes only for those decoding at once (one per
+    /// core), not for all of them.
+    #[test]
+    fn layers_of_one_color_open_as_covers_within_a_closer_budget() {
+        let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
+        let (n, side) = (cores + 6, 64u32);
+        let mut doc = Document::new(RgbaImage::from_pixel(side, side, Rgba([9, 9, 9, 255])), None);
+        for i in 0..n {
+            let mut image = RgbaImage::new(side, side);
+            for (x, y, p) in image.enumerate_pixels_mut() {
+                if !(x + y + i as u32).is_multiple_of(5) {
+                    *p = Rgba([200, i as u8, 30, ((x * 7 + y) % 255 + 1) as u8]);
+                }
+            }
+            doc.add_layer(format!("L{i}"), image, (0, 0));
+        }
+        let (data, _) = write::document(&doc, None, false).unwrap();
+        let opened = read::document(&data).unwrap().doc;
+        assert_eq!(opened.layers.iter().filter(|l| l.cover().is_some()).count(), n + 1);
+        for (a, b) in opened.layers.iter().zip(&doc.layers) {
+            assert!(*a.flat_image() == *b.flat_image(), "{}", b.name);
+        }
+        // It asked 4 + 4 planes + 1 bytes a pixel for every layer, at least
+        // 8 for the background and the merged image: now 4 for each, and 5
+        // more for those decoding at once.
+        let px = u64::from(side * side);
+        let before = (n as u64 * 9 + 16) * px;
+        let open = |m| read::document_within(&data, crate::document::file_io::Budget::of(m)).is_ok();
+        assert!(open(before - 10 * px));
+        assert!(!open((n as u64 + 1) * px * 4));
     }
 }

@@ -162,7 +162,7 @@ impl AtelierApp {
                     Separator,
                     Item(
                         t!("menu-edit-cut"),
-                        has_doc && has_sel,
+                        has_doc,
                         Some(&SHORTCUT_CUT),
                         Action::Cut,
                     ),

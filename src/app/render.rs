@@ -1256,7 +1256,11 @@ impl AtelierApp {
                 upload(ctx, cv, generation.done, false);
             }
         } else if !todo.is_empty() {
+            // The budget counts the reductions the plan makes again.
+            let start = std::time::Instant::now();
             let plan = compose::plan(&layers, canvas, &mut cv.sources, &opts);
+            #[cfg(test)]
+            std::thread::sleep(TEST_PLAN_TIME.get());
             cv.sources.retain_used();
             update_hot(cv, &sigs, &plan, dirty);
             let work = compose_work(cv, &plan, &todo, threads);
@@ -1268,7 +1272,6 @@ impl AtelierApp {
                 last_count: 0,
                 marked: None,
             };
-            let start = std::time::Instant::now();
             let over_budget = generation.run(start, threads, channel, lut.as_deref());
             crate::diag::tiles(generation.last_count, over_budget, level);
             if over_budget {
@@ -1860,6 +1863,11 @@ thread_local! {
     /// composited, by the last frame.
     pub(super) static TEST_UNCOVERED: std::cell::Cell<(usize, usize)> =
         const { std::cell::Cell::new((0, 0)) };
+    /// Tests: how long making a plan takes at least (its reductions).
+    pub(super) static TEST_PLAN_TIME: std::cell::Cell<std::time::Duration> =
+        const { std::cell::Cell::new(std::time::Duration::ZERO) };
+    /// Tests: batches of parts composited by the last generation run.
+    pub(super) static TEST_BATCHES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 fn tile_budget() -> std::time::Duration {
@@ -1891,7 +1899,8 @@ struct Generation {
 
 impl Generation {
     /// Composites the parts still to do until [`TILE_BUDGET`] after `start`
-    /// (a batch at least); whether some remain.
+    /// (a batch at least, none that would end past it as the last one
+    /// took); whether some remain.
     fn run(
         &mut self,
         start: std::time::Instant,
@@ -1901,15 +1910,22 @@ impl Generation {
     ) -> bool {
         let first = self.done.len();
         let mut over_budget = false;
+        let mut last = std::time::Duration::ZERO;
+        #[cfg(test)]
+        TEST_BATCHES.set(0);
         while self.next < self.work.len() {
-            if start.elapsed() > tile_budget() && self.done.len() > first {
+            if start.elapsed() + last > tile_budget() && self.done.len() > first {
                 over_budget = true;
                 break;
             }
+            let began = std::time::Instant::now();
             let end = (self.next + threads.max(1)).min(self.work.len());
             let done = run_batch(&self.plan, &self.work[self.next..end], channel, lut);
             self.done.extend(done);
             self.next = end;
+            last = began.elapsed();
+            #[cfg(test)]
+            TEST_BATCHES.set(TEST_BATCHES.get() + 1);
         }
         self.last_count = self.done[first..].iter().filter(|(w, _)| w.last).count() as u32;
         over_budget

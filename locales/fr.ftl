@@ -3923,3 +3923,30 @@ shp-hint-skew-radial-lines = incliner les rayons
 
 ## Export As SVG: what the file could not hold (in its status note)
 svg-note-stroke-gradients = les contours en dégradé de { $names } (sous forme d'images)
+
+## Edit › Copy and Cut without a selection: the layers themselves
+fix18-clip-status-copied-layers = { $count ->
+    [one] { $count } calque copié
+   *[other] { $count } calques copiés
+}
+fix18-clip-status-pasted-layers = { $count ->
+    [one] { $count } calque collé
+   *[other] { $count } calques collés
+}
+fix18-clip-status-cut-last-layer = Coupe impossible : un document garde au moins un calque.
+
+## fix18 native: file limits, saving, group nesting
+## A file (or a part of one) past what Atelier reads; size in megabytes.
+fix18-native-error-file-too-large = le fichier est trop volumineux (plus de { $size } Mo)
+## Status bar: Save cancelled from its busy indicator.
+fix18-native-status-save-cancelled = « { $name } » n'a pas été enregistré.
+## Status bar: Group Layers refused, it would nest layers too deeply.
+fix18-native-status-groups-too-deep = Impossible de grouper : les groupes s'imbriquent sur { $max } niveaux au plus.
+## What a Photoshop document lost on opening (after "not kept:").
+fix18-native-psd-note-deep-groups = les groupes imbriqués sur plus de { $max } niveaux (leurs calques sont dans le plus profond)
+
+## Work done aside (a command, an export, a file read) that failed
+## unexpectedly: its name, nothing changed.
+fix18-jobs-failed = { $name } a échoué de façon inattendue : rien n'a été modifié.
+## A command applied aside whose document changed meanwhile: its name.
+fix18-jobs-document-changed = { $name } : le document a changé entre-temps, rien n'a été fait.

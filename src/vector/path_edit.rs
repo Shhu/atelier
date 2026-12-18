@@ -646,13 +646,18 @@ mod tests {
         assert_eq!(rounded.subpaths[0].anchors.len(), 800);
         // Linear (geom m1: 50k corners took 0.94 s), and so is Join's
         // check with every anchor selected (geom C3: 535 ms per frame).
+        // The best of three runs: a loaded machine stalls single ones.
         let timed = |n: usize| {
             let (p, which) = (polygon(n), all(n));
-            let t = std::time::Instant::now();
-            let r = round_corners(&p, &which, 2.0, CornerKind::Chamfer);
-            assert_eq!(r.subpaths[0].anchors.len(), 2 * n);
-            assert!(!can_join(&p, &which, &[]));
-            t.elapsed().as_secs_f64()
+            (0..3)
+                .map(|_| {
+                    let t = std::time::Instant::now();
+                    let r = round_corners(&p, &which, 2.0, CornerKind::Chamfer);
+                    assert_eq!(r.subpaths[0].anchors.len(), 2 * n);
+                    assert!(!can_join(&p, &which, &[]));
+                    t.elapsed().as_secs_f64()
+                })
+                .fold(f64::MAX, f64::min)
         };
         let (a, b) = (timed(2000), timed(40_000));
         assert!(b < a * 60.0 + 0.05, "{a} s, then {b} s");

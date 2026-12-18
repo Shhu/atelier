@@ -14,7 +14,18 @@ pub(super) fn set_image(image: image::RgbaImage, ctx: &eframe::egui::Context) {
         FAKE.with_borrow_mut(|f| f.image = Some(image));
     }
     #[cfg(not(test))]
-    worker::get().copy(image, ctx.clone());
+    worker::get().send(Some(image), ctx.clone());
+}
+
+/// Empties the clipboard (after the copies on their way).
+pub(super) fn clear(ctx: &eframe::egui::Context) {
+    #[cfg(test)]
+    {
+        let _ = ctx;
+        FAKE.with_borrow_mut(|f| f.image = None);
+    }
+    #[cfg(not(test))]
+    worker::get().send(None, ctx.clone());
 }
 
 /// Why the last copy failed, once.
@@ -48,7 +59,7 @@ mod worker {
     use std::sync::{Arc, Condvar, Mutex, OnceLock};
 
     pub(super) struct Worker {
-        send: Mutex<Sender<(image::RgbaImage, eframe::egui::Context)>>,
+        send: Mutex<Sender<(Option<image::RgbaImage>, eframe::egui::Context)>>,
         /// Copies not yet on the clipboard.
         pending: Arc<(Mutex<usize>, Condvar)>,
         pub(super) failure: Arc<Mutex<Option<String>>>,
@@ -74,7 +85,7 @@ mod worker {
     }
 
     fn run(
-        receive: &Receiver<(image::RgbaImage, eframe::egui::Context)>,
+        receive: &Receiver<(Option<image::RgbaImage>, eframe::egui::Context)>,
         pending: &(Mutex<usize>, Condvar),
         failure: &Mutex<Option<String>>,
     ) {
@@ -86,12 +97,14 @@ mod worker {
                 taken += 1;
             }
             let (image, ctx) = next;
-            let data = arboard::ImageData {
-                width: image.width() as usize,
-                height: image.height() as usize,
-                bytes: std::borrow::Cow::Owned(image.into_raw()),
-            };
-            let result = arboard::Clipboard::new().and_then(|mut c| c.set_image(data));
+            let result = arboard::Clipboard::new().and_then(|mut c| match image {
+                Some(image) => c.set_image(arboard::ImageData {
+                    width: image.width() as usize,
+                    height: image.height() as usize,
+                    bytes: std::borrow::Cow::Owned(image.into_raw()),
+                }),
+                None => c.clear(),
+            });
             if let Err(e) = result
                 && let Ok(mut f) = failure.lock()
             {
@@ -106,7 +119,8 @@ mod worker {
     }
 
     impl Worker {
-        pub(super) fn copy(&self, image: image::RgbaImage, ctx: eframe::egui::Context) {
+        /// An image to put on the clipboard, or `None` to empty it.
+        pub(super) fn send(&self, image: Option<image::RgbaImage>, ctx: eframe::egui::Context) {
             if let Ok(mut n) = self.pending.0.lock() {
                 *n += 1;
             }

@@ -1548,17 +1548,58 @@ fn box_1d(line: &mut [f32], r: usize, tmp: &mut [f32]) {
 /// Box (x, y, width, height) of the non-transparent pixels of an image.
 pub fn content_box(image: &RgbaImage) -> Option<[u32; 4]> {
     let w = image.width() as usize;
-    let (mut x0, mut y0, mut x1, mut y1) = (usize::MAX, usize::MAX, 0, 0);
-    for (y, row) in image.as_raw().chunks_exact(w.max(1) * 4).enumerate() {
-        let visible = |p: &[u8]| p[3] > 0;
-        let Some(left) = row.chunks_exact(4).position(visible) else {
-            continue;
-        };
-        let right = row.chunks_exact(4).rposition(visible).unwrap_or(left);
-        (x0, x1) = (x0.min(left), x1.max(right));
-        (y0, y1) = (y0.min(y), y);
-    }
+    let row = w.max(1) * 4;
+    let raw = image.as_raw();
+    let rows = raw.len() / row;
+    // Box of rows `ys`: x0, y0, x1, y1 (inclusive).
+    let scan = |ys: std::ops::Range<usize>| {
+        let (mut x0, mut y0, mut x1, mut y1) = (usize::MAX, usize::MAX, 0, 0);
+        for y in ys {
+            let line = &raw[y * row..(y + 1) * row];
+            let visible = |p: &[u8]| p[3] > 0;
+            let Some(left) = line.chunks_exact(4).position(visible) else {
+                continue;
+            };
+            let right = line.chunks_exact(4).rposition(visible).unwrap_or(left);
+            (x0, x1) = (x0.min(left), x1.max(right));
+            (y0, y1) = (y0.min(y), y);
+        }
+        vec![(x0, y0, x1, y1)]
+    };
+    // A large image in bands, on all the cores (a mostly transparent one
+    // is read whole).
+    let parts = if raw.len() < 1 << 20 || SERIAL.with(Cell::get) {
+        scan(0..rows)
+    } else {
+        crate::mask_ops::par_collect(rows, scan)
+    };
+    let (x0, y0, x1, y1) = parts.into_iter().fold(
+        (usize::MAX, usize::MAX, 0, 0),
+        |a, b| (a.0.min(b.0), a.1.min(b.1), a.2.max(b.2), a.3.max(b.3)),
+    );
     (x0 <= x1).then(|| [x0, y0, x1 - x0 + 1, y1 - y0 + 1].map(|v| v as u32))
+}
+
+/// `image` within a transparent image of `size`, its top-left corner at
+/// `at`: a frame enlarged around pixels, copied on all the cores. What
+/// stays transparent is memory zeroed by the system, not touched.
+pub fn placed_in(image: &RgbaImage, at: (u32, u32), size: (u32, u32)) -> RgbaImage {
+    let mut out = RgbaImage::new(size.0, size.1);
+    let (w, h) = image.dimensions();
+    let (x, y) = (at.0 as usize, at.1 as usize);
+    if w == 0 || h == 0 || at.0 + w > size.0 || at.1 + h > size.1 {
+        return out;
+    }
+    let (row, src_row) = (size.0 as usize * 4, w as usize * 4);
+    let src = image.as_raw();
+    let rows = &mut out.as_mut()[y * row..(y + h as usize) * row];
+    crate::mask_ops::par_rows_min(rows, row, 1 << 20, |first, band| {
+        for (i, line) in band.chunks_exact_mut(row).enumerate() {
+            let from = &src[(first + i) * src_row..][..src_row];
+            line[x * 4..x * 4 + src_row].copy_from_slice(from);
+        }
+    });
+    out
 }
 
 /// Resizes an image in premultiplied alpha, so that the colors hidden under

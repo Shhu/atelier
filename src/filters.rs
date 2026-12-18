@@ -559,9 +559,8 @@ impl Filter {
                 radius,
                 threshold,
             } => {
-                let blurred = blurred(image, &gaussian_passes(radius));
                 let (k, t) = (amount / 100.0, threshold);
-                combine(image, &blurred, |c, b| {
+                against_blur(image, &gaussian_passes(radius), |c, b| {
                     let d = c - b;
                     if d.abs() < t { c } else { c + k * d }
                 });
@@ -581,8 +580,7 @@ impl Filter {
                 by_tiles(image, r, |tile| median_tile(tile, r, Some(t)));
             }
             Filter::HighPass { radius } => {
-                let blurred = blurred(image, &gaussian_passes(radius));
-                combine(image, &blurred, |c, b| c - b + 128.0);
+                against_blur(image, &gaussian_passes(radius), |c, b| c - b + 128.0);
             }
             Filter::Offset(o) => offset(image, &o),
             Filter::Minimum(m) | Filter::Maximum(m) => {
@@ -942,12 +940,9 @@ fn moving_average(radius: f32) -> Pass {
 }
 
 /// Premultiplied pixels with 8 bits of precision more: c × a / 255 × 256
-/// (alpha × 256).
-fn premultiplied(image: &RgbaImage) -> Vec<u16> {
-    let row = image.width() as usize * 4;
-    let src = image.as_raw();
-    let mut buf = vec![0u16; src.len()];
-    par_rows(&mut buf, row, |first, band| {
+/// (alpha × 256), of the RGBA bytes `src` into `buf`.
+fn premultiply_into(src: &[u8], buf: &mut [u16], row: usize) {
+    par_rows(buf, row, |first, band| {
         let src = &src[first * row..first * row + band.len()];
         for (d, p) in band.chunks_exact_mut(4).zip(src.chunks_exact(4)) {
             let a = p[3] as u32;
@@ -957,42 +952,107 @@ fn premultiplied(image: &RgbaImage) -> Vec<u16> {
             d[3] = (a * 256) as u16;
         }
     });
+}
+
+/// [`premultiply_into`] a new buffer.
+fn premultiplied(image: &RgbaImage) -> Vec<u16> {
+    let mut buf = vec![0u16; image.as_raw().len()];
+    premultiply_into(image.as_raw(), &mut buf, image.width() as usize * 4);
     buf
 }
 
-/// Back from [`premultiplied`].
-fn unpremultiply(buf: &[u16], image: &mut RgbaImage) {
-    let row = image.width() as usize * 4;
-    par_rows(image.as_mut(), row, |first, band| {
-        let src = &buf[first * row..first * row + band.len()];
-        for (d, p) in band.chunks_exact_mut(4).zip(src.chunks_exact(4)) {
-            let a = p[3] as u32;
-            if a < 128 {
-                d.fill(0);
-                continue;
-            }
-            for c in 0..3 {
-                d[c] = ((p[c] as u32 * 255 + a / 2) / a).min(255) as u8;
-            }
-            d[3] = ((a + 128) >> 8).min(255) as u8;
+/// A pixel back from [`premultiply_into`].
+#[inline]
+fn unpremultiplied(p: &[u16]) -> [u8; 4] {
+    let a = p[3] as u32;
+    if a < 128 {
+        return [0; 4];
+    }
+    let c = |v: u16| ((v as u32 * 255 + a / 2) / a).min(255) as u8;
+    [c(p[0]), c(p[1]), c(p[2]), ((a + 128) >> 8).min(255) as u8]
+}
+
+/// Rows of a band of [`blur_bands`] at least.
+const BLUR_BAND_ROWS: usize = 512;
+
+#[cfg(test)]
+thread_local! {
+    /// Tests: the largest buffer (values) a blur used on this thread.
+    static TEST_BLUR_BUFFER: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Blurs `image` with `passes` (premultiplied) band of rows by band, each
+/// with the rows around it the passes reach, and hands each band's result
+/// to `put` with the band's rows of `image`, which it may change (the
+/// next band reads the rows above it as they were). One band in memory at
+/// a time, not a copy of the image at twice its size.
+fn blur_bands(image: &mut RgbaImage, passes: &[Pass], put: impl Fn(&mut [u8], &[u16]) + Sync) {
+    let (w, h) = (image.width() as usize, image.height() as usize);
+    let row = w * 4;
+    if passes.is_empty() || row == 0 || h == 0 {
+        return;
+    }
+    let halo: usize = passes.iter().map(Pass::reach).sum();
+    let band = BLUR_BAND_ROWS.max(8 * halo);
+    let mut above: Vec<u16> = Vec::new();
+    let mut y0 = 0;
+    while y0 < h {
+        let y1 = if y0 + band + halo >= h { h } else { y0 + band };
+        let top = y0 - above.len() / row;
+        let bottom = (y1 + halo).min(h);
+        let mut buf = vec![0u16; (bottom - top) * row];
+        #[cfg(test)]
+        TEST_BLUR_BUFFER.set(TEST_BLUR_BUFFER.get().max(buf.len()));
+        let kept = above.len();
+        buf[..kept].copy_from_slice(&above);
+        premultiply_into(&image.as_raw()[y0 * row..bottom * row], &mut buf[kept..], row);
+        if y1 < h {
+            let from = (y1 - halo).max(top);
+            above = buf[(from - top) * row..(y1 - top) * row].to_vec();
         }
-    });
+        // Beyond the band's rows, the passes repeat its edge: wrong only
+        // within their reach of it, rows that are not kept.
+        blur_buffer(&mut buf, w, passes);
+        let out = &buf[(y0 - top) * row..(y1 - top) * row];
+        par_rows(&mut image.as_mut()[y0 * row..y1 * row], row, |first, rows| {
+            put(rows, &out[first * row..first * row + rows.len()]);
+        });
+        y0 = y1;
+    }
 }
 
 /// Blurs `image` with `passes` along the rows, then along the columns.
 fn blur(image: &mut RgbaImage, passes: &[Pass]) {
-    if passes.is_empty() {
-        return;
-    }
-    let mut buf = premultiplied(image);
-    blur_buffer(&mut buf, image.width() as usize, passes);
-    unpremultiply(&buf, image);
+    blur_bands(image, passes, |rows, blurred| {
+        for (d, p) in rows.chunks_exact_mut(4).zip(blurred.chunks_exact(4)) {
+            d.copy_from_slice(&unpremultiplied(p));
+        }
+    });
 }
 
-fn blurred(image: &RgbaImage, passes: &[Pass]) -> RgbaImage {
-    let mut out = image.clone();
-    blur(&mut out, passes);
-    out
+/// Replaces each color channel `c` of `image` with `f(c, b)`, `b` that of
+/// its blur by `passes` (alpha is kept): sharpening, High Pass.
+fn against_blur(image: &mut RgbaImage, passes: &[Pass], f: impl Fn(f32, f32) -> f32 + Sync) {
+    if passes.is_empty() {
+        // Nothing blurred: each channel against itself.
+        let row = image.width() as usize * 4;
+        par_rows(image.as_mut(), row, |_, band| {
+            for p in band.chunks_exact_mut(4) {
+                for v in &mut p[..3] {
+                    *v = f(*v as f32, *v as f32).round().clamp(0.0, 255.0) as u8;
+                }
+            }
+        });
+        return;
+    }
+    blur_bands(image, passes, |rows, blurred| {
+        for (p, q) in rows.chunks_exact_mut(4).zip(blurred.chunks_exact(4)) {
+            let q = unpremultiplied(q);
+            for c in 0..3 {
+                p[c] = f(p[c] as f32, q[c] as f32).round().clamp(0.0, 255.0) as u8;
+            }
+        }
+    });
 }
 
 /// Blurs premultiplied pixels, `w` per row.
@@ -1217,21 +1277,6 @@ fn unpremultiply_px(p: [f32; 4]) -> [u8; 4] {
         c(p[2]),
         (p[3] / 256.0).round().min(255.0) as u8,
     ]
-}
-
-/// Replaces each color channel `c` of `image` with `f(c, b)`, `b` that of
-/// `other` (alpha is kept).
-fn combine(image: &mut RgbaImage, other: &RgbaImage, f: impl Fn(f32, f32) -> f32 + Sync) {
-    let row = image.width() as usize * 4;
-    let other = other.as_raw();
-    par_rows(image.as_mut(), row, |first, band| {
-        let o = &other[first * row..first * row + band.len()];
-        for (p, q) in band.chunks_exact_mut(4).zip(o.chunks_exact(4)) {
-            for c in 0..3 {
-                p[c] = f(p[c] as f32, q[c] as f32).round().clamp(0.0, 255.0) as u8;
-            }
-        }
-    });
 }
 
 // ------------------------------------------------------------ sharpening
@@ -2209,6 +2254,56 @@ mod tests {
     use super::*;
     use crate::pixel_ops::ClipShape;
     use image::Rgba;
+
+    /// The blur of a whole image at once, as before it went by bands.
+    fn blurred_whole(image: &RgbaImage, passes: &[Pass]) -> RgbaImage {
+        let mut buf = premultiplied(image);
+        blur_buffer(&mut buf, image.width() as usize, passes);
+        let mut out = image.clone();
+        for (d, p) in out.as_mut().chunks_exact_mut(4).zip(buf.chunks_exact(4)) {
+            d.copy_from_slice(&unpremultiplied(p));
+        }
+        out
+    }
+
+    /// Gaussian Blur, Unsharp Mask and High Pass go by bands of rows: the
+    /// same pixels as at once, with a band in memory rather than the image
+    /// in 16 bits (a 24 MP preview took twice its size more).
+    #[test]
+    fn blurs_by_bands_give_the_whole_blur() {
+        let (w, h) = (300, 2300);
+        let image = RgbaImage::from_fn(w, h, |x, y| {
+            let v = x.wrapping_mul(2654435761) ^ y.wrapping_mul(40503);
+            Rgba([(v % 251) as u8, (v >> 8) as u8, (v >> 16) as u8, ((x / 7 + y / 5) % 3 * 120) as u8])
+        });
+        for radius in [1.2, 6.0, 40.0] {
+            let passes = gaussian_passes(radius);
+            let whole = blurred_whole(&image, &passes);
+            TEST_BLUR_BUFFER.set(0);
+            let mut banded = image.clone();
+            Filter::GaussianBlur { radius }.apply(&mut banded, (0, 0));
+            assert!(banded == whole, "radius {radius}");
+            let most = TEST_BLUR_BUFFER.get();
+            if radius < 10.0 {
+                assert!(most * 2 < image.as_raw().len(), "{most} values for radius {radius}");
+            }
+            let mut sharp = image.clone();
+            let f = Filter::UnsharpMask {
+                amount: 150.0,
+                radius,
+                threshold: 2.0,
+            };
+            f.apply(&mut sharp, (0, 0));
+            for (s, (c, b)) in sharp.pixels().zip(image.pixels().zip(whole.pixels())) {
+                for k in 0..3 {
+                    let (c, b) = (c[k] as f32, b[k] as f32);
+                    let d = c - b;
+                    let v = if d.abs() < 2.0 { c } else { c + 1.5 * d };
+                    assert_eq!(s[k], v.round().clamp(0.0, 255.0) as u8);
+                }
+            }
+        }
+    }
 
     /// Transparent `w × h` image with one pixel of `color` at (x, y).
     fn impulse(w: u32, h: u32, (x, y): (u32, u32), color: [u8; 4]) -> RgbaImage {
