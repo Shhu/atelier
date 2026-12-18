@@ -3922,6 +3922,11 @@ fix18-clip-status-copied-layers = { $count ->
     [one] { $count } calque copié
    *[other] { $count } calques copiés
 }
+fix18-clip-status-cut-layer = « { $name } » coupé
+fix18-clip-status-cut-layers = { $count ->
+    [one] { $count } calque coupé
+   *[other] { $count } calques coupés
+}
 fix18-clip-status-pasted-layers = { $count ->
     [one] { $count } calque collé
    *[other] { $count } calques collés

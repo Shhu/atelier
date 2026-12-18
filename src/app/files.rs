@@ -652,13 +652,20 @@ impl AtelierApp {
     /// Copy without a selection: the selected layers as they are, for any
     /// tab, and what they show on the clipboard for other programs.
     pub(super) fn copy_layers(&mut self) -> bool {
+        self.take_layers(false)
+    }
+
+    /// [`Self::copy_layers`], told as a copy or as a cut.
+    fn take_layers(&mut self, cut: bool) -> bool {
         let indices = self.selected_indices();
         let Some(doc) = &self.doc else { return false };
         let Some((clip, image)) = doc.copy_layers(&indices) else {
             return false;
         };
         let done = match clip.name() {
+            Some(name) if cut => t!("fix18-clip-status-cut-layer", name = name),
             Some(name) => t!("status-copied", name = name),
+            None if cut => t!("fix18-clip-status-cut-layers", count = clip.count()),
             None => t!("fix18-clip-status-copied-layers", count = clip.count()),
         };
         match image {
@@ -685,7 +692,7 @@ impl AtelierApp {
         if gone.len() >= doc.layers.len() {
             return self.status_cannot(t!("fix18-clip-status-cut-last-layer"));
         }
-        if !self.copy_layers() {
+        if !self.take_layers(true) {
             return;
         }
         if let Some(doc) = &mut self.doc

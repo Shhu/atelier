@@ -3917,6 +3917,11 @@ fix18-clip-status-copied-layers = { $count ->
     [one] { $count } layer copied
    *[other] { $count } layers copied
 }
+fix18-clip-status-cut-layer = "{ $name }" cut
+fix18-clip-status-cut-layers = { $count ->
+    [one] { $count } layer cut
+   *[other] { $count } layers cut
+}
 fix18-clip-status-pasted-layers = { $count ->
     [one] { $count } layer pasted
    *[other] { $count } layers pasted
