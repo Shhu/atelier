@@ -217,6 +217,18 @@ impl AtelierApp {
         self.reset_pending();
     }
 
+    /// The pixels the layers copied hold on their own (their document
+    /// closed, or changed since): counted in the memory the histories get.
+    pub(super) fn clip_held_bytes(&self) -> usize {
+        self.layer_clip.as_ref().map_or(0, crate::document::LayerClip::held_bytes)
+    }
+
+    /// The active document's history budget, less what the layers copied
+    /// hold on their own.
+    pub(super) fn history_allowance(&self) -> usize {
+        history_budget().saturating_sub(self.clip_held_bytes())
+    }
+
     /// The histories of all open documents together stay within
     /// [`total_history_budget`]: the active one keeps its own budget, the
     /// documents set aside share what is left and lose their oldest steps.
@@ -231,8 +243,9 @@ impl AtelierApp {
             .is_none_or(|t| now.duration_since(t) >= RETRIM_EVERY)
         {
             self.history.trimmed_at = Some(now);
+            let budget = self.history_allowance();
             if let Some(doc) = &mut self.doc {
-                doc.trim_history(history_budget());
+                doc.trim_history(budget);
             }
         }
         let key = self
@@ -244,7 +257,8 @@ impl AtelierApp {
         }
         self.history.budget_key = key;
         let used = self.doc.as_ref().map_or(0, Document::history_bytes);
-        let left = total_history_budget().saturating_sub(used.min(history_budget()));
+        let used = used.min(history_budget()) + self.clip_held_bytes();
+        let left = total_history_budget().saturating_sub(used);
         let share = left / self.parked.len();
         for p in &mut self.parked {
             p.doc.trim_history(share);

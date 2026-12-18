@@ -234,3 +234,21 @@ fn with_a_selection_copy_takes_pixels_and_another_image_wins() {
     let image = clipboard::FAKE.with_borrow(|f| f.image.clone()).unwrap();
     assert_eq!(image.dimensions(), (10, 10));
 }
+
+/// The layers copied hold their pixels on their own once their document
+/// is closed: counted in the memory the history gets (QA19 mem m3), not
+/// while the document shares them.
+#[test]
+fn layers_copied_count_in_the_history_budget_once_held_alone() {
+    let mut h = app();
+    let px = index(&h, "Px");
+    h.state_mut().doc.as_mut().unwrap().active = px;
+    h.state_mut().copy_layers();
+    assert_eq!(h.state().clip_held_bytes(), 0, "shared with the document");
+    assert_eq!(h.state().history_allowance(), crate::document::history_budget());
+    h.state_mut().close_document();
+    h.run_steps(2);
+    let held = h.state().clip_held_bytes();
+    assert_eq!(held, 30 * 30 * 4, "the layer's pixels");
+    assert_eq!(h.state().history_allowance(), crate::document::history_budget() - held);
+}

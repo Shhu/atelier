@@ -11,6 +11,8 @@
 
 use std::collections::VecDeque;
 use std::io::Write as _;
+use std::sync::atomic::{AtomicBool, AtomicU32};
+use std::time::Duration;
 
 use super::dialogs::{
     DialogSpec, Track, block, floating_dialog, gap_between_blocks, help, slider_row,
@@ -209,6 +211,82 @@ struct Current {
     opened: bool,
     /// A copy of a file open in another tab: closed when the batch stops.
     copy: bool,
+    /// Where its finishing is (once its action is played).
+    stage: Stage,
+    /// Saved over its own file.
+    saved: bool,
+}
+
+/// What is left to do for a document once its action is played.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Stage {
+    /// The action's outcome to check.
+    Played,
+    /// The output of this index to write.
+    Output(usize),
+    /// Saved over its own file (Save and Close).
+    InPlace,
+    /// Closed (if the batch opened it), and counted.
+    Close,
+}
+
+/// A file being written: the work, done aside (stopped once its flag is
+/// set, the file left as it was).
+type WriteWork = export_as::ExportWork;
+
+/// A file of a document to write.
+struct Write {
+    path: PathBuf,
+    /// An export (its error says so), else the document's format.
+    export: bool,
+    /// The document's state written.
+    state: u64,
+    work: WriteWork,
+}
+
+impl Write {
+    /// What its failure says.
+    fn failed(path: &Path, export: bool, e: &crate::document::FileError) -> crate::i18n::Message {
+        match export {
+            true => tm!(
+                "file-status-export-failed",
+                name = files::file_name(path),
+                error = crate::i18n::Message::of(|| e.to_string())
+            ),
+            false => crate::i18n::Message::of(|| e.to_string()),
+        }
+    }
+}
+
+/// Work of the batch going on aside: the window stays live, its Stop at
+/// hand, and the batch goes on once it ends.
+enum Waiting {
+    /// The file being read by Open (see `opening`); whether it was open
+    /// before.
+    Open { path: PathBuf, was_open: bool },
+    /// A file open in another tab read again, as a copy of its own.
+    Copy {
+        path: PathBuf,
+        job: vector_import::Job<(Result<crate::document::Opened, crate::document::FileError>, Duration)>,
+    },
+    /// A file of the current document being written: an output (`true`),
+    /// or the document over its own file.
+    Write {
+        path: PathBuf,
+        export: bool,
+        state: u64,
+        output: bool,
+        job: jobs::Task<Result<Vec<String>, crate::document::FileError>>,
+    },
+}
+
+impl Waiting {
+    /// The file it is about.
+    fn path(&self) -> &Path {
+        match self {
+            Waiting::Open { path, .. } | Waiting::Copy { path, .. } | Waiting::Write { path, .. } => path,
+        }
+    }
 }
 
 /// A batch running.
@@ -232,6 +310,8 @@ struct BatchRun {
     errors: usize,
     serial: u32,
     current: Option<Current>,
+    /// Work going on aside for the current document (or the next one).
+    waiting: Option<Waiting>,
     /// Where the action's Export steps without a folder of their own write
     /// (the destination folder): never among the files processed.
     export_folder: Option<PathBuf>,
@@ -867,6 +947,7 @@ impl AtelierApp {
             errors: 0,
             serial: d.serial,
             current: None,
+            waiting: None,
             export_folder: (d.destination == Destination::Folder)
                 .then(|| d.dest_folder.clone())
                 .flatten(),
@@ -928,6 +1009,7 @@ impl AtelierApp {
             errors: 0,
             serial: 1,
             current: None,
+            waiting: None,
             export_folder: folder,
         });
     }
@@ -945,10 +1027,14 @@ impl AtelierApp {
     // ------------------------------------------------------------ Running
 
     /// One document at a time: opened, its action played (over frames),
-    /// saved, closed (every frame).
+    /// saved, closed (every frame). Its reads and writes run aside: the
+    /// window stays live, Stop at hand.
     pub(super) fn run_batch(&mut self) {
         if self.automate.run.is_none() || self.actions.playing() || self.actions_wait() {
             return;
+        }
+        if let Some(waiting) = self.automate.run.as_mut().and_then(|r| r.waiting.take()) {
+            return self.batch_waited(waiting);
         }
         if let Some(cur) = self.automate.run.as_mut().and_then(|r| r.current.take()) {
             return self.finish_document(cur);
@@ -959,7 +1045,7 @@ impl AtelierApp {
         let Some(item) = run.items.pop_front() else {
             return self.end_batch();
         };
-        let (action, copies, save_in_place) = (run.action, run.copies, run.save_in_place);
+        let (copies, save_in_place) = (run.copies, run.save_in_place);
         // Saved over, or left open (Destination None): the open tab is
         // the one processed, never a second tab of the same file.
         let in_tab = save_in_place || (!run.close && !copies);
@@ -1005,38 +1091,52 @@ impl AtelierApp {
                 }
             }
             // Already open: a copy of its own, the tab and its unsaved
-            // changes left as they are.
+            // changes left as they are (read aside).
             Item::File(path)
                 if self.tab_of(&path).is_some() && !crate::camera_raw::raw::is_raw(&path) =>
             {
-                match Document::open(&path) {
-                    Ok(opened) => {
-                        self.add_tab(opened.doc);
-                        let current = self.current_document(true);
-                        (current.map(|c| Current { copy: true, ..c }), None)
-                    }
-                    Err(e) => {
-                        let shown = path.display().to_string();
-                        let error = tm!(
-                            "status-open-failed",
-                            path = shown,
-                            error = crate::i18n::Message::of(|| e.to_string())
-                        );
-                        crate::diag::error(error.clone());
-                        (None, Some(error.shown))
-                    }
+                let file = path.clone();
+                let work = move |_: &AtomicBool, _: &AtomicU32| {
+                    let started = std::time::Instant::now();
+                    (Document::open(&file), started.elapsed())
+                };
+                let name = files::file_name(&path);
+                let wait = vector_import::Wait::Never;
+                if let vector_import::Started::Running(job) = vector_import::start(&self.ctx, name, wait, false, work)
+                    && let Some(run) = &mut self.automate.run
+                {
+                    run.waiting = Some(Waiting::Copy { path, job });
                 }
+                return;
             }
+            // Read by Open, aside: goes on once read.
             Item::File(path) => {
                 let was_open = self.tab_of(&path).is_some();
                 self.open_path(&path);
-                if self.tab_of(&path).is_some() {
-                    (self.current_document(!was_open), None)
-                } else {
-                    (None, Some(self.status.to_string()))
+                if self.opening.is_some() {
+                    if let Some(run) = &mut self.automate.run {
+                        run.waiting = Some(Waiting::Open { path, was_open });
+                    }
+                    return;
                 }
+                self.batch_opened(&path, was_open)
             }
         };
+        self.batch_begin(current, error);
+    }
+
+    /// The file at `path` given to Open: its document, or why not.
+    fn batch_opened(&self, path: &Path, was_open: bool) -> (Option<Current>, Option<String>) {
+        if self.tab_of(path).is_some() {
+            (self.current_document(!was_open), None)
+        } else {
+            (None, Some(self.status.to_string()))
+        }
+    }
+
+    /// The document to process (`None`: none, or `error`): its action
+    /// played.
+    fn batch_begin(&mut self, current: Option<Current>, error: Option<String>) {
         if let Some(error) = error {
             if !self.batch_error(error) {
                 return;
@@ -1052,11 +1152,112 @@ impl AtelierApp {
             }
             return;
         };
-        if let Some(run) = &mut self.automate.run {
-            run.current = Some(current);
-        }
+        let Some(run) = &mut self.automate.run else {
+            return;
+        };
+        let action = run.action;
+        run.current = Some(current);
         if let Some(at) = action {
             self.play_for_batch(at);
+        }
+    }
+
+    /// The work going on aside: once ended, the batch goes on.
+    fn batch_waited(&mut self, waiting: Waiting) {
+        match waiting {
+            // Read: Open made its tab, or said why not.
+            Waiting::Open { path, was_open } => {
+                let (current, error) = self.batch_opened(&path, was_open);
+                self.batch_begin(current, error);
+            }
+            Waiting::Copy { path, job } => {
+                let Some(read) = job.poll() else {
+                    if let Some(run) = &mut self.automate.run {
+                        run.waiting = Some(Waiting::Copy { path, job });
+                    }
+                    return;
+                };
+                let (current, error) = match read {
+                    Ok((Ok(opened), took)) => {
+                        crate::diag::record(format!("Open: {}", files::format_of(&path)), took);
+                        self.add_tab(opened.doc);
+                        let current = self.current_document(true);
+                        (current.map(|c| Current { copy: true, ..c }), None)
+                    }
+                    Ok((Err(e), _)) => {
+                        let shown = path.display().to_string();
+                        let error = tm!(
+                            "status-open-failed",
+                            path = shown,
+                            error = crate::i18n::Message::of(|| e.to_string())
+                        );
+                        crate::diag::error(error.clone());
+                        (None, Some(error.shown))
+                    }
+                    Err(jobs::Failed) => {
+                        let error = tm!("fix18-jobs-failed", name = files::file_name(&path));
+                        crate::diag::error(error.clone());
+                        (None, Some(error.shown))
+                    }
+                };
+                self.batch_begin(current, error);
+            }
+            Waiting::Write {
+                path,
+                export,
+                state,
+                output,
+                job,
+            } => {
+                let Some(written) = job.poll() else {
+                    if let Some(run) = &mut self.automate.run {
+                        run.waiting = Some(Waiting::Write {
+                            path,
+                            export,
+                            state,
+                            output,
+                            job,
+                        });
+                    }
+                    return;
+                };
+                let Some(mut cur) = self.automate.run.as_mut().and_then(|r| r.current.take()) else {
+                    return;
+                };
+                let failed = match written {
+                    Ok(Ok(notes)) => {
+                        if output {
+                            if let Some(run) = &mut self.automate.run {
+                                run.written.insert(path);
+                            }
+                        } else {
+                            if let Some(i) = (0..self.tab_count())
+                                .find(|&i| self.tab(i).is_some_and(|(d, _)| d.uid() == cur.uid))
+                            {
+                                self.switch_tab(i);
+                            }
+                            if let Some(doc) = self.doc.as_mut().filter(|d| d.uid() == cur.uid) {
+                                doc.saved_as(&path, &notes, state);
+                            }
+                            cur.saved = true;
+                        }
+                        None
+                    }
+                    Ok(Err(e)) => Some(Write::failed(&path, export, &e).shown),
+                    Err(jobs::Failed) => Some(tm!("fix18-jobs-failed", name = files::file_name(&path)).shown),
+                };
+                if let Some(e) = failed
+                    && !self.batch_error(t!("words3-label-value", label = cur.name.as_str(), value = e))
+                {
+                    // Stopped: a copy of a file open in another tab isn't
+                    // left open.
+                    if cur.copy {
+                        self.close_by_uid(cur.uid);
+                    }
+                    return;
+                }
+                self.finish_document(cur);
+            }
         }
     }
 
@@ -1068,71 +1269,121 @@ impl AtelierApp {
             source: doc.path.clone(),
             opened,
             copy: false,
+            stage: Stage::Played,
+            saved: false,
         })
     }
 
-    /// After the action: the document's files saved, the document closed.
+    /// After the action: the document's files written (each aside, in
+    /// turn), the document closed.
     fn finish_document(&mut self, cur: Current) {
-        self.finish_current(&cur);
+        let copy = cur.copy.then_some(cur.uid);
+        self.finish_current(cur);
         // Stopped: a copy of a file open in another tab isn't left open.
-        if cur.copy && self.automate.run.is_none() {
-            self.close_by_uid(cur.uid);
+        if let Some(uid) = copy
+            && self.automate.run.is_none()
+        {
+            self.close_by_uid(uid);
         }
     }
 
-    fn finish_current(&mut self, cur: &Current) {
-        // The action failed: logged, and the document isn't saved.
-        let failed = self.actions.take_batch_error();
-        if let Some(error) = &failed
-            && !self.batch_error(t!(
-                "words3-label-value",
-                label = cur.name.as_str(),
-                value = error.as_str()
-            ))
-        {
-            return;
-        }
-        let Some(run) = &self.automate.run else {
-            return;
-        };
-        let (outputs, serial) = (run.outputs.clone(), run.serial);
-        let (save_in_place, quality, close) = (run.save_in_place, run.quality, run.close);
-        let on_document = self.doc.as_ref().is_some_and(|d| d.uid() == cur.uid);
-        let mut saved = false;
-        if on_document && failed.is_none() {
-            for output in &outputs {
-                if let Err(e) = self.save_output(output, cur, serial)
-                    && !self.batch_error(t!(
-                        "words3-label-value",
-                        label = cur.name.as_str(),
-                        value = e.to_string()
-                    ))
-                {
-                    return;
-                }
-            }
-            if save_in_place {
-                match self.save_in_place(quality) {
-                    Ok(()) => saved = true,
-                    Err(e) => {
-                        if !self.batch_error(t!(
-                            "words3-label-value",
-                            label = cur.name.as_str(),
-                            value = e.to_string()
-                        )) {
+    fn finish_current(&mut self, mut cur: Current) {
+        loop {
+            let Some(run) = &self.automate.run else {
+                return;
+            };
+            let (save_in_place, quality) = (run.save_in_place, run.quality);
+            let on_document = self.doc.as_ref().is_some_and(|d| d.uid() == cur.uid);
+            let label = |e: String| t!("words3-label-value", label = cur.name.as_str(), value = e);
+            let write = match cur.stage {
+                Stage::Played => {
+                    // The action failed: logged, and the document isn't
+                    // saved.
+                    let failed = self.actions.take_batch_error();
+                    if let Some(error) = failed {
+                        if !self.batch_error(label(error)) {
                             return;
                         }
+                        cur.stage = Stage::Close;
+                    } else {
+                        cur.stage = if on_document { Stage::Output(0) } else { Stage::Close };
+                    }
+                    continue;
+                }
+                Stage::Output(i) => {
+                    let (Some(output), serial) = (run.outputs.get(i).cloned(), run.serial) else {
+                        cur.stage = Stage::InPlace;
+                        continue;
+                    };
+                    cur.stage = Stage::Output(i + 1);
+                    if !on_document {
+                        continue;
+                    }
+                    self.output_later(&output, &cur, serial).map(|w| (w, true))
+                }
+                Stage::InPlace => {
+                    cur.stage = Stage::Close;
+                    if !save_in_place || !on_document {
+                        continue;
+                    }
+                    match self.in_place_later(quality) {
+                        Ok(Some(w)) => Ok((w, false)),
+                        Ok(None) => continue,
+                        Err(e) => Err(e.shown),
+                    }
+                }
+                Stage::Close => break,
+            };
+            match write {
+                Ok((w, output)) => {
+                    let Write {
+                        path,
+                        export,
+                        state,
+                        work,
+                    } = w;
+                    let name = files::file_name(&path);
+                    let format = files::format_of(&path);
+                    let label = match export {
+                        true => format!("Export: {format}"),
+                        false => format!("Save: {format}"),
+                    };
+                    let job = jobs::Task::start(
+                        &self.ctx,
+                        name,
+                        label,
+                        jobs::Runner::Background,
+                        false,
+                        move |cancel, _| work(cancel),
+                    );
+                    if let Some(run) = &mut self.automate.run {
+                        run.current = Some(cur);
+                        run.waiting = Some(Waiting::Write {
+                            path,
+                            export,
+                            state,
+                            output,
+                            job,
+                        });
+                    }
+                    return;
+                }
+                Err(e) => {
+                    if !self.batch_error(label(e)) {
+                        return;
                     }
                 }
             }
         }
         // A document the batch didn't open is closed only once saved: its
         // work is never lost.
+        let close = self.automate.run.as_ref().is_some_and(|r| r.close);
+        let save_in_place = self.automate.run.as_ref().is_some_and(|r| r.save_in_place);
         let unsaved = self
             .doc
             .as_ref()
             .is_some_and(|d| d.uid() == cur.uid && d.modified);
-        if close && (cur.opened || (save_in_place && saved && !unsaved)) {
+        if close && (cur.opened || (save_in_place && cur.saved && !unsaved)) {
             self.close_by_uid(cur.uid);
         }
         if let Some(run) = &mut self.automate.run {
@@ -1141,8 +1392,8 @@ impl AtelierApp {
         }
     }
 
-    /// One of a document's files, named as asked, in its folder.
-    fn save_output(&mut self, o: &Output, cur: &Current, serial: u32) -> Result<PathBuf, String> {
+    /// One of a document's files, named as asked, in its folder: to write.
+    fn output_later(&mut self, o: &Output, cur: &Current, serial: u32) -> Result<Write, String> {
         let folder = match &o.folder {
             Some(f) => f.clone(),
             None => cur
@@ -1182,7 +1433,8 @@ impl AtelierApp {
             let doc = self.doc.as_ref()?;
             fitted((doc.width(), doc.height()), (w, h), true)
         });
-        // Layers are kept (PSD): the document is resized, then back.
+        // Layers are kept (PSD): the document is resized, taken along,
+        // then back.
         let resized = match (fit, options.format) {
             (Some((w, _)), ExportFormat::Psd) => {
                 let d = ImageSizeDialog {
@@ -1201,27 +1453,50 @@ impl AtelierApp {
             }
             (None, _) => false,
         };
-        let result = self.write_export(&options, &path);
+        let work = self.export_later(&options, &path);
         if resized && let Some(doc) = &mut self.doc {
             doc.undo();
             self.reset_pending();
         }
-        if result.is_ok()
-            && let Some(run) = &mut self.automate.run
-        {
-            run.written.insert(path.clone());
-        }
-        result.map(|_| path).map_err(String::from)
+        let work = work.ok_or_else(|| t!("actions-error-no-folder"))?;
+        let state = self.doc.as_ref().map_or(0, Document::state_id);
+        Ok(Write {
+            path,
+            export: true,
+            state,
+            work,
+        })
     }
 
-    /// Save and Close: the document over its own file, in its format.
+    /// Save and Close: the document over its own file, in its format,
+    /// written now (see [`Self::in_place_later`]).
     pub(super) fn save_in_place(&mut self, quality: u8) -> Result<(), crate::i18n::Message> {
-        let Some(doc) = &mut self.doc else {
+        let Some(Write {
+            path,
+            export,
+            state,
+            work,
+        }) = self.in_place_later(quality)?
+        else {
             return Ok(());
+        };
+        let notes = work(&AtomicBool::new(false)).map_err(|e| Write::failed(&path, export, &e))?;
+        if let Some(doc) = &mut self.doc {
+            doc.saved_as(&path, &notes, state);
+        }
+        Ok(())
+    }
+
+    /// Save and Close: the document over its own file, in its format, to
+    /// write (`None`: no document).
+    fn in_place_later(&mut self, quality: u8) -> Result<Option<Write>, crate::i18n::Message> {
+        let Some(doc) = &self.doc else {
+            return Ok(None);
         };
         let Some(path) = doc.path.clone() else {
             return Err(tm!("actions-error-no-folder"));
         };
+        let state = doc.state_id();
         // Never a Photoshop file replaced by one holding less.
         if crate::document::is_psd(&path) {
             let losses = doc.psd_losses();
@@ -1233,7 +1508,13 @@ impl AtelierApp {
             }
         }
         if crate::document::is_native(&path) || crate::document::is_psd(&path) {
-            return doc.save(&path).map(|_| ()).map_err(|e| crate::i18n::Message::of(|| e.to_string()));
+            let work = doc.save_later(&path);
+            return Ok(Some(Write {
+                path,
+                export: false,
+                state,
+                work: Box::new(work),
+            }));
         }
         // `Err`: a format Export doesn't offer.
         let format = match (format_of(&path), plain_format(&path)) {
@@ -1255,17 +1536,19 @@ impl AtelierApp {
         let format = match format {
             Ok(format) => format,
             Err(plain) => {
-                encode_plain(doc.flatten(), plain)
-                    .and_then(|b| crate::export::write(&path, &b))
-                    .map_err(|e| {
-                        tm!(
-                            "file-status-export-failed",
-                            name = files::file_name(&path),
-                            error = crate::i18n::Message::of(|| e.to_string())
-                        )
-                    })?;
-                doc.mark_saved();
-                return Ok(());
+                let flatten = doc.flatten_later();
+                let file = path.clone();
+                let work = move |cancel: &AtomicBool| {
+                    let bytes = encode_plain(flatten(), plain)?;
+                    crate::document::write_atomic_until(&file, cancel, |out| Ok(out.write_all(&bytes)?))?;
+                    Ok(Vec::new())
+                };
+                return Ok(Some(Write {
+                    path,
+                    export: true,
+                    state,
+                    work: Box::new(work),
+                }));
             }
         };
         // Its own profile and EXIF back.
@@ -1278,11 +1561,15 @@ impl AtelierApp {
             kept: doc.file_metadata.image.clone(),
             ..ExportOptions::default()
         };
-        self.write_export(&options, &path)?;
-        if let Some(doc) = &mut self.doc {
-            doc.mark_saved();
-        }
-        Ok(())
+        let Some(work) = self.export_later(&options, &path) else {
+            return Ok(None);
+        };
+        Ok(Some(Write {
+            path,
+            export: true,
+            state,
+            work,
+        }))
     }
 
     fn close_by_uid(&mut self, uid: u64) {
@@ -1337,11 +1624,11 @@ impl AtelierApp {
         let Some(run) = &self.automate.run else {
             return;
         };
-        let name = run
-            .current
-            .as_ref()
-            .map(|c| c.name.clone())
-            .unwrap_or_default();
+        let name = match (&run.current, &run.waiting) {
+            (Some(c), _) => c.name.clone(),
+            (None, Some(w)) => files::file_name(w.path()),
+            (None, None) => String::new(),
+        };
         let (done, total) = (run.done, run.total.max(1));
         let center = ctx.content_rect().center();
         let out = floating_dialog(
@@ -1382,7 +1669,18 @@ impl AtelierApp {
         };
         let done = run.done as u32;
         let copy = run.current.as_ref().filter(|c| c.copy).map(|c| c.uid);
-        self.automate.run = None;
+        // The work going on aside stops (a file written already is left
+        // as it is: whole).
+        match self.automate.run.take().and_then(|r| r.waiting) {
+            Some(Waiting::Open { .. }) => {
+                if let Some(o) = self.opening.take() {
+                    o.job.cancel();
+                }
+            }
+            Some(Waiting::Copy { job, .. }) => job.cancel(),
+            Some(Waiting::Write { job, .. }) => job.cancel(),
+            None => {}
+        }
         if let Some(uid) = copy {
             self.close_by_uid(uid);
         }
@@ -1543,11 +1841,13 @@ mod tests {
     }
 
     fn run(h: &mut Harness<'static, AtelierApp>) {
-        for _ in 0..500 {
+        for () in crate::testing::patience() {
             h.run_steps(1);
             if !h.state().automate.running() {
                 return;
             }
+            // Its reads and writes run aside.
+            std::thread::sleep(std::time::Duration::from_millis(1));
         }
         panic!("batch not done");
     }
@@ -1974,13 +2274,15 @@ mod tests {
         };
         h.state_mut().start_batch(&d);
         let mut cancelled = false;
-        for _ in 0..500 {
+        for () in crate::testing::patience() {
             h.run_steps(1);
             if h.state().filters.busy() {
                 h.state_mut().cancel_filter();
                 cancelled = true;
                 break;
             }
+            // The file is read aside first.
+            std::thread::sleep(std::time::Duration::from_millis(1));
         }
         assert!(cancelled, "the filter was applied");
         run(&mut h);
@@ -1992,6 +2294,108 @@ mod tests {
         assert!(!log.exists(), "nothing logged");
         let written = std::fs::read_dir(&dest).unwrap().count();
         assert_eq!(written, 0, "no other file processed");
+    }
+
+    /// The files are read and written aside: the window keeps drawing
+    /// while they are, the progress names the file, and its Stop works at
+    /// once, during a read as during a write (nothing written then).
+    #[test]
+    fn reads_and_writes_run_aside_and_stop_at_once() {
+        use egui_kittest::kittest::Queryable;
+        let (src, dest) = (folder("aside-src"), folder("aside-dest"));
+        for name in ["a.png", "b.png"] {
+            png(&src.join(name), (40, 30), 60);
+        }
+        let waiting = |h: &Harness<'static, AtelierApp>| {
+            let run = h.state().automate.run.as_ref()?;
+            Some(match run.waiting.as_ref()? {
+                Waiting::Open { .. } => "open",
+                Waiting::Copy { .. } => "copy",
+                Waiting::Write { .. } => "write",
+            })
+        };
+        let stop = |h: &mut Harness<'static, AtelierApp>| {
+            h.get_by_label(&t!("dialog-cancel")).click();
+            h.run_steps(2);
+        };
+        let hold = Arc::new(std::sync::Mutex::new(()));
+        jobs::TEST_HOLD.set(Some(Arc::clone(&hold)));
+        // Held while it is read: frames go on, Stop works.
+        let guard = hold.lock().unwrap();
+        let mut h = app();
+        h.state_mut().start_batch(&batch(&src, &dest));
+        h.run_steps(10);
+        assert_eq!(waiting(&h), Some("open"));
+        assert!(h.query_by_label("a.png").is_some(), "the file shown");
+        stop(&mut h);
+        assert!(!h.state().automate.running());
+        assert!(h.state().opening.is_none(), "the read stopped too");
+        assert_eq!(h.state().status, t!("actions-batch-cancelled", count = 0));
+        drop(guard);
+        // Held while it is written: the same.
+        h.state_mut().start_batch(&batch(&src, &dest));
+        let mut guard = None;
+        for () in crate::testing::patience() {
+            h.run_steps(1);
+            if guard.is_none() && h.state().automate.run.as_ref().is_some_and(|r| r.current.is_some()) {
+                guard = Some(hold.lock().unwrap());
+            }
+            if waiting(&h) == Some("write") {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        h.run_steps(10);
+        assert_eq!(waiting(&h), Some("write"));
+        stop(&mut h);
+        assert!(!h.state().automate.running());
+        drop(guard);
+        jobs::TEST_HOLD.set(None);
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        assert_eq!(std::fs::read_dir(&dest).unwrap().count(), 0, "nothing written");
+        // Let through: every file.
+        run_batch_to_end(&mut h, &src, &dest);
+        assert_eq!(std::fs::read_dir(&dest).unwrap().count(), 2);
+    }
+
+    /// Heavy (24 MP files): the longest frame while Batch reads, inverts
+    /// and writes them (QA19 heavy F2: 271-341 ms per file to PNG, 435-620
+    /// to PSD, the whole read and write on the UI thread). Run alone:
+    /// `cargo test --release -- --ignored batch_frames_at_24_mp --nocapture`.
+    #[test]
+    #[ignore = "heavy: 24 MP files"]
+    fn batch_frames_at_24_mp() {
+        let (src, dest) = (folder("frames-src"), folder("frames-dest"));
+        for name in ["a.png", "b.png"] {
+            let image = RgbaImage::from_fn(6000, 4000, |x, y| Rgba([(x ^ y) as u8, x as u8, y as u8, 255]));
+            image.save(src.join(name)).unwrap();
+        }
+        for format in [ExportFormat::Png, ExportFormat::Psd] {
+            let _ = std::fs::remove_dir_all(&dest);
+            let mut h = app();
+            let mut d = batch(&src, &dest);
+            d.format = format;
+            h.state_mut().start_batch(&d);
+            let (mut frames, mut longest) = (0, std::time::Duration::ZERO);
+            for () in crate::testing::patience() {
+                let started = std::time::Instant::now();
+                h.run_steps(1);
+                longest = longest.max(started.elapsed());
+                frames += 1;
+                if !h.state().automate.running() {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+            assert!(h.state().automate.alert.is_none());
+            eprintln!("{format:?}: {frames} frames, longest {:.1} ms", longest.as_secs_f64() * 1000.0);
+        }
+    }
+
+    fn run_batch_to_end(h: &mut Harness<'static, AtelierApp>, src: &Path, dest: &Path) {
+        h.state_mut().start_batch(&batch(src, dest));
+        run(h);
+        assert!(h.state().automate.alert.is_none());
     }
 
     /// The Image Processor on open documents works on copies: the

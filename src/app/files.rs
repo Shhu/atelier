@@ -27,7 +27,7 @@ pub(super) struct PsdAsk {
 /// A document being read off the UI thread.
 pub(super) struct Opening {
     path: PathBuf,
-    job: vector_import::Job<(Result<crate::document::Opened, crate::document::FileError>, Duration)>,
+    pub(super) job: vector_import::Job<(Result<crate::document::Opened, crate::document::FileError>, Duration)>,
 }
 
 #[cfg(test)]
@@ -46,6 +46,9 @@ pub(super) struct Saving {
     /// The close that asked for the save, to go on once saved.
     pub(super) then: Option<Confirm>,
     job: vector_import::Job<Result<Vec<String>, crate::document::FileError>>,
+    /// Cancelled: kept until the writer ends (no second save meanwhile),
+    /// said then (written already: saved).
+    cancelled: bool,
 }
 
 /// A file whose opening needs more memory than is free: asked first.
@@ -101,9 +104,10 @@ impl AtelierApp {
             return;
         }
         // Read off the UI thread: a large or crafted file leaves the
-        // window responsive, and can be cancelled (Batch waits).
+        // window responsive, and can be cancelled (Batch's Stop too: it
+        // goes on once read).
         let wait = match self.automate.running() {
-            true => vector_import::Wait::Done,
+            true => vector_import::Wait::Never,
             false => vector_import::Wait::Moment,
         };
         let file = path.to_path_buf();
@@ -161,6 +165,8 @@ impl AtelierApp {
                     }
                 }
             }
+            // Batch shows its own progress, and Stop.
+            None if self.automate.running() => {}
             None => {
                 if o.job.show(ctx, "opening_busy")
                     && let Some(o) = self.opening.take()
@@ -501,10 +507,8 @@ impl AtelierApp {
         let Some(doc) = &self.doc else { return false };
         let (uid, state) = (doc.uid(), doc.state_id());
         let write = doc.save_later(path);
-        let wait = match self.automate.running() {
-            true => vector_import::Wait::Done,
-            false => vector_import::Wait::Moment,
-        };
+        // The UI thread never waits for it: shown after a moment.
+        let wait = vector_import::Wait::Aside;
         let format = format_of(path);
         #[cfg(test)]
         WRITES.with(|w| w.set(w.get() + 1));
@@ -515,7 +519,7 @@ impl AtelierApp {
             saved
         };
         match vector_import::start(&self.ctx, file_name(path), wait, false, work) {
-            vector_import::Started::Done(saved) => self.document_written(path, uid, state, saved.ok()),
+            vector_import::Started::Done(saved) => self.document_written(path, uid, state, saved),
             vector_import::Started::Running(job) => {
                 self.saving = Some(Saving {
                     path: path.to_path_buf(),
@@ -523,6 +527,7 @@ impl AtelierApp {
                     state,
                     then: None,
                     job,
+                    cancelled: false,
                 });
                 true
             }
@@ -531,51 +536,55 @@ impl AtelierApp {
 
     /// The document being saved: shown, cancellable (the file then stays
     /// as it was); once written, saved, and the close that asked for it
-    /// goes on.
+    /// goes on. Cancelled, it stays until the writer ends: a file written
+    /// meanwhile is said saved.
     pub(super) fn saving_window(&mut self, ctx: &egui::Context) {
-        let Some(s) = &self.saving else { return };
-        match s.job.poll() {
-            Some(saved) => {
-                let Some(s) = self.saving.take() else { return };
-                let written = self.document_written(&s.path, s.uid, s.state, saved.ok());
-                match s.then {
-                    Some(then) if written && self.doc.as_ref().map(Document::uid) == Some(s.uid) => {
-                        self.close_after_save(then);
-                    }
-                    // Failed: the close stops.
-                    Some(_) => self.close_stopped(),
-                    None => {}
-                }
+        let Some(s) = &mut self.saving else { return };
+        let Some(saved) = s.job.poll() else {
+            if s.cancelled {
+                let name = t!("file-status-save-cancelling", name = s.job.name.as_str());
+                filters_ui::cancellable_indicator(ctx, "saving_busy", &name, 0.0, None);
+            } else if s.job.show(ctx, "saving_busy") {
+                s.job.cancel();
+                s.cancelled = true;
             }
-            None => {
-                if s.job.show(ctx, "saving_busy")
-                    && let Some(s) = self.saving.take()
-                {
-                    s.job.cancel();
-                    let name = s.job.name;
-                    self.status.set(t!("fix18-native-status-save-cancelled", name = name.as_str()));
-                    if s.then.is_some() {
-                        self.close_stopped();
-                    }
-                }
+            return;
+        };
+        let Some(s) = self.saving.take() else { return };
+        let written = match saved {
+            // Stopped before the file was replaced: as it was.
+            Ok(Err(_)) if s.cancelled => {
+                let name = s.job.name.as_str();
+                self.status.set(t!("fix18-native-status-save-cancelled", name = name));
+                false
             }
+            saved => self.document_written(&s.path, s.uid, s.state, saved),
+        };
+        match s.then {
+            Some(then)
+                if written && !s.cancelled && self.doc.as_ref().map(Document::uid) == Some(s.uid) =>
+            {
+                self.close_after_save(then);
+            }
+            // Failed or cancelled: the close stops.
+            Some(_) => self.close_stopped(),
+            None => {}
         }
     }
 
-    /// The document `uid` of state `state` written to `path` (`None`: the
+    /// The document `uid` of state `state` written to `path` (`Err`: the
     /// writing failed to run): saved, or why not. Whether it was written.
     fn document_written(
         &mut self,
         path: &Path,
         uid: u64,
         state: u64,
-        saved: Option<Result<Vec<String>, crate::document::FileError>>,
+        saved: Result<Result<Vec<String>, crate::document::FileError>, jobs::Failed>,
     ) -> bool {
-        let saved = saved.unwrap_or_else(|| {
-            Err(crate::document::FileError::Io(std::io::Error::other(
-                "the save stopped unexpectedly",
-            )))
-        });
+        let Ok(saved) = saved else {
+            self.task_failed(&file_name(path));
+            return false;
+        };
         let mut failed = None;
         self.status.set(match saved {
             Ok(notes) => {
@@ -1347,13 +1356,44 @@ mod tests {
         assert!(h.query_by_label("doc.atelier…").is_some());
         h.key_press(egui::Key::Escape);
         h.run_steps(2);
+        // Kept until the writer ends: no second save meanwhile.
+        assert!(h.state().saving.as_ref().is_some_and(|s| s.cancelled));
+        assert!(h.state().modal_open());
+        let cancelling = t!("file-status-save-cancelling", name = "doc.atelier");
+        assert!(h.query_by_label(&format!("{cancelling}…")).is_some());
+        drop(guard);
+        for () in crate::testing::patience() {
+            h.step();
+            if h.state().saving.is_none() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
         assert!(h.state().saving.is_none());
         assert_eq!(h.state().status, "\"doc.atelier\" was not saved.");
-        drop(guard);
-        // The cancelled job runs on, and writes nothing.
-        std::thread::sleep(Duration::from_millis(300));
         assert_eq!(std::fs::read(&path).unwrap(), before);
         assert!(h.state().doc.as_ref().unwrap().modified);
+        // Cancelled once the writer is past its last check: the file is
+        // replaced, so said saved.
+        h.state_mut().save();
+        for () in crate::testing::patience() {
+            if std::fs::read(&path).is_ok_and(|b| b != before) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        // The writer answers just after its rename.
+        std::thread::sleep(Duration::from_millis(200));
+        assert!(h.state().saving.is_some(), "not polled yet");
+        let s = h.state_mut().saving.as_mut().unwrap();
+        s.job.cancel();
+        s.cancelled = true;
+        h.run_steps(2);
+        assert!(h.state().saving.is_none());
+        assert!(!h.state().doc.as_ref().unwrap().modified, "saved");
+        assert!(h.state().status.to_string().contains("doc.atelier"));
+        assert_ne!(std::fs::read(&path).unwrap(), before);
+        h.state_mut().doc.as_mut().unwrap().add_empty_layer();
         // Again, let through, for a close that asked for it.
         let guard = hold.lock().unwrap();
         h.state_mut().save();
@@ -1370,8 +1410,24 @@ mod tests {
         TEST_MOMENT.set(None);
         TEST_HOLD.set(None);
         assert!(h.state().saving.is_none());
-        assert_eq!(Document::open(&path).unwrap().doc.layers.len(), 2);
+        assert_eq!(Document::open(&path).unwrap().doc.layers.len(), 3);
         assert!(h.state().doc.is_none());
+    }
+
+    /// A save whose writer panicked says so as every other job does, in
+    /// the user's language; the document stays unsaved.
+    #[test]
+    fn a_save_that_failed_to_run_says_so_as_the_jobs() {
+        let dir = folder("save-panicked");
+        let path = dir.join("doc.atelier");
+        let mut doc = Document::new(image([0, 0, 255, 255]), None);
+        doc.mark_modified();
+        let (uid, state) = (doc.uid(), doc.state_id());
+        let mut h = harness(vec![doc]);
+        let written = h.state_mut().document_written(&path, uid, state, Err(jobs::Failed));
+        assert!(!written);
+        assert_eq!(h.state().status, t!("fix18-jobs-failed", name = "doc.atelier"));
+        assert!(h.state().doc.as_ref().unwrap().modified);
     }
 
     #[test]

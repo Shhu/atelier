@@ -74,7 +74,7 @@ pub use file_io::{
     file_size, file_thumbnail,
 };
 pub use file_io::{encode_cmyk, has_cmyk};
-pub use file_io::{ImageMetadata, encode_image, write_atomic};
+pub use file_io::{ImageMetadata, encode_image, write_atomic, write_atomic_until};
 pub use masks::{Mask, NewMask, set_display_level};
 #[cfg(test)]
 pub(crate) use masks::TEST_BIG_FEATHERS;
@@ -222,6 +222,28 @@ impl PixelRect {
     fn contains_rect(&self, o: PixelRect) -> bool {
         o.x >= self.x && o.y >= self.y && o.right() <= self.right() && o.bottom() <= self.bottom()
     }
+}
+
+/// Puts the pixels of cover `c` in `out`, their corner at `at` (as
+/// `image::imageops::replace`), row by row, without making its image.
+pub fn cover_into(c: &Cover, out: &mut RgbaImage, at: (i64, i64)) {
+    let (w, h) = (i64::from(c.width()), i64::from(c.height()));
+    let (ow, oh) = (i64::from(out.width()), i64::from(out.height()));
+    let (x0, x1) = (at.0.max(0), (at.0 + w).min(ow));
+    let (y0, y1) = (at.1.max(0), (at.1 + h).min(oh));
+    if x0 >= x1 || y0 >= y1 {
+        return;
+    }
+    let row = ow as usize * 4;
+    use rayon::prelude::*;
+    out.par_chunks_exact_mut(row)
+        .skip(y0 as usize)
+        .take((y1 - y0) as usize)
+        .enumerate()
+        .for_each(|(i, line)| {
+            let px = &mut line[x0 as usize * 4..x1 as usize * 4];
+            c.rgba_row((y0 + i as i64 - at.1) as u32, (x0 - at.0) as u32, px);
+        });
 }
 
 /// What a layer is.
@@ -443,23 +465,36 @@ impl Layer {
         if let Some(i) = made.get() {
             return image::imageops::replace(out, &**i, at.0, at.1);
         }
-        let (w, h) = (i64::from(c.width()), i64::from(c.height()));
-        let (ow, oh) = (i64::from(out.width()), i64::from(out.height()));
-        let (x0, x1) = (at.0.max(0), (at.0 + w).min(ow));
-        let (y0, y1) = (at.1.max(0), (at.1 + h).min(oh));
-        if x0 >= x1 || y0 >= y1 {
-            return;
-        }
-        let row = ow as usize * 4;
+        cover_into(c, out, at);
+    }
+
+    /// Its opacity, pixel by pixel, on all the cores: a cover's coverage,
+    /// without making its image.
+    pub fn alpha(&self) -> image::GrayImage {
+        use crate::compose::cover::Span;
         use rayon::prelude::*;
-        out.par_chunks_exact_mut(row)
-            .skip(y0 as usize)
-            .take((y1 - y0) as usize)
-            .enumerate()
-            .for_each(|(i, line)| {
-                let px = &mut line[x0 as usize * 4..x1 as usize * 4];
-                c.rgba_row((y0 + i as i64 - at.1) as u32, (x0 - at.0) as u32, px);
-            });
+        let (w, h) = self.size();
+        let mut out = image::GrayImage::new(w, h);
+        if w == 0 || h == 0 {
+            return out;
+        }
+        let lines = out.par_chunks_exact_mut(w as usize);
+        match &self.pixels {
+            Pixels::Cover(c, _) => lines.enumerate().for_each(|(y, line)| {
+                c.row(y as u32, 0, w, |x, n, span| {
+                    let px = &mut line[x as usize..(x + n) as usize];
+                    match span {
+                        Span::Empty => px.fill(0),
+                        Span::Full => px.fill(255),
+                        Span::Pixels(v) => px.iter_mut().zip(v).for_each(|(p, &a)| *p = a),
+                    }
+                });
+            }),
+            Pixels::Image(i) => lines.zip(i.as_raw().par_chunks_exact(w as usize * 4)).for_each(|(line, src)| {
+                line.iter_mut().zip(src.chunks_exact(4)).for_each(|(a, p)| *a = p[3]);
+            }),
+        }
+        out
     }
 
     /// Which of its pixels show (opacity above 0), row by row.
@@ -3141,8 +3176,17 @@ impl Document {
             return false;
         };
         let rect = layer.rect();
-        let mut image = RgbaImage::new(u.w, u.h);
-        image::imageops::replace(&mut image, layer.image(), rect.x - u.x, rect.y - u.y);
+        // Within the box: copied on all the cores, what stays transparent
+        // is zeroed memory never touched. Else (empty margins left out),
+        // pixel by pixel.
+        let image = if u.contains_rect(rect) {
+            let at = ((rect.x - u.x) as u32, (rect.y - u.y) as u32);
+            crate::pixel_ops::placed_in(layer.image(), at, (u.w, u.h))
+        } else {
+            let mut image = RgbaImage::new(u.w, u.h);
+            image::imageops::replace(&mut image, layer.image(), rect.x - u.x, rect.y - u.y);
+            image
+        };
         layer.replace_pixels(image);
         layer.reframe((u.x, u.y));
         true
@@ -4511,6 +4555,36 @@ mod tests {
         let id = doc.lift_region(&sel.into(), true).expect("lifted");
         assert!(doc.drop_floating(id));
         assert_eq!(doc.active_layer().pixel_at(4, 5), Some(RED.0));
+    }
+
+    /// Heavy: the boxes of what layers hold (Move's snap targets, what a
+    /// Photoshop document would lose) on a 24 MP noise background and 39
+    /// noise layers, each read once, timed and printed (QA19 react: 56-63
+    /// ms on the first Move press, 70 ms for the PSD save's question; here
+    /// 58-84 ms before their corners were looked at first, 0.0 ms now).
+    /// Run alone: `cargo test --release -- --ignored content_boxes_at_24_mp --nocapture`.
+    #[test]
+    #[ignore = "heavy: 24 MP, timed"]
+    fn content_boxes_at_24_mp() {
+        let noise = |w: u32, h: u32| RgbaImage::from_fn(w, h, |x, y| Rgba([((x * 7) ^ (y * 13)) as u8, x as u8, y as u8, 255]));
+        let mut doc = Document::new(noise(6000, 4000), None);
+        for i in 0..39 {
+            doc.add_layer(format!("L{i}"), noise(1200, 800), (i * 100, i * 50));
+        }
+        let started = std::time::Instant::now();
+        let boxes = doc.layers.iter().filter_map(Layer::content_bounds).count();
+        let first = started.elapsed();
+        for l in &mut doc.layers {
+            l.bounds.set(None);
+        }
+        let started = std::time::Instant::now();
+        let notes = doc.psd_losses();
+        println!(
+            "CONTENT BOXES: {boxes} layers {:.1} ms; psd_losses {:.1} ms ({} notes)",
+            first.as_secs_f64() * 1000.0,
+            started.elapsed().as_secs_f64() * 1000.0,
+            notes.len()
+        );
     }
 
     #[test]

@@ -1551,21 +1551,40 @@ pub fn content_box(image: &RgbaImage) -> Option<[u32; 4]> {
     let row = w.max(1) * 4;
     let raw = image.as_raw();
     let rows = raw.len() / row;
-    // Box of rows `ys`: x0, y0, x1, y1 (inclusive).
+    // Box of rows `ys`: x0, y0, x1, y1 (inclusive). Its first and last
+    // rows holding something give a box; the rows between are read only
+    // past its sides (an opaque layer: two rows and the edges).
     let scan = |ys: std::ops::Range<usize>| {
-        let (mut x0, mut y0, mut x1, mut y1) = (usize::MAX, usize::MAX, 0, 0);
-        for y in ys {
-            let line = &raw[y * row..(y + 1) * row];
-            let visible = |p: &[u8]| p[3] > 0;
-            let Some(left) = line.chunks_exact(4).position(visible) else {
-                continue;
-            };
-            let right = line.chunks_exact(4).rposition(visible).unwrap_or(left);
-            (x0, x1) = (x0.min(left), x1.max(right));
-            (y0, y1) = (y0.min(y), y);
+        let line = |y: usize| &raw[y * row..(y + 1) * row];
+        let visible = |p: &[u8]| p[3] > 0;
+        let filled = |y: &usize| line(*y).chunks_exact(4).any(visible);
+        let Some(y0) = ys.clone().find(filled) else {
+            return vec![(usize::MAX, usize::MAX, 0, 0)];
+        };
+        let y1 = (y0..ys.end).rev().find(filled).unwrap_or(y0);
+        let (mut x0, mut x1) = (usize::MAX, 0);
+        for y in [y0, y1] {
+            let mut pixels = line(y).chunks_exact(4);
+            x0 = x0.min(pixels.clone().position(visible).unwrap_or(usize::MAX));
+            x1 = x1.max(pixels.rposition(visible).unwrap_or(0));
+        }
+        for y in y0 + 1..y1 {
+            let pixels = line(y);
+            if let Some(left) = pixels[..x0 * 4].chunks_exact(4).position(visible) {
+                x0 = left;
+            }
+            if let Some(right) = pixels[(x1 + 1) * 4..].chunks_exact(4).rposition(visible) {
+                x1 += 1 + right;
+            }
         }
         vec![(x0, y0, x1, y1)]
     };
+    // Its four corners showing: the whole of it (most layers: no scan,
+    // nor threads woken).
+    let corner = |x: usize, y: usize| raw[(y * w.max(1) + x) * 4 + 3] > 0;
+    if w > 0 && rows > 0 && [(0, 0), (w - 1, 0), (0, rows - 1), (w - 1, rows - 1)].iter().all(|&(x, y)| corner(x, y)) {
+        return Some([0, 0, w as u32, rows as u32]);
+    }
     // A large image in bands, on all the cores (a mostly transparent one
     // is read whole).
     let parts = if raw.len() < 1 << 20 || SERIAL.with(Cell::get) {
@@ -1635,6 +1654,40 @@ mod tests {
 
     const WHITE: Rgba<u8> = Rgba([255, 255, 255, 255]);
     const BLACK: Rgba<u8> = Rgba([0, 0, 0, 255]);
+
+    /// The content box, read past its sides only, is the one of every
+    /// visible pixel (small images serially, large ones in bands).
+    #[test]
+    fn content_box_reads_only_past_its_sides() {
+        let naive = |image: &RgbaImage| {
+            let (mut x0, mut y0, mut x1, mut y1) = (u32::MAX, u32::MAX, 0, 0);
+            for (x, y, p) in image.enumerate_pixels() {
+                if p[3] > 0 {
+                    (x0, y0, x1, y1) = (x0.min(x), y0.min(y), x1.max(x), y1.max(y));
+                }
+            }
+            (x0 <= x1).then(|| [x0, y0, x1 - x0 + 1, y1 - y0 + 1])
+        };
+        let mut seed = 7u32;
+        let mut next = || {
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            seed
+        };
+        for (w, h) in [(1, 1), (5, 3), (40, 31), (700, 500)] {
+            assert_eq!(content_box(&RgbaImage::new(w, h)), None);
+            assert_eq!(content_box(&RgbaImage::from_pixel(w, h, WHITE)), Some([0, 0, w, h]));
+            for _ in 0..20 {
+                let mut image = RgbaImage::new(w, h);
+                for _ in 0..next() % 6 + 1 {
+                    let (x, y) = (next() % w, next() % h);
+                    image.put_pixel(x, y, Rgba([0, 0, 0, 1 + (next() % 255) as u8]));
+                }
+                assert_eq!(content_box(&image), naive(&image));
+            }
+        }
+    }
 
     #[test]
     fn flood_fill_stops_at_borders() {

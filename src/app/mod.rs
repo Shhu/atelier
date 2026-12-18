@@ -2338,13 +2338,11 @@ impl AtelierApp {
 
     /// Selects the visible pixels of a layer (Ctrl + click on its thumbnail).
     /// Shift: add to the selection, Alt: subtract, both: intersect.
-    fn select_layer_pixels(&mut self, i: usize, modifiers: Modifiers) {
+    pub(super) fn select_layer_pixels(&mut self, i: usize, modifiers: Modifiers) {
         let Some(doc) = &self.doc else { return };
         let layer = &doc.layers[i];
-        let image = layer.flat_image();
-        let alpha = image::GrayImage::from_fn(image.width(), image.height(), |x, y| {
-            image::Luma([image.get_pixel(x, y).0[3]])
-        });
+        // A shape's coverage as it is: its image is never made.
+        let alpha = layer.alpha();
         let found =
             Selection::from_mask(&alpha, layer.offset).and_then(|s| s.within(doc.full_rect()));
         if found.is_none() {

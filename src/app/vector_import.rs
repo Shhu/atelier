@@ -41,6 +41,9 @@ pub(super) enum Wait {
     Never,
     /// A moment (see [`MOMENT`]).
     Moment,
+    /// Not at all, the UI thread never waits (tests: as [`Wait::Moment`],
+    /// their moment).
+    Aside,
     /// Until done (Batch).
     Done,
 }
@@ -75,6 +78,10 @@ pub(super) fn start<T: Send + 'static>(
     let waited = match wait {
         Wait::Never => None,
         Wait::Moment => job.wait(moment()),
+        #[cfg(test)]
+        Wait::Aside => job.wait(moment()),
+        #[cfg(not(test))]
+        Wait::Aside => None,
         Wait::Done => job.wait(None),
     };
     match waited {

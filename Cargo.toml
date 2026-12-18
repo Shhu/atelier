@@ -29,8 +29,9 @@ rfd = { version = "0.17.2", default-features = false, features = ["gtk3"] }
 # Atelier's window as the parent of its file dialogs (already built for
 # eframe and rfd).
 raw-window-handle = "0.6.2"
-# Downloads the model on first use.
-ureq = "3.4.2"
+# Downloads the model on first use. Pinned to 3.4.x: the update check uses
+# its `unversioned` transport API, which minor versions may change.
+ureq = "~3.4.2"
 # Images embedded in exported SVG files (already built for ureq).
 base64 = "0.23"
 # Path rasterization (exact-area anti-aliasing, strokes with caps, joins

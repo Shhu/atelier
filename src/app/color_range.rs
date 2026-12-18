@@ -3,8 +3,6 @@
 //! of the selection (or of the image) and a preview over the canvas. Within
 //! the current selection, if there is one.
 
-use std::sync::mpsc;
-
 use image::{GrayImage, RgbaImage};
 
 use super::dialogs::{
@@ -74,8 +72,10 @@ impl Preview {
 /// The image as displayed, reduced for the previews: being made, or ready
 /// with its scale (its pixels per canvas pixel).
 enum Reduced {
-    Pending(mpsc::Receiver<(RgbaImage, f32)>),
+    Pending(jobs::Task<(RgbaImage, f32)>),
     Ready(Arc<RgbaImage>, f32),
+    /// Its job failed (said when the window shows it, which then closes).
+    Failed,
 }
 
 /// Color Range window open.
@@ -118,10 +118,13 @@ impl ColorRange {
     /// Coverage of the reduced image, computed again when the settings
     /// changed. `None` until the image is ready.
     fn coverage(&mut self) -> Option<(Arc<GrayImage>, f32)> {
-        if let Reduced::Pending(rx) = &self.reduced
-            && let Ok((image, scale)) = rx.try_recv()
+        if let Reduced::Pending(task) = &self.reduced
+            && let Some(done) = task.poll()
         {
-            self.reduced = Reduced::Ready(Arc::new(image), scale);
+            self.reduced = match done {
+                Ok((image, scale)) => Reduced::Ready(Arc::new(image), scale),
+                Err(jobs::Failed) => Reduced::Failed,
+            };
         }
         let Reduced::Ready(image, scale) = &self.reduced else {
             return None;
@@ -174,14 +177,9 @@ impl AtelierApp {
             let (image, scale) = reduce(&flatten());
             Reduced::Ready(Arc::new(image), scale)
         } else {
-            let (send, rx) = mpsc::channel();
-            let ctx = self.ctx.clone();
-            std::thread::spawn(move || {
-                let _job = crate::diag::job("Color Range: reduce");
-                let _ = send.send(reduce(&flatten()));
-                ctx.request_repaint();
-            });
-            Reduced::Pending(rx)
+            let work = move |_: &_, _: &_| reduce(&flatten());
+            let (name, label) = (t!("sel-range-title"), "Color Range: reduce");
+            Reduced::Pending(jobs::Task::start(&self.ctx, name, label, jobs::Runner::Background, false, work))
         };
         let [r, g, b, _] = self.primary.to_srgba_unmultiplied();
         self.sel.color_range = Some(ColorRange {
@@ -240,6 +238,10 @@ impl AtelierApp {
             return;
         };
         let coverage = cr.coverage();
+        // Without the image, nothing to select from: said, closed.
+        if let Reduced::Failed = cr.reduced {
+            return self.task_failed(&t!("sel-range-title"));
+        }
         // Thumbnail: the selection, or the image.
         // The image as the canvas shows it (display profile, proof).
         let (lut_key, lut) = self.color.shown();
@@ -419,5 +421,37 @@ impl AtelierApp {
                 None => Some(found),
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use egui_kittest::Harness;
+
+    /// The image reduced for the previews failing (a panic) is said, and
+    /// the window closes: never left waiting for it.
+    #[test]
+    fn a_reduction_that_failed_is_said() {
+        let mut h = Harness::builder().with_size([1200.0, 900.0]).build_eframe(|cc| {
+            let mut app = AtelierApp::new(cc, None);
+            app.doc = Some(Document::new(RgbaImage::new(64, 64), None));
+            app
+        });
+        h.run_steps(2);
+        h.state_mut().open_color_range();
+        let panics = |_: &_, _: &_| -> (RgbaImage, f32) { panic!("reduce") };
+        let ctx = h.ctx.clone();
+        let task = jobs::Task::start(&ctx, "Reduce".into(), "Color Range: reduce", jobs::Runner::Background, false, panics);
+        h.state_mut().sel.color_range.as_mut().unwrap().reduced = Reduced::Pending(task);
+        for _ in crate::testing::patience() {
+            h.run_steps(1);
+            if h.state().sel.color_range.is_none() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(h.state().sel.color_range.is_none(), "closed");
+        assert_eq!(h.state().status, t!("fix18-jobs-failed", name = t!("sel-range-title")));
     }
 }

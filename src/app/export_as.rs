@@ -4,7 +4,8 @@
 //! color space (converted to sRGB, profile embedded); Quick Export as PNG
 //! (Alt+Shift+Ctrl+'); the Export steps of the actions.
 
-use std::sync::{Arc, mpsc};
+use std::io::Write as _;
+use std::sync::Arc;
 
 use image::RgbaImage;
 
@@ -40,6 +41,11 @@ const PREVIEW: f32 = 240.0;
 /// A preview of the file, and its size in bytes (`None`: not known).
 type Preview = (ColorImage, Option<usize>);
 
+/// An export written on another thread (given its cancel flag): what a
+/// Photoshop document could not keep.
+pub(super) type ExportWork =
+    Box<dyn FnOnce(&std::sync::atomic::AtomicBool) -> Result<Vec<String>, crate::document::FileError> + Send>;
+
 /// The Export As window: its settings, the flattened image, the preview
 /// of the file and its size, computed in the background.
 pub(super) struct ExportDialog {
@@ -47,11 +53,13 @@ pub(super) struct ExportDialog {
     /// Copyright text, kept while Metadata is None.
     copyright: String,
     flat: Option<Arc<RgbaImage>>,
-    flat_job: Option<mpsc::Receiver<RgbaImage>>,
+    flat_job: Option<jobs::Task<RgbaImage>>,
     /// Shown: for which settings, the preview, the file's size (`None`:
     /// not known, a PSD).
     shown: Option<(ExportOptions, egui::TextureHandle, Option<usize>)>,
-    job: Option<(ExportOptions, mpsc::Receiver<Preview>)>,
+    job: Option<(ExportOptions, jobs::Task<Preview>)>,
+    /// The settings whose preview failed: not made again.
+    failed: Option<ExportOptions>,
 }
 
 impl ExportDialog {
@@ -63,6 +71,7 @@ impl ExportDialog {
             flat_job: None,
             shown: None,
             job: None,
+            failed: None,
         }
     }
 }
@@ -179,56 +188,56 @@ impl AtelierApp {
         let srgb = self.srgb_source(&d.options);
         let profiles = (self.color.profile_of(doc), self.color.monitor().0.clone());
         // The flattened image once, then the file for each change of the
-        // settings (the last one wins).
+        // settings (the last one wins). A job that failed is said: without
+        // the image the window closes, without a preview it stays.
+        let name = t!("file-export-title");
         if d.flat.is_none() && d.flat_job.is_none() {
             let flatten = doc.flatten_later();
-            let (tx, rx) = mpsc::channel();
-            let ctx2 = ctx.clone();
-            std::thread::spawn(move || {
-                let _job = crate::diag::job("Export As: flatten");
-                let _ = tx.send(flatten());
-                ctx2.request_repaint();
-            });
-            d.flat_job = Some(rx);
+            let work = move |_: &_, _: &_| flatten();
+            let label = "Export As: flatten";
+            let task = jobs::Task::start(ctx, name.clone(), label, jobs::Runner::Background, false, work);
+            d.flat_job = Some(task);
         }
-        if let Some(rx) = &d.flat_job
-            && let Ok(flat) = rx.try_recv()
-        {
-            d.flat = Some(Arc::new(flat));
-            d.flat_job = None;
+        match d.flat_job.as_ref().and_then(jobs::Task::poll) {
+            Some(Ok(flat)) => {
+                d.flat = Some(Arc::new(flat));
+                d.flat_job = None;
+            }
+            Some(Err(jobs::Failed)) => return self.task_failed(&name),
+            None => {}
         }
-        if let Some((options, rx)) = &d.job
-            && let Ok((image, bytes)) = rx.try_recv()
+        if let Some((options, task)) = &d.job
+            && let Some(done) = task.poll()
         {
-            let texture = ctx.load_texture("export_preview", image, egui::TextureOptions::LINEAR);
-            d.shown = Some((options.clone(), texture, bytes));
+            match done {
+                Ok((image, bytes)) => {
+                    let texture = ctx.load_texture("export_preview", image, egui::TextureOptions::LINEAR);
+                    d.shown = Some((options.clone(), texture, bytes));
+                }
+                Err(jobs::Failed) => {
+                    d.failed = Some(options.clone());
+                    self.task_failed(&name);
+                }
+            }
             d.job = None;
         }
-        let stale = d.shown.as_ref().is_none_or(|(o, ..)| *o != d.options);
+        let stale = d.shown.as_ref().is_none_or(|(o, ..)| *o != d.options)
+            && d.failed.as_ref() != Some(&d.options);
         if stale
             && d.job.is_none()
             && let Some(flat) = &d.flat
         {
             let (flat, options) = (flat.clone(), d.options.clone());
-            let (tx, rx) = mpsc::channel();
-            let ctx2 = ctx.clone();
             let icc = icc.clone();
             let (proof, srgb) = (proof.clone(), srgb.clone());
             let profiles = profiles.clone();
-            std::thread::spawn(move || {
-                let _job = crate::diag::job("Export As: preview");
+            let work = move |_: &_, _: &_| {
                 let icc = icc.as_deref().map(Vec::as_slice);
-                let _ = tx.send(preview_of(
-                    &flat,
-                    &options,
-                    icc,
-                    proof.as_ref(),
-                    srgb.as_ref(),
-                    (&profiles.0, &profiles.1),
-                ));
-                ctx2.request_repaint();
-            });
-            d.job = Some((d.options.clone(), rx));
+                preview_of(&flat, &options, icc, proof.as_ref(), srgb.as_ref(), (&profiles.0, &profiles.1))
+            };
+            let label = "Export As: preview";
+            let task = jobs::Task::start(ctx, name.clone(), label, jobs::Runner::Background, false, work);
+            d.job = Some((d.options.clone(), task));
         }
 
         let center = ctx.content_rect().center();
@@ -323,36 +332,48 @@ impl AtelierApp {
         options: &ExportOptions,
         path: &Path,
     ) -> Result<Vec<String>, crate::i18n::Message> {
-        let Some(doc) = &self.doc else {
+        let Some(work) = self.export_later(options, path) else {
             return Ok(Vec::new());
         };
-        let failed = |e: crate::document::FileError| {
+        work(&std::sync::atomic::AtomicBool::new(false)).map_err(|e| {
             tm!(
                 "file-status-export-failed",
                 name = files::file_name(path),
                 error = crate::i18n::Message::of(|| e.to_string())
             )
-        };
-        if options.use_proof
-            && options.format == ExportFormat::Psd
-            && crate::document::has_cmyk(options.format)
-            && let Some(proof) = self.proof_converter()
-        {
-            let c = proof.conversion();
-            return doc
-                .export_cmyk(path, ExportFormat::Psd, options.quality, &c)
-                .map_err(failed);
-        }
+        })
+    }
+
+    /// [`Self::write_export`] to run on another thread: the document taken
+    /// along (its pixels shared, not copied), stopped (the file left as it
+    /// was) once the flag it is given is set. `None`: no document.
+    pub(super) fn export_later(&self, options: &ExportOptions, path: &Path) -> Option<ExportWork> {
+        let doc = self.doc.as_ref()?;
+        let (path, quality) = (path.to_path_buf(), options.quality);
         if options.format == ExportFormat::Psd {
-            return doc
-                .export(path, ExportFormat::Psd, options.quality)
-                .map_err(failed);
+            let copy = doc.duplicate();
+            let cmyk = self
+                .proof_converter()
+                .filter(|_| options.use_proof && crate::document::has_cmyk(options.format));
+            return Some(Box::new(move |cancel| {
+                if cancel.load(std::sync::atomic::Ordering::Relaxed) {
+                    return Err(std::io::Error::other("cancelled").into());
+                }
+                match cmyk {
+                    Some(proof) => copy.export_cmyk(&path, ExportFormat::Psd, quality, &proof.conversion()),
+                    None => copy.export(&path, ExportFormat::Psd, quality),
+                }
+            }));
         }
-        let icc = doc.icc_profile.as_deref().map(Vec::as_slice);
+        let icc = doc.icc_profile.clone();
         let (proof, srgb) = (self.proof_converter(), self.srgb_source(options));
-        let bytes = export_bytes(doc.flatten(), options, icc, proof.as_ref(), srgb.as_ref());
-        crate::export::write(path, &bytes.map_err(failed)?).map_err(failed)?;
-        Ok(Vec::new())
+        let (flatten, options) = (doc.flatten_later(), options.clone());
+        Some(Box::new(move |cancel| {
+            let icc = icc.as_deref().map(Vec::as_slice);
+            let bytes = export_bytes(flatten(), &options, icc, proof.as_ref(), srgb.as_ref())?;
+            crate::document::write_atomic_until(&path, cancel, |out| Ok(out.write_all(&bytes)?))?;
+            Ok(Vec::new())
+        }))
     }
 
     /// The document's profile, when Convert to sRGB has to convert from it.
@@ -761,6 +782,49 @@ mod tests {
         assert!(h.state().export.is_none());
         // The settings stay for the session.
         assert_eq!(h.state().export_settings.scale, 50.0);
+    }
+
+    /// A job of the window that panics is said, never waited for: without
+    /// the image the window closes; a preview that failed is not made
+    /// again for the same settings, the window stays.
+    #[test]
+    fn a_job_that_failed_is_said() {
+        let (mut h, _) = app("failed");
+        let failed = t!("fix18-jobs-failed", name = t!("file-export-title"));
+        let panics = |_: &_, _: &_| -> RgbaImage { panic!("flatten") };
+        let ctx = h.ctx.clone();
+        let mut d = ExportDialog::new(ExportOptions::default());
+        let task = jobs::Task::start(&ctx, "Flatten".into(), "Export As: flatten", jobs::Runner::Background, false, panics);
+        d.flat_job = Some(task);
+        h.state_mut().export = Some(d);
+        for _ in crate::testing::patience() {
+            h.run_steps(1);
+            if h.state().export.is_none() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(h.state().export.is_none(), "closed");
+        assert_eq!(h.state().status, failed);
+        // The preview.
+        h.state_mut().status.set(String::new());
+        h.state_mut().run(Action::ExportAs);
+        let panics = |_: &_, _: &_| -> Preview { panic!("preview") };
+        let task = jobs::Task::start(&ctx, "Preview".into(), "Export As: preview", jobs::Runner::Background, false, panics);
+        let d = h.state_mut().export.as_mut().unwrap();
+        d.job = Some((d.options.clone(), task));
+        for _ in crate::testing::patience() {
+            h.run_steps(1);
+            if h.state().export.as_ref().is_some_and(|d| d.failed.is_some()) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        h.run_steps(2);
+        let d = h.state().export.as_ref().expect("still open");
+        assert_eq!(d.failed.as_ref(), Some(&d.options));
+        assert!(d.job.is_none(), "not made again");
+        assert_eq!(h.state().status, failed);
     }
 
     #[test]
