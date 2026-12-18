@@ -526,8 +526,7 @@ pub(super) fn unavailable_reason(f: &Facts, action: Action) -> String {
     }
     let needs_selection = matches!(
         action,
-        Action::Cut
-            | Action::ClearSelection
+        Action::ClearSelection
             | Action::ContentAwareFill
             | Action::Deselect
             | Action::InvertSelection
@@ -1531,7 +1530,7 @@ mod tests {
 
     /// The row Enter runs after typing: an available one matching as well
     /// as a greyed best match (which stays listed above, saying why), never
-    /// a looser match: "cut" doesn't open Remove Background.
+    /// a looser match: "expand" doesn't open Canvas Size.
     #[test]
     fn the_highlight_stays_at_the_level_of_the_best_match() {
         let mut h = app(true, Lang::En);
@@ -1539,8 +1538,10 @@ mod tests {
             let row = highlighted(&mut h, query);
             assert!(row.2, "{query}: {row:?}");
         }
+        // Cut takes the layers without a selection: available.
+        let row = highlighted(&mut h, "cut");
+        assert!(row.2 && matches!(row.1, Action::Cut), "cut: {row:?}");
         for (query, not) in [
-            ("cut", Action::RemoveBackground),
             (
                 "select and mask",
                 Action::Select(select_menu::Command::QuickMask),

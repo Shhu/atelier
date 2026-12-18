@@ -1045,6 +1045,8 @@ pub struct AtelierApp {
     focus_at_end: Option<egui::Id>,
     /// Where the last copy came from (Paste in Place).
     last_copy: Option<files::CopiedFrom>,
+    /// The layers last copied without a selection, for any tab.
+    layer_clip: Option<crate::document::LayerClip>,
     /// A Shift+Ctrl cut came without its key (see `shift_ctrl_cut`).
     cut_key: bool,
     /// Paint bucket tolerance (0..1).
@@ -1764,6 +1766,7 @@ impl AtelierApp {
             session_saved: None,
             focus_at_end: None,
             last_copy: None,
+            layer_clip: None,
             cut_key: false,
             hardness: 0.8,
             opacity: 1.0,
@@ -2606,16 +2609,18 @@ impl AtelierApp {
             true => app.refuse_if_target_locked(),
             false => app.refuse_if_locked(),
         };
-        if action.modifies_active() && refused(self) {
+        // Cut without a selection takes the layers away, as Delete does.
+        let pixels = !(matches!(action, Action::Cut) && self.copies_layers());
+        if pixels && action.modifies_active() && refused(self) {
             return;
         }
-        if action.modifies_active() && self.locks_refuse(action) {
+        if pixels && action.modifies_active() && self.locks_refuse(action) {
             return;
         }
-        if action.paints_active() && self.refuse_hidden_layer() {
+        if pixels && action.paints_active() && self.refuse_hidden_layer() {
             return;
         }
-        if action.rasterizes_active() && self.rasterize_first(action) {
+        if pixels && action.rasterizes_active() && self.rasterize_first(action) {
             return;
         }
         if action.commits_pending() {
@@ -2658,9 +2663,13 @@ impl AtelierApp {
                     self.reset_pending();
                 }
             }
+            Action::Copy if self.copies_layers() => {
+                self.copy_layers();
+            }
             Action::Copy => {
                 self.copy_to_clipboard();
             }
+            Action::Cut if self.copies_layers() => self.cut_layers(),
             Action::Cut => {
                 // Part of the Cut: not recorded on its own.
                 if self.selection.is_some() && self.copy_to_clipboard() {
@@ -5237,3 +5246,6 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod clip18_tests;

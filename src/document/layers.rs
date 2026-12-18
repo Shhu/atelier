@@ -715,7 +715,7 @@ impl Document {
     /// Box of what layers `indices` show on their own, their styles
     /// included (the canvas for those reaching everywhere; a group's layers
     /// count on their own). Refused if too large.
-    fn merge_region(
+    pub(super) fn merge_region(
         &self,
         indices: impl IntoIterator<Item = usize>,
     ) -> Result<PixelRect, MergeError> {

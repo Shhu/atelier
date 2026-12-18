@@ -513,6 +513,64 @@ impl AtelierApp {
         self.put_on_clipboard(image, rect, t!("status-copied", name = name.as_str()))
     }
 
+    /// Copy and Cut take the selected layers themselves: no selection, and
+    /// neither a mask nor the Quick Mask targeted.
+    pub(super) fn copies_layers(&self) -> bool {
+        self.selection.is_none()
+            && !self.in_quick_mask()
+            && self.doc.as_ref().is_some_and(|d| !d.mask_targeted())
+    }
+
+    /// Copy without a selection: the selected layers as they are, for any
+    /// tab, and what they show on the clipboard for other programs.
+    pub(super) fn copy_layers(&mut self) -> bool {
+        let indices = self.selected_indices();
+        let Some(doc) = &self.doc else { return false };
+        let Some((clip, image)) = doc.copy_layers(&indices) else {
+            return false;
+        };
+        let done = match clip.name() {
+            Some(name) => t!("status-copied", name = name),
+            None => t!("fix18-clip-status-copied-layers", count = clip.count()),
+        };
+        match image {
+            Some((image, rect)) => {
+                self.put_on_clipboard(image, rect, done);
+            }
+            // Nothing that shows: no image left for other programs either.
+            None => {
+                self.last_copy = None;
+                super::clipboard::clear(&self.ctx);
+                self.status.set(done);
+            }
+        }
+        self.layer_clip = Some(clip);
+        true
+    }
+
+    /// Cut without a selection: [`Self::copy_layers`], the layers then
+    /// deleted, as one Cut step. A document keeps at least one layer.
+    pub(super) fn cut_layers(&mut self) {
+        let indices = self.selected_indices();
+        let Some(doc) = &self.doc else { return };
+        let gone: std::collections::HashSet<usize> = indices.iter().flat_map(|&i| doc.block(i)).collect();
+        if gone.len() >= doc.layers.len() {
+            return self.status_cannot(t!("fix18-clip-status-cut-last-layer"));
+        }
+        if !self.copy_layers() {
+            return;
+        }
+        if let Some(doc) = &mut self.doc
+            && doc.delete_layers(&indices)
+        {
+            doc.rename_last_step(t!("menu-edit-cut"));
+            self.layer_set.clear();
+            self.reset_pending();
+            // A cut artboard no longer counts in the canvas.
+            self.refit_artboards();
+        }
+    }
+
     /// Copy Merged: the visible layers together, inside the selection.
     pub(super) fn copy_merged(&mut self) -> bool {
         let Some(doc) = &self.doc else { return false };
@@ -527,6 +585,7 @@ impl AtelierApp {
     /// a failure is said by [`Self::poll_clipboard`]).
     fn put_on_clipboard(&mut self, image: image::RgbaImage, rect: PixelRect, done: String) -> bool {
         self.last_copy = Some(CopiedFrom::new(&image, (rect.x, rect.y)));
+        self.layer_clip = None;
         super::clipboard::set_image(image, &self.ctx);
         self.status.set(done);
         true
@@ -552,6 +611,15 @@ impl AtelierApp {
             return;
         }
         let image = super::clipboard::image();
+        // The layers copied, while the clipboard holds what they show (or
+        // no image: none could be put there).
+        if mode != PasteMode::Into
+            && self.doc.is_some()
+            && let Some(clip) = self.layer_clip.clone()
+            && image.as_ref().is_none_or(|i| self.last_copy.as_ref().is_some_and(|c| c.matches(i)))
+        {
+            return self.paste_layers(&clip, mode);
+        }
         match image {
             Some(image) => self.paste_image(image, mode),
             None => self.status_cannot(t!("status-clipboard-no-image")),
@@ -608,6 +676,40 @@ impl AtelierApp {
         }
         self.status.set(t!("status-pasted", width = w, height = h));
         self.reset_pending();
+    }
+
+    /// Pastes layers copied: centered as an image is (Paste), or where they
+    /// were (Paste in Place).
+    fn paste_layers(&mut self, clip: &crate::document::LayerClip, mode: PasteMode) {
+        if self.crop_box_pending() {
+            let clip = clip.clone();
+            self.crop_first(move |app| app.paste_layers(&clip, mode));
+            return;
+        }
+        self.commit_pending();
+        let shift = match (mode, clip.bounds()) {
+            (PasteMode::Centered, Some(b)) => self
+                .paste_center()
+                .or_else(|| {
+                    let c = self.doc.as_ref()?.full_rect();
+                    Some((c.x as f32 + c.w as f32 / 2.0, c.y as f32 + c.h as f32 / 2.0))
+                })
+                .map_or((0, 0), |(cx, cy)| {
+                    let x = (cx - b.w as f32 / 2.0).round() as i64;
+                    (x - b.x, (cy - b.h as f32 / 2.0).round() as i64 - b.y)
+                }),
+            _ => (0, 0),
+        };
+        let step = match mode {
+            PasteMode::InPlace => t!("files3-menu-paste-in-place"),
+            _ => t!("menu-edit-paste"),
+        };
+        let Some(doc) = &mut self.doc else { return };
+        let top = doc.paste_layers(step, clip, shift);
+        self.layer_set = if top.len() > 1 { top } else { Vec::new() };
+        self.status.set(t!("fix18-clip-status-pasted-layers", count = clip.count()));
+        self.reset_pending();
+        self.refit_artboards();
     }
 
     /// Where Paste centers an image (canvas coordinates): on the

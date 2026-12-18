@@ -50,6 +50,7 @@ mod vectors;
 mod shape_copies;
 mod traced;
 pub use traced::{TracedLayer, traced_bytes, traced_layers};
+pub use clipboard::LayerClip;
 pub use crop::{CropOrder, MAX_RESOLUTION, WholeChange, WholeDone};
 pub use artboards::{
     ARTBOARD_GAP, Artboard, ArtboardBackground, ArtboardExport, ArtboardFiles, Side,
