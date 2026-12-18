@@ -378,7 +378,7 @@ fn line_join(join: Join, radius: f64) -> LineJoin<f64> {
 /// beveled points and the tip.
 fn miter_tips(points: &[P], closed: bool, r: f64, limit: f64, side: f64, out: &mut Areas) {
     let n = points.len();
-    if n < 3 || !(r > 0.0) {
+    if n < 3 || r.is_nan() || r <= 0.0 {
         return;
     }
     let unit = |a: P, b: P| {

@@ -1989,7 +1989,7 @@ mod tests {
         };
         let task = (Some(Dialog::Repeat(mirror)), false);
         let made = make(&sources, task, doc.shape_limit(), u64::MAX, &Job::default());
-        let copy = &made.ok().expect("a copy").items[0].shape;
+        let copy = &made.expect("a copy").items[0].shape;
         // 40 000 px of outline, 40 000 anchors: about 2.4 MB more than the
         // 200 × 200 px coverage.
         assert!(edge_bytes(copy) >= 40_000 * 32 && path_bytes(copy) >= 40_000 * 28);
