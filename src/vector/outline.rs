@@ -541,7 +541,6 @@ fn offset_local(
         // shrunk, they stay apart; grown, they are merged again.
         let style = OutlineStyle::new(d).line_join(lj.clone());
         let mut sets = Vec::with_capacity(parts.len());
-        let mut grown_tips = Vec::new();
         for (k, shape) in parts.into_iter().enumerate() {
             if k % 64 == 0 {
                 go_on(stop)?;
@@ -550,17 +549,19 @@ fn offset_local(
             if mitered {
                 contour_tips(&shape, d, limit, &mut tips);
             }
-            let mut set = Set::of(vec![shape].outline(&style));
-            if d < 0.0 && !tips.is_empty() {
+            let mut grown = vec![shape].outline(&style);
+            let set = if tips.is_empty() {
+                Set::of(grown)
+            } else if d < 0.0 {
                 // Shrunk: the tips are where the beveled corners went too
                 // far in.
-                set = set.minus(&Set::of(tips));
+                Set::of(grown).minus(&Set::of(tips))
             } else {
-                grown_tips.extend(tips);
-            }
+                grown.extend(tips);
+                Set::of(union(grown))
+            };
             sets.push(set);
         }
-        sets.extend(tip_sets(grown_tips));
         parts = if offset < 0.0 {
             sets.into_iter().flat_map(|s| s.shapes).collect()
         } else {
@@ -755,6 +756,117 @@ fn stroke_area_within(path: &Path, style: &StrokeStyle, stop: &AtomicBool) -> Re
     sets.extend(strokes(lines, &style, false, stop)?);
     sets.extend(tip_sets(tips));
     Ok(merged(sets, stop)?.shapes)
+}
+
+/// Memory the overlays take for each component of an outline (bytes,
+/// measured).
+const COMPONENT_BYTES: f64 = 1024.0;
+/// And for each of its points (bytes, measured).
+const POINT_BYTES: f64 = 100.0;
+/// And for each point, by how many are within reach of it, to the power
+/// 1.5 (bytes, measured): the denser the outline for the offset or the
+/// width, the more its offset segments cross each other.
+const NEAR_BYTES: f64 = 15.0;
+/// Memory each point of a stroke's dashes takes (bytes, measured).
+const DASH_POINT_BYTES: f64 = 256.0;
+/// Most memory a point takes, however dense the outline (bytes, measured).
+const DENSE_POINT_BYTES: f64 = 16_384.0;
+
+/// About how many points each component of `path` takes in the overlays
+/// (flattened as [`polyline`] does, then simplified as [`polylines`]
+/// does, `coarse` past [`HEAVY_POINTS`]), with its length (px, along its
+/// chords, at most around its box: a jagged outline is as dense as it
+/// looks).
+fn flat_points(path: &Path, coarse: f64) -> Vec<(f64, f64)> {
+    let mut parts: Vec<(f64, f64)> = path
+        .subpaths
+        .iter()
+        .filter(|s| s.anchors.len() >= 2)
+        .map(|s| {
+            let (mut points, mut length) = (0.0f64, 0.0f64);
+            let around = s.bounds().map_or(0.0, |b| 2.0 * f64::from(b.width() + b.height()));
+            for [p0, c1, c2, p3] in s.segments() {
+                let chord = f64::from(p0.dist(p3));
+                if !chord.is_finite() {
+                    continue;
+                }
+                length += chord;
+                let dd = f64::from((p0 - c1 * 2.0 + c2).len().max((c1 - c2 * 2.0 + p3).len()));
+                points += if c1 == p0 && c2 == p3 {
+                    1.0
+                } else {
+                    (0.75 * dd / f64::from(FLATTEN)).sqrt().clamp(1.0, 1000.0)
+                };
+            }
+            (points, if around.is_finite() { length.min(around) } else { length })
+        })
+        .collect();
+    let total: f64 = parts.iter().map(|p| p.0).sum();
+    // Simplified: steps √(eps / FLATTEN) longer; a component keeps three.
+    let eps = if total * (f64::from(FLATTEN) / SIMPLIFY).sqrt() > HEAVY_POINTS as f64 {
+        coarse.clamp(SIMPLIFY, SIMPLIFY_MAX)
+    } else {
+        SIMPLIFY
+    };
+    let mut k = (f64::from(FLATTEN) / eps).sqrt();
+    let kept = total * k;
+    if kept > MAX_POINTS as f64 {
+        k *= (MAX_POINTS as f64 / kept).max((f64::from(FLATTEN) / SIMPLIFY_MAX).sqrt() / k);
+    }
+    for p in &mut parts {
+        p.0 = (p.0 * k).max(3.0);
+    }
+    parts
+}
+
+/// The memory (bytes, about) the overlays take for outlines of `path`
+/// reaching `reach` px across (see [`flat_points`]): each point, and the
+/// points of the same component within that reach of each (geom M3:
+/// counting anchors alone was 5-9 times too little on dense outlines).
+fn overlay_bytes(path: &Path, reach: f64, coarse: f64) -> f64 {
+    flat_points(path, coarse)
+        .into_iter()
+        .map(|(n, length)| {
+            let near = (reach * n / length.max(1e-3)).clamp(1.0, n);
+            COMPONENT_BYTES + n * (POINT_BYTES + NEAR_BYTES * near.powf(1.5)).min(DENSE_POINT_BYTES)
+        })
+        .sum()
+}
+
+/// About the memory Offset Path takes for `path` by `offset` (bytes).
+pub fn offset_bytes(path: &Path, offset: f32) -> u64 {
+    let d = f64::from(offset.abs());
+    overlay_bytes(path, 2.0 * d, d / 50.0) as u64
+}
+
+/// About the memory Outline Stroke takes for `shape` (bytes): its
+/// outlines, its dashes and caps, its area when the stroke is inside or
+/// outside.
+pub fn stroke_bytes(shape: &Shape) -> u64 {
+    if !shape.stroke.drawn() {
+        return 0;
+    }
+    let style = shape.stroke.style();
+    let width = f64::from(style.width.max(0.0));
+    // Both sides of each outline, each segment stroked on its own then
+    // merged (measured: four times an outline).
+    let eps = stroke_eps(&style);
+    let mut bytes = 4.0 * overlay_bytes(&shape.path, width, eps);
+    if shape.stroke.align != Align::Center {
+        bytes += overlay_bytes(&shape.path, 0.0, eps);
+    }
+    if let Some([d, g]) = style.dash.map(|d| d.map(f64::from))
+        && d + g > 0.01
+    {
+        let length: f64 = flat_points(&shape.path, eps).iter().map(|p| p.1).sum();
+        let caps = match style.cap {
+            Cap::Round => (std::f64::consts::PI / round_step(width / 2.0)).ceil() + 1.0,
+            _ => 2.0,
+        };
+        let dashes = (length / (d + g)).min(MAX_DASHES);
+        bytes += dashes * 2.0 * (2.0 + caps) * DASH_POINT_BYTES;
+    }
+    bytes as u64
 }
 
 /// Outline Stroke: the stroke of `shape` as drawn (inside, centered on or
@@ -1742,5 +1854,48 @@ mod tests {
             assert!(o.subpaths.iter().all(|s| s.closed && s.anchors.len() >= 3), "{d}");
         }
         assert_eq!(offset_path(&p, -1.4, Join::Miter, 4.0).subpaths.len(), 1000);
+    }
+
+    #[test]
+    fn the_memory_of_dense_outlines_is_planned() {
+        // geom M3: planned by anchors (97 MB), a jagged 50k-anchor outline
+        // took 447-1040 MB offset, 878 MB outlined (4 px).
+        let n = 50_000;
+        let mut r = rng(12345);
+        let jagged: Vec<Anchor> = (0..n)
+            .map(|i| {
+                let a = i as f32 / n as f32 * std::f32::consts::TAU;
+                let rad = 800.0 + 40.0 * (a * 37.0).sin() + r() * 4.0 - 2.0;
+                let p = pt(1000.0 + a.cos() * rad, 1000.0 + a.sin() * rad);
+                Anchor::smooth(p, p + pt(-a.sin(), a.cos()) * 0.3)
+            })
+            .collect();
+        let path = Path {
+            subpaths: vec![SubPath::new(jagged, true)],
+        };
+        const MB: u64 = 1 << 20;
+        for (d, peak) in [(10.0, 513), (-10.0, 447), (4.0, 1040), (0.5, 216)] {
+            let planned = offset_bytes(&path, d);
+            assert!(planned >= peak * MB, "{d}: {} MB", planned / MB);
+        }
+        let stroked = |path: Path, width: f32| Shape {
+            path,
+            fill: Paint::None,
+            stroke: ShapeStroke {
+                paint: Paint::Color([0, 0, 0]),
+                width,
+                ..Default::default()
+            },
+            live: None,
+        };
+        assert!(stroke_bytes(&stroked(path.clone(), 4.0)) >= 878 * MB);
+        assert!(stroke_bytes(&stroked(path, 1.0)) >= 521 * MB);
+        // Many small parts (110 000 squares: 111-305 MB) stay near what
+        // they take, so that they are computed side by side.
+        let many = squares(110_000, 3.0);
+        for d in [10.0, 0.5] {
+            let planned = offset_bytes(&many, d) / MB;
+            assert!((111..=600).contains(&planned), "{d}: {planned} MB");
+        }
     }
 }
