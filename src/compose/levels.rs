@@ -350,16 +350,28 @@ impl LevelCache {
 
     /// The blocks of a reduced image to redo, when a hint covers the change
     /// of a source that kept its place and size (pixels and masks only: the
-    /// styles spread).
+    /// styles spread), or whose pixels grew around it by whole blocks (see
+    /// [`Redo::Grown`]).
     fn partial(
         &self,
         key: SourceKey,
         version: u64,
         at: (i64, i64),
         size: (u32, u32),
-    ) -> Option<[u32; 4]> {
+    ) -> Option<Redo> {
         let e = self.entries.get(&key)?;
-        if key.slot > 1 || e.at != at || e.size != size {
+        if key.slot > 1 {
+            return None;
+        }
+        let b = self.block();
+        let bi = i64::from(b);
+        let grown = e.at != at || e.size != size;
+        let (dx, dy) = (e.at.0 - at.0, e.at.1 - at.1);
+        let inside = dx >= 0
+            && dy >= 0
+            && dx + i64::from(e.size.0) <= i64::from(size.0)
+            && dy + i64::from(e.size.1) <= i64::from(size.1);
+        if grown && (key.slot != 0 || !inside || dx % bi != 0 || dy % bi != 0) {
             return None;
         }
         // The hints from the version reduced to the one asked for.
@@ -381,16 +393,40 @@ impl LevelCache {
             w: size.0,
             h: size.1,
         };
-        let b = self.block();
         let (lw, lh) = (size.0.div_ceil(b), size.1.div_ceil(b));
-        let Some(r) = crate::document::intersect(r, own) else {
-            return Some([0, 0, 0, 0]);
-        };
-        let (x, y) = ((r.x - at.0) as u32, (r.y - at.1) as u32);
-        let (x0, y0) = ((x / b).min(lw), (y / b).min(lh));
-        let (x1, y1) = ((x + r.w).div_ceil(b).min(lw), (y + r.h).div_ceil(b).min(lh));
-        Some([x0, y0, x1 - x0, y1 - y0])
+        let mut areas = Vec::new();
+        if let Some(r) = crate::document::intersect(r, own) {
+            let (x, y) = ((r.x - at.0) as u32, (r.y - at.1) as u32);
+            let (x0, y0) = ((x / b).min(lw), (y / b).min(lh));
+            let (x1, y1) = ((x + r.w).div_ceil(b).min(lw), (y + r.h).div_ceil(b).min(lh));
+            areas.push([x0, y0, x1 - x0, y1 - y0]);
+        }
+        if !grown {
+            return Some(Redo::Area(areas.pop().unwrap_or([0; 4])));
+        }
+        // Its last column and row of blocks, if partial, now hold more
+        // pixels (transparent).
+        let by = ((dx / bi) as u32, (dy / bi) as u32);
+        let (ow, oh) = (e.size.0.div_ceil(b), e.size.1.div_ceil(b));
+        if e.size.0 % b != 0 && oh > 0 {
+            areas.push([by.0 + ow - 1, by.1, 1, oh]);
+        }
+        if e.size.1 % b != 0 && ow > 0 {
+            areas.push([by.0, by.1 + oh - 1, ow, 1]);
+        }
+        Some(Redo::Grown { by, areas })
     }
+}
+
+/// How a reduced image is brought up to date (see [`LevelCache::partial`]).
+enum Redo {
+    /// Blocks `[x, y, w, h]` of it.
+    Area([u32; 4]),
+    /// Its source grew around it, by whole blocks, the new pixels
+    /// transparent but where hints say (a layer painted, see
+    /// `Document::grow_to_paint`): it moves `by` blocks into a new one,
+    /// where the blocks of `areas` are made again.
+    Grown { by: (u32, u32), areas: Vec<[u32; 4]> },
 }
 
 impl Sources for LevelCache {
@@ -427,7 +463,7 @@ impl Sources for LevelCache {
         let partial = self.partial(key, version, at, size);
         let reduced = match (partial, self.entries.remove(&key)) {
             (
-                Some(area),
+                Some(Redo::Area(area)),
                 Some(Entry {
                     image: Reduced::Rgba(mut cached),
                     ..
@@ -435,6 +471,20 @@ impl Sources for LevelCache {
             ) => {
                 reduce_rgba_into(Arc::make_mut(&mut cached), image, b, area);
                 cached
+            }
+            (
+                Some(Redo::Grown { by, areas }),
+                Some(Entry {
+                    image: Reduced::Rgba(cached),
+                    ..
+                }),
+            ) => {
+                let fits = (size.0.div_ceil(b), size.1.div_ceil(b));
+                let mut out = crate::pixel_ops::placed_in(&cached, by, fits);
+                for area in areas {
+                    reduce_rgba_into(&mut out, image, b, area);
+                }
+                Arc::new(out)
             }
             _ => Arc::new(reduce_rgba(image, b)),
         };
@@ -483,7 +533,7 @@ impl Sources for LevelCache {
         let partial = self.partial(key, version, at, size);
         let reduced = match (partial, self.entries.remove(&key)) {
             (
-                Some(area),
+                Some(Redo::Area(area)),
                 Some(Entry {
                     image: Reduced::Gray(mut cached),
                     ..
@@ -681,6 +731,35 @@ fn parallel_rows(rows: Vec<(usize, &mut [u8])>, f: impl Fn(usize, &mut [u8]) + S
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A layer painted grows around its pixels by whole blocks: its
+    /// reduction moves into the new one, made again only where painted and
+    /// in its partial last blocks, the same as made whole.
+    #[test]
+    fn a_reduction_follows_its_source_growing() {
+        let old = RgbaImage::from_fn(37, 21, |x, y| Rgba([x as u8 * 6, y as u8 * 9, 7, 200]));
+        let mut cache = LevelCache::new(2);
+        let key = SourceKey { layer: 4, slot: 0 };
+        cache.rgba(key, 1, &Arc::new(old.clone()), (100, 50));
+        // Grown 8 left, 4 up (whole blocks of 4), to 70 × 40, and painted.
+        let mut grown = crate::pixel_ops::placed_in(&old, (8, 4), (70, 40));
+        for y in 30..36 {
+            for x in 50..60 {
+                grown.put_pixel(x, y, Rgba([255, 0, 0, 255]));
+            }
+        }
+        let rect = crate::document::PixelRect { x: 92 + 50, y: 46 + 30, w: 10, h: 6 };
+        cache.hint(Hint { layer: 4, rect, from: Some([1, 0]), to: [2, 0] });
+        let grown = Arc::new(grown);
+        let made = cache.rgba(key, 2, &grown, (92, 46));
+        assert_eq!(made.at, (23, 11));
+        assert!(*made.image == reduce_rgba(&grown, 4));
+        // Not by whole blocks: made whole again, the same.
+        let mut cache2 = LevelCache::new(2);
+        cache2.rgba(key, 1, &Arc::new(old.clone()), (101, 50));
+        cache2.hint(Hint { layer: 4, rect, from: Some([1, 0]), to: [2, 0] });
+        assert!(*cache2.rgba(key, 2, &grown, (92, 46)).image == reduce_rgba(&grown, 4));
+    }
 
     #[test]
     fn reductions_average_blocks_and_follow_partial_changes() {

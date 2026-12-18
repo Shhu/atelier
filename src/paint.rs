@@ -338,6 +338,48 @@ impl Stroke {
         self.settings.opacity.clamp(0.0, 1.0) * 65535.0
     }
 
+    /// Box (x0, y0, x1, y1, image coordinates) of what extending the
+    /// stroke to (x, y) may paint (see [`Self::add_point`]), or read
+    /// (blur, smudge) near it.
+    pub fn reach(&self, x: f32, y: f32) -> [f32; 4] {
+        let (lx, ly) = self.last.map_or((x, y), |(lx, ly, _)| (lx, ly));
+        let m = self.settings.size.max(1.0) * 0.5 + 4.0;
+        [lx.min(x) - m, ly.min(y) - m, lx.max(x) + m, ly.max(y) + m]
+    }
+
+    /// The image painted grew to `size`, its pixels moved `by` (right,
+    /// down) in it (see `Document::grow_to_paint`): what the stroke keeps
+    /// follows, transparent where it grew; `clip` is the selection over
+    /// the new frame.
+    pub fn grow(&mut self, by: (u32, u32), size: (u32, u32), clip: Option<Clip>) {
+        let (dx, dy) = by;
+        let (ow, oh) = self.base.dimensions();
+        self.base = Arc::new(crate::pixel_ops::placed_in(&self.base, by, size));
+        if self.mode.masked() {
+            let mut mask = vec![0; size.0 as usize * size.1 as usize];
+            let (w, ow) = (size.0 as usize, ow as usize);
+            for (y, line) in self.mask.chunks_exact(ow.max(1)).enumerate().take(oh as usize) {
+                let at = (y + dy as usize) * w + dx as usize;
+                mask[at..at + ow].copy_from_slice(line);
+            }
+            self.mask = mask;
+        }
+        if let Some(source) = &self.source {
+            self.source = Some(crate::pixel_ops::placed_in(source, by, size));
+        }
+        if let Some((_, offset)) = &mut self.clone {
+            (offset.0, offset.1) = (offset.0 - i64::from(dx), offset.1 - i64::from(dy));
+        }
+        let (fx, fy) = (dx as f32, dy as f32);
+        self.last = self.last.map(|(x, y, p)| (x + fx, y + fy, p));
+        self.touched = self.touched.map(|r| DirtyRect {
+            x: r.x + dx,
+            y: r.y + dy,
+            ..r
+        });
+        self.clip = clip;
+    }
+
     /// Extends the stroke to the point (x, y) in image coordinates, at pen
     /// `pressure` (1 without a pen): dabs every `spacing` along the way.
     pub fn add_point(
