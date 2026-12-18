@@ -30,6 +30,12 @@ pub(super) struct Opening {
     job: vector_import::Job<(Result<crate::document::Opened, crate::document::FileError>, Duration)>,
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Writes of a document started (tests).
+    pub(super) static WRITES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// A document being saved off the UI thread: the edits wait for it (it
 /// counts as a modal window).
 pub(super) struct Saving {
@@ -478,6 +484,11 @@ impl AtelierApp {
     /// shown with Cancel while the edits wait ([`Self::saving_window`]).
     /// Whether the file was written, or is being written.
     fn write_to(&mut self, path: &Path) -> bool {
+        // One write at a time: a file already being written isn't written
+        // a second time alongside (it is saved once that one ends).
+        if let Some(s) = &self.saving {
+            return s.path == path;
+        }
         // Photoshop refuses too: the other tab would show a file that is
         // no longer its own, and its Save would overwrite this one.
         if self.tab_of(path).is_some_and(|i| i != self.active_tab) {
@@ -495,6 +506,8 @@ impl AtelierApp {
             false => vector_import::Wait::Moment,
         };
         let format = format_of(path);
+        #[cfg(test)]
+        WRITES.with(|w| w.set(w.get() + 1));
         let work = move |cancel: &AtomicBool, _: &AtomicU32| {
             let started = std::time::Instant::now();
             let saved = write(cancel);
@@ -722,6 +735,12 @@ impl AtelierApp {
             return false;
         };
         self.put_on_clipboard(image, rect, t!("files3-status-copied-merged"))
+    }
+
+    /// The size of what was last copied (pixels or layers), while the
+    /// clipboard may still hold it: File › New proposes it.
+    pub(super) fn copied_size(&self) -> Option<(u32, u32)> {
+        self.last_copy.as_ref().map(|c| c.size)
     }
 
     /// Puts `image`, from `rect` of the canvas, on the clipboard (aside:

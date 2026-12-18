@@ -30,12 +30,14 @@ const EDGE: f32 = 7.0;
 const FLOAT_WIDTH: f32 = 282.0;
 /// Height of a tab, in its strip.
 const TAB_HEIGHT: f32 = 22.0;
-/// Least width of a tab that isn't in front: its name cut short, with "…".
-const MIN_TAB: f32 = 44.0;
+/// Least width of a tab that isn't in front: its name cut short, with "…"
+/// (a few letters still show: "Calq…", "Couc…", not "Cal…", "Cou…").
+const MIN_TAB: f32 = 56.0;
 /// Between two tabs.
 const TAB_GAP: f32 = 2.0;
-/// The button that lists the tabs that don't fit.
-const MORE: f32 = 20.0;
+/// The button that lists the tabs that don't fit: as wide as the kit's
+/// icon buttons.
+const MORE: f32 = ui_kit::ICON_BUTTON;
 /// Corners of a tab: the kit's.
 const TAB_RADIUS: f32 = 5.0;
 
@@ -49,8 +51,17 @@ pub(super) fn panel_body(
 ) {
     if let Some(h) = height {
         ui.ctx().data_mut(|d| d.insert_temp(wanted_id(panel), h));
+        return body(ui);
     }
+    // As high as its content: how high that is, for the column.
+    let top = ui.min_rect().top();
     body(ui);
+    let used = ui.min_rect().bottom() - top;
+    ui.ctx().data_mut(|d| d.insert_temp(content_id(panel), used));
+}
+
+fn content_id(panel: Panel) -> Id {
+    Id::new(("dock-content", panel.key()))
 }
 
 fn wanted_id(panel: Panel) -> Id {
@@ -351,8 +362,8 @@ fn tab_strip(
     edges.push((x - TAB_GAP, after));
     if more {
         let button = Rect::from_min_size(
-            pos2(x, strip.center().y - TAB_HEIGHT / 2.0),
-            vec2(MORE, TAB_HEIGHT),
+            pos2(x, strip.center().y - MORE / 2.0),
+            vec2(MORE, MORE),
         );
         x += MORE + TAB_GAP;
         let response = ui
@@ -444,6 +455,9 @@ pub(super) struct Need {
     pub natural: Option<f32>,
     pub kept: f32,
     pub min: f32,
+    /// A panel of a fixed height (Navigator, Histogram, Info): rather than
+    /// cut through, down to its strip.
+    pub rigid: bool,
 }
 
 /// The groups' places in the column `full`, `gap` apart: collapsed ones
@@ -484,25 +498,47 @@ pub(super) fn column_layout(full: Rect, needs: &[Need], gap: f32) -> Vec<Rect> {
         // What is left goes to the first.
         h[first] += room - sized;
     }
-    // Too high: down to their least heights, then to their strips.
-    for floor in [|g: &Need| g.kept, |g: &Need| g.min, |_: &Need| STRIP] {
+    // Too high: down to what they keep, then to their least heights (a
+    // panel of a fixed height keeps it: rather than cut through, it shows
+    // only its strip, the lowest first), then to their strips.
+    let shrink = |h: &mut Vec<f32>, floor: &dyn Fn(&Need) -> f32| {
         let over = h.iter().sum::<f32>() - room;
         if over <= 0.0 {
-            break;
+            return;
         }
-        let spare: f32 = open
-            .iter()
-            .map(|&i| (h[i] - floor(&needs[i])).max(0.0))
-            .sum();
+        let spare: f32 = open.iter().map(|&i| (h[i] - floor(&needs[i])).max(0.0)).sum();
         if spare <= 0.0 {
-            continue;
+            return;
         }
         let k = (over / spare).min(1.0);
         for &i in &open {
             let s = (h[i] - floor(&needs[i])).max(0.0);
             h[i] -= s * k;
         }
+    };
+    shrink(&mut h, &|g| g.kept);
+    shrink(&mut h, &|g| if g.rigid { g.kept } else { g.min });
+    while h.iter().sum::<f32>() - room > 0.5 {
+        let Some(i) = open.iter().rev().copied().find(|&i| needs[i].rigid && h[i] > STRIP + 0.5) else {
+            break;
+        };
+        h[i] = STRIP;
+        // Room left over: back to the others shrunk, up to what they keep.
+        let mut free = room - h.iter().sum::<f32>();
+        for &j in &open {
+            if free > 0.0 && !needs[j].rigid && h[j] < needs[j].kept {
+                let add = (needs[j].kept - h[j]).min(free);
+                h[j] += add;
+                free -= add;
+            }
+        }
+        if free > 0.0
+            && let Some(j) = open.iter().copied().find(|&j| !needs[j].rigid)
+        {
+            h[j] += free;
+        }
     }
+    shrink(&mut h, &|_| STRIP);
     let mut y = full.top();
     h.iter()
         .map(|&h| {
@@ -511,6 +547,26 @@ pub(super) fn column_layout(full: Rect, needs: &[Need], gap: f32) -> Vec<Rect> {
             r
         })
         .collect()
+}
+
+/// Group `from` of the column gives `room` of its height to its nearest
+/// expanded neighbor (below, else above); the groups between move.
+fn give_room(rects: &mut [Rect], groups: &[Group], from: usize, room: f32, gap: f32) {
+    if room <= 0.5 {
+        return;
+    }
+    let open = |&j: &usize| !groups[j].collapsed;
+    let Some(to) = (from + 1..groups.len()).find(open).or_else(|| (0..from).rev().find(open)) else {
+        return;
+    };
+    let mut heights: Vec<f32> = rects.iter().map(Rect::height).collect();
+    heights[from] -= room;
+    heights[to] += room;
+    let mut y = rects[0].top();
+    for (r, h) in rects.iter_mut().zip(heights) {
+        *r = Rect::from_x_y_ranges(r.x_range(), y..=y + h);
+        y += h + gap;
+    }
 }
 
 impl AtelierApp {
@@ -624,20 +680,46 @@ impl AtelierApp {
                             };
                             (Some(natural), kept)
                         }
-                        None => (None, min),
+                        // As high as their content (Channels, Paths), once
+                        // drawn: the room they leave goes to the others.
+                        None => match self.ctx.data(|d| d.get_temp::<f32>(content_id(p))) {
+                            Some(body) => {
+                                let natural = STRIP + body + 2.0 * COLUMN_PAD;
+                                let kept = match p {
+                                    Panel::Paths => natural / 2.0,
+                                    _ => natural,
+                                };
+                                (Some(natural), kept)
+                            }
+                            None => (None, min),
+                        },
                     },
                     _ => (None, min),
                 };
+                let rigid = image
+                    && natural.is_some()
+                    && matches!(g.front(), Some(Panel::Navigator | Panel::Histogram | Panel::Info));
                 Need {
                     collapsed: g.collapsed,
                     share: g.share,
                     natural,
                     kept: kept.max(min),
                     min,
+                    rigid,
                 }
             })
             .collect();
-        let rects = column_layout(full, &needs, BLOCK_GAP);
+        let mut rects = column_layout(full, &needs, BLOCK_GAP);
+        // The Properties end at the end of one of their sections, whatever
+        // is in front below them: no control cut through, no heading alone.
+        if let Some(i) = groups
+            .iter()
+            .position(|g| !g.collapsed && g.front() == Some(Panel::Properties))
+        {
+            let height = rects[i].height();
+            let fitted = self.properties_fit(ui, height);
+            give_room(&mut rects, &groups, i, height - fitted, BLOCK_GAP);
+        }
         let dragged = self.workspace.dock_ui.drag.map(|d| d.what);
         let mut asks = Vec::new();
         let mut zones = Vec::new();
@@ -1196,6 +1278,7 @@ mod tests {
             natural,
             kept: min,
             min,
+            rigid: false,
         }
     }
 
@@ -1270,6 +1353,28 @@ mod tests {
     }
 
     #[test]
+    fn a_panel_of_a_fixed_height_shows_its_strip_rather_than_cut() {
+        let full = Rect::from_min_size(Pos2::ZERO, vec2(300.0, 500.0));
+        let fixed = |h: f32| Need {
+            collapsed: false,
+            share: None,
+            natural: Some(h),
+            kept: h,
+            min: 88.0,
+            rigid: true,
+        };
+        let needs = [need(false, None, None, 90.0), fixed(200.0), fixed(200.0), fixed(150.0)];
+        let r = column_layout(full, &needs, 6.0);
+        for (k, n) in needs.iter().enumerate().skip(1) {
+            let h = r[k].height();
+            assert!((h - STRIP).abs() < 0.01 || h >= n.kept - 0.01, "{k}: {r:?}");
+        }
+        // The lowest give way first.
+        assert!(r[1].height() >= 200.0 - 0.01, "{r:?}");
+        assert!(r[3].bottom() <= 500.01, "{r:?}");
+    }
+
+    #[test]
     fn the_properties_keep_up_to_the_end_of_a_section() {
         let ends = [80.0, 175.0, 400.0];
         assert_eq!(right_panel::properties_keep(&ends, 90.0, 220.0), 175.0);
@@ -1287,6 +1392,7 @@ mod tests {
             natural: Some(h),
             kept: h,
             min: 88.0,
+            rigid: true,
         };
         let layers = Need {
             collapsed: false,
@@ -1294,6 +1400,7 @@ mod tests {
             natural: Some(600.0),
             kept: 270.0,
             min: 140.0,
+            rigid: false,
         };
         let r = column_layout(
             full,

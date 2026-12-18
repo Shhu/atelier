@@ -526,7 +526,7 @@ fn export_settings(
             }
         };
         let width = ui.available_width();
-        ui_kit::combo(
+        let combo = ui_kit::combo(
             ui,
             "export_metadata",
             None,
@@ -538,6 +538,9 @@ fn export_settings(
                 }
             },
         );
+        // Named for screen readers by its section's title.
+        let name = t!("actions-export-metadata");
+        ui_kit::name_control(ui, combo.response.id, &name, &label(copyright));
         if copyright {
             let id = egui::Id::new("export_copyright");
             ui_kit::text_field(ui, &t!("actions-copyright"), &mut d.copyright, id);
@@ -570,11 +573,13 @@ fn export_settings(
 fn image_settings(ui: &mut egui::Ui, o: &mut ExportOptions, canvas: (u32, u32), width: f32) {
     block(ui, |ui| {
         ui_kit::section(ui, &t!("actions-export-file-settings"));
-        ui_kit::combo(ui, "export_format", None, o.format.name(), width, |ui| {
+        let combo = ui_kit::combo(ui, "export_format", None, o.format.name(), width, |ui| {
             for format in FORMATS {
                 ui.selectable_value(&mut o.format, format, format.name());
             }
         });
+        let name = t!("file-export-format");
+        ui_kit::name_control(ui, combo.response.id, &name, o.format.name());
     });
     match o.format {
         ExportFormat::Jpeg => {

@@ -623,6 +623,9 @@ pub(super) fn gradient_field(ui: &mut egui::Ui, gradient: &mut Gradient) {
     };
     ui.painter()
         .rect_stroke(bar, 4.0, UiStroke::new(1.0, line), StrokeKind::Inside);
+    // A Tab stop: Space or Enter opens the editor.
+    ui_kit::tab_button(ui, &response);
+    ui_kit::focus_ring(ui, &response, 4.0);
     let tip = t!("xchg-gradient-edit-tip");
     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &tip));
     if response.on_hover_text(tip).clicked() {

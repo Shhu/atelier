@@ -803,6 +803,13 @@ impl AtelierApp {
             return;
         }
         self.confirm = None;
+        // A save already under way (Save, then the window closed): the
+        // close goes on once it is written, rather than writing the file a
+        // second time alongside or quitting while it is written.
+        if let Some(saving) = &mut self.saving {
+            saving.then = Some(pending);
+            return;
+        }
         if out.ok {
             self.save();
             // A linked file asking first: the close waits for its answer.
@@ -1304,6 +1311,34 @@ pub(super) struct DialogOutcome {
     pub moved: bool,
     /// Where it was shown.
     pub rect: Option<Rect>,
+    /// The first frame it shows (it was not shown at the last one).
+    pub opened: bool,
+}
+
+/// Settings a dialog changes as they are typed in, and keeps for its next
+/// opening: as they were when it opened, put back on Cancel (or Esc, or its
+/// close button), so that what was typed then is forgotten. `key` names
+/// the dialog.
+pub(super) fn restore_on_cancel<T: Clone + Send + Sync + 'static>(
+    ctx: &egui::Context,
+    key: &str,
+    settings: &mut T,
+    out: &DialogOutcome,
+) {
+    let id = egui::Id::new("settings-when-opened").with(key);
+    ctx.data_mut(|d| {
+        if out.opened {
+            d.insert_temp(id, settings.clone());
+        }
+        if out.cancel
+            && let Some(before) = d.get_temp::<T>(id)
+        {
+            *settings = before;
+        }
+        if out.ok || out.cancel {
+            d.remove::<T>(id);
+        }
+    });
 }
 
 /// Floating dialog: header (title, reset, close; drag it to move the
@@ -1530,7 +1565,11 @@ pub(super) fn floating_dialog(
         } else {
             // A body that scrolls shows it (its last lines aren't just cut).
             ui.spacing_mut().scroll.dormant_handle_opacity = 0.6;
-            let _scrolled = egui::ScrollArea::vertical()
+            // What the body left of its room at the last frame, for the
+            // body to fit itself (see `body_spare`).
+            let spare_id = id.with("body-spare");
+            let spare = ui.data(|d| d.get_temp::<f32>(spare_id));
+            let scrolled = egui::ScrollArea::vertical()
                 .max_height(body_max)
                 .auto_shrink([false, true])
                 .show(ui, |ui| {
@@ -1538,13 +1577,21 @@ pub(super) fn floating_dialog(
                         .inner_margin(body_margin)
                         .show(ui, |ui| {
                             ui.set_width(width - side_margins);
+                            ui.data_mut(|d| match spare {
+                                Some(s) => {
+                                    d.insert_temp(body_spare_id(), s);
+                                }
+                                None => d.remove::<f32>(body_spare_id()),
+                            });
                             body(ui);
+                            ui.data_mut(|d| d.remove::<f32>(body_spare_id()));
                         });
                 });
+            ui.data_mut(|d| d.insert_temp(spare_id, body_max - scrolled.content_size.y));
             // How much of the body is out of sight (scrolls), for tests.
             #[cfg(test)]
             ui.ctx().data_mut(|d| {
-                let hidden = _scrolled.content_size.y - _scrolled.inner_rect.height();
+                let hidden = scrolled.content_size.y - scrolled.inner_rect.height();
                 d.insert_temp(id.with("hidden-body"), hidden);
             });
         }
@@ -1689,6 +1736,7 @@ pub(super) fn floating_dialog(
         header_drag || (from_header && ctx.dragged_id().is_some_and(|d| background.contains(&d)));
     out.rect = Some(rect);
     out.moved = dragged;
+    out.opened = opening;
     if dragged {
         let delta = ctx.input(|i| i.pointer.delta());
         ctx.data_mut(|d| d.insert_temp(offset_id, offset + delta));
@@ -1699,6 +1747,17 @@ pub(super) fn floating_dialog(
         ctx.set_cursor_icon(CursorIcon::Grab);
     }
     out
+}
+
+fn body_spare_id() -> egui::Id {
+    egui::Id::new("dialog-body-spare")
+}
+
+/// While a dialog's body is drawn: the room its body left at the last
+/// frame before having to scroll (negative: how much scrolled out of
+/// sight). `None` out of a dialog.
+pub(super) fn body_spare(ctx: &egui::Context) -> Option<f32> {
+    ctx.data(|d| d.get_temp::<f32>(body_spare_id()))
 }
 
 /// Height of a dialog's body before it has to scroll, its margins aside:
@@ -2309,6 +2368,7 @@ fn value_field(
     child.add_space(room);
     child.spacing_mut().interact_size = vec2(value_rect.width() - room, value_rect.height());
     child.spacing_mut().button_padding.x = 0.0;
+    let from = ui_kit::painted(&child);
     let response = child.add(
         ui_kit::bounded_drag(value, range)
             .speed(if decimals > 0 { 0.1 } else { 0.5 })
@@ -2328,6 +2388,9 @@ fn value_field(
                     .ok()
             }),
     );
+    if room > 0.0 {
+        ui_kit::caret_room(&child, from, value_rect);
+    }
     ui_kit::claim_first_field(&child, response.id);
     ui_kit::tab_stop(&child, response.id, response.id);
     if around.clicked() {
@@ -2416,11 +2479,13 @@ fn levels_editor(ui: &mut egui::Ui, ch: &mut LevelsChannel, hist: &[u32; 256], t
     ui.horizontal(|ui| {
         let w = (ui.available_width() - 2.0 * ui.spacing().item_spacing.x) / 3.0;
         let mut black = ch.in_black;
-        let field = ui.add_sized([w, ui_kit::CONTROL_HEIGHT], egui::DragValue::new(&mut black).range(0..=254));
+        let size = vec2(w, ui_kit::CONTROL_HEIGHT);
+        let field = ui_kit::plain_number(ui, size, egui::DragValue::new(&mut black).range(0..=254));
         ui_kit::claim_first_field(ui, field.id);
         named(ui, &field, &t!("ui6-levels-input-black"));
-        let field = ui.add_sized(
-            [w, ui_kit::CONTROL_HEIGHT],
+        let field = ui_kit::plain_number(
+            ui,
+            size,
             ui_kit::bounded_drag(
                 &mut ch.gamma,
                 crate::pixel_ops::MIN_GAMMA..=crate::pixel_ops::MAX_GAMMA,
@@ -2431,7 +2496,7 @@ fn levels_editor(ui: &mut egui::Ui, ch: &mut LevelsChannel, hist: &[u32; 256], t
         );
         named(ui, &field, &t!("ui6-levels-input-gamma"));
         let mut white = ch.in_white;
-        let field = ui.add_sized([w, ui_kit::CONTROL_HEIGHT], egui::DragValue::new(&mut white).range(1..=255));
+        let field = ui_kit::plain_number(ui, size, egui::DragValue::new(&mut white).range(1..=255));
         named(ui, &field, &t!("ui6-levels-input-white"));
         ch.in_black = black.min(white.saturating_sub(1));
         ch.in_white = white.max(ch.in_black.saturating_add(1));
@@ -2451,15 +2516,10 @@ fn levels_editor(ui: &mut egui::Ui, ch: &mut LevelsChannel, hist: &[u32; 256], t
     }
     ui.horizontal(|ui| {
         let w = (ui.available_width() - ui.spacing().item_spacing.x) / 2.0;
-        let field = ui.add_sized(
-            [w, ui_kit::CONTROL_HEIGHT],
-            ui_kit::bounded_drag(&mut ch.out_black, 0..=255),
-        );
+        let size = vec2(w, ui_kit::CONTROL_HEIGHT);
+        let field = ui_kit::plain_number(ui, size, ui_kit::bounded_drag(&mut ch.out_black, 0..=255));
         named(ui, &field, &t!("ui6-levels-output-black"));
-        let field = ui.add_sized(
-            [w, ui_kit::CONTROL_HEIGHT],
-            ui_kit::bounded_drag(&mut ch.out_white, 0..=255),
-        );
+        let field = ui_kit::plain_number(ui, size, ui_kit::bounded_drag(&mut ch.out_white, 0..=255));
         named(ui, &field, &t!("ui6-levels-output-white"));
     });
 }
@@ -2587,7 +2647,20 @@ pub(super) fn curves_editor(
     use ui_kit::color;
     const GRAB: f32 = 8.0;
     let size = ui.available_width();
-    let (rect, response) = ui.allocate_exact_size(vec2(size, size), Sense::click_and_drag());
+    // In a dialog too low for all of it (1280 × 720), the graph gives up
+    // some height rather than its hint going out of sight.
+    let shrink_id = egui::Id::new("curves-graph-shrink");
+    let shrink = match body_spare(ui.ctx()) {
+        Some(spare) => {
+            let was = ui.data(|d| d.get_temp::<f32>(shrink_id)).unwrap_or(0.0);
+            let shrink = (was - spare).clamp(0.0, size * 0.3);
+            ui.data_mut(|d| d.insert_temp(shrink_id, shrink));
+            shrink
+        }
+        None => 0.0,
+    };
+    let (rect, response) =
+        ui.allocate_exact_size(vec2(size, size - shrink), Sense::click_and_drag());
     let to_screen = |[x, y]: [f32; 2]| {
         pos2(
             rect.left() + x / 255.0 * rect.width(),
@@ -2782,7 +2855,9 @@ pub(super) fn curves_editor(
         };
         let [mut x, mut y] = curve.points()[i];
         ui_kit::field_label(ui, &t!("dialog-curves-input"));
-        let field = ui.add(
+        let field = ui_kit::plain_number(
+            ui,
+            vec2(48.0, ui_kit::CONTROL_HEIGHT),
             egui::DragValue::new(&mut x)
                 .range(0.0..=255.0)
                 .fixed_decimals(0),
@@ -2790,7 +2865,9 @@ pub(super) fn curves_editor(
         ui_kit::tab_stop(ui, field.id, field.id);
         ui.add_space(8.0);
         ui_kit::field_label(ui, &t!("dialog-curves-output"));
-        let field = ui.add(
+        let field = ui_kit::plain_number(
+            ui,
+            vec2(48.0, ui_kit::CONTROL_HEIGHT),
             egui::DragValue::new(&mut y)
                 .range(0.0..=255.0)
                 .fixed_decimals(0),

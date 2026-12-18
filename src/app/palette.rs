@@ -200,8 +200,9 @@ impl AtelierApp {
     }
 
     /// Entries only the palette lists: Layer Mask, which adds one (the
-    /// Layers panel's button), and the other half of Hide / Show Layers, greyed, so that
-    /// "show layers" doesn't land on Hide Layers.
+    /// Layers panel's button), the other half of Hide / Show Layers, greyed, so that
+    /// "show layers" doesn't land on Hide Layers, and Stamp Visible (a
+    /// shortcut only).
     fn palette_only(&self) -> Vec<Entry> {
         let Some(doc) = &self.doc else {
             return Vec::new();
@@ -233,6 +234,11 @@ impl AtelierApp {
                 Action::AddMask(mask),
             ),
             entry(other, false, Action::ToggleVisibility),
+            // Out of the Layer menu, its shortcut still listed.
+            Entry {
+                shortcut: Some(keys::shortcut(&self.ctx, &super::SHORTCUT_STAMP_VISIBLE)),
+                ..entry(t!("input6-menu-stamp-visible"), true, Action::StampVisible)
+            },
         ]
     }
 
@@ -1079,6 +1085,15 @@ fn highlight(label: &str, query: &str) -> Option<Range<usize>> {
     })
 }
 
+/// A greyed entry's text: on the highlighted row, one shade lighter, still
+/// readable on its background (4.5:1).
+pub(super) fn greyed(active: bool) -> egui::Color32 {
+    match active {
+        true => ui_kit::color::LABEL,
+        false => ui_kit::color::DISABLED,
+    }
+}
+
 /// One result row: label with the match highlighted, menu path, shortcut.
 fn palette_row(ui: &mut egui::Ui, entry: &Entry, query: &str, active: bool) -> egui::Response {
     use ui_kit::color;
@@ -1110,7 +1125,7 @@ fn palette_row(ui: &mut egui::Ui, entry: &Entry, query: &str, active: bool) -> e
     let text = if entry.enabled {
         color::TEXT
     } else {
-        color::DISABLED
+        greyed(active)
     };
     let format = |font_id, color| TextFormat {
         font_id,
@@ -1526,6 +1541,14 @@ mod tests {
         h.state_mut().palette.open = false;
         h.run_steps(1);
         row
+    }
+
+    /// Stamp Visible, a shortcut out of the Layer menu, is still found.
+    #[test]
+    fn stamp_visible_is_found_out_of_the_menus() {
+        let mut h = app(true, Lang::En);
+        let row = highlighted(&mut h, "stamp vis");
+        assert!(row.2 && matches!(row.1, Action::StampVisible), "{row:?}");
     }
 
     /// The row Enter runs after typing: an available one matching as well

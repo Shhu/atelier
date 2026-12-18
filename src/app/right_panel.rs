@@ -130,6 +130,27 @@ impl AtelierApp {
         }
     }
 
+    /// The height of the Properties' group, `height` at most (its tab
+    /// strip included): as high when they show whole, else down to the end
+    /// of the last section that shows whole, so that no control is cut
+    /// through and no heading shows without its section (none: the strip).
+    pub(super) fn properties_fit(&self, ui: &Ui, height: f32) -> f32 {
+        let Some(natural) = ui.data(|d| d.get_temp::<f32>(Id::new(PROPERTIES_NATURAL))) else {
+            return height;
+        };
+        if height >= natural + HEADING_HEIGHT - 0.5 {
+            return height;
+        }
+        ui.data(|d| d.get_temp::<Vec<f32>>(Id::new(PROPERTIES_ENDS)))
+            .unwrap_or_default()
+            .into_iter()
+            .map(|e| e + HEADING_HEIGHT)
+            .filter(|&e| e <= height + 0.5)
+            .reduce(f32::max)
+            .unwrap_or(HEADING_HEIGHT)
+            .min(height)
+    }
+
     /// Least height of the Properties panel in the column, its tab strip
     /// included.
     pub(super) fn properties_min() -> f32 {
@@ -1067,10 +1088,32 @@ impl AtelierApp {
                                 pos2(text.left() - 4.0, rect.top() + 1.0),
                                 pos2(text.right().max(text.left() + 40.0), rect.bottom() - 1.0),
                             );
+                            // Tab: kept, and the name of the layer below
+                            // edited next (Shift+Tab: above), like Photoshop.
+                            let tab = ui
+                                .memory(|m| m.has_focus(Id::new("layer_rename")))
+                                .then(|| {
+                                    ui.input(|i| {
+                                        i.events.iter().find_map(|e| match e {
+                                            egui::Event::Key { key: Key::Tab, pressed: true, modifiers, .. } => {
+                                                Some(modifiers.shift)
+                                            }
+                                            _ => None,
+                                        })
+                                    })
+                                })
+                                .flatten();
                             match rename_field(ui, field, edit) {
                                 Some(true) => renamed = Some((layer.id, edit.text.clone())),
                                 Some(false) => renamed = Some((layer.id, layer.name.clone())),
                                 None => {}
+                            }
+                            if let Some(back) = tab {
+                                renamed = Some((layer.id, edit.text.clone()));
+                                let next = if back { k.checked_sub(1) } else { Some(k + 1) };
+                                if let Some(&n) = next.and_then(|n| shown.get(n)) {
+                                    rename = Some((doc.layers[n].id, doc.layers[n].name.clone()));
+                                }
                             }
                         } else {
                             text_painter.galley(pos2(text.left(), name_y), name_galley, name_color);
@@ -1357,7 +1400,21 @@ impl AtelierApp {
     }
 
     /// The layer `id` named `name` (its name edited in its row): one step.
+    /// A layer's name being typed in its row is kept now, its field left
+    /// (a file command, or the window's close, deals with the document as
+    /// it is shown).
+    pub(super) fn commit_layer_rename(&mut self, ctx: &egui::Context) {
+        if let Some(edit) = self.layer_rename.take() {
+            ctx.memory_mut(|m| m.surrender_focus(Id::new("layer_rename")));
+            self.rename_layer(edit.id, edit.text);
+        }
+    }
+
     pub(super) fn rename_layer(&mut self, id: u64, name: String) {
+        // An emptied name keeps the old one.
+        if name.trim().is_empty() {
+            return;
+        }
         let same = |app: &Self| {
             app.doc.as_ref().is_none_or(|d| {
                 d.layers.iter().find(|l| l.id == id).is_none_or(|l| l.name == name)
@@ -1603,10 +1660,13 @@ pub(super) struct LayerRename {
 /// is done (Enter, or a click elsewhere), `Some(false)` given up (Esc).
 fn rename_field(ui: &mut Ui, rect: Rect, edit: &mut LayerRename) -> Option<bool> {
     let id = Id::new("layer_rename");
+    // The kit's focused field: an accent border, as in the dialogs.
+    ui.painter().add(ui_kit::focused_field_frame(rect));
     let mut out = ui
         .scope_builder(UiBuilder::new().max_rect(rect), |ui| {
             egui::TextEdit::singleline(&mut edit.text)
                 .id(id)
+                .frame(egui::Frame::NONE)
                 .font(FontId::proportional(ui_kit::TEXT_SIZE))
                 .margin(Margin::symmetric(3, 2))
                 .desired_width(rect.width())

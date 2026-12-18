@@ -767,6 +767,10 @@ struct TabStops {
     dialogs: Vec<egui::LayerId>,
     /// The last frame's stops, for keys read before the widgets are drawn.
     last: Vec<(egui::LayerId, egui::Id, StopKind)>,
+    /// Stops that come after the others of their window (see [`tab_last`]).
+    late: Vec<egui::Id>,
+    /// Being drawn in [`tab_last`].
+    in_late: bool,
 }
 
 fn tab_stops_id() -> egui::Id {
@@ -781,6 +785,7 @@ fn with_stops<R>(ctx: &egui::Context, f: impl FnOnce(&mut TabStops) -> R) -> R {
             list.pass = pass;
             list.last = std::mem::take(&mut list.stops);
             list.dialogs.clear();
+            list.late.clear();
         }
         f(list)
     })
@@ -791,7 +796,22 @@ fn add_stop(ui: &Ui, id: egui::Id, kind: StopKind) {
         return;
     }
     let layer = ui.layer_id();
-    with_stops(ui.ctx(), |s| s.stops.push((layer, id, kind)));
+    with_stops(ui.ctx(), |s| {
+        s.stops.push((layer, id, kind));
+        if s.in_late {
+            s.late.push(id);
+        }
+    });
+}
+
+/// The stops `add` draws come after the others of their window, whatever
+/// their place (a dialog's preview pane: its zoom buttons after the
+/// settings and the footer, as one column after the other).
+pub fn tab_last<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
+    let was = with_stops(ui.ctx(), |s| std::mem::replace(&mut s.in_late, true));
+    let r = add(ui);
+    with_stops(ui.ctx(), |s| s.in_late = was);
+    r
 }
 
 /// A text field (`target`; `typed_as` while typed in) that Tab and
@@ -937,7 +957,8 @@ pub fn next_tab_stop(
     layer: Option<egui::LayerId>,
     back: bool,
 ) -> Option<(egui::Id, StopKind)> {
-    let (stops, dialogs) = with_stops(ctx, |s| (s.stops.clone(), s.dialogs.clone()));
+    let (stops, dialogs, late) =
+        with_stops(ctx, |s| (s.stops.clone(), s.dialogs.clone(), s.late.clone()));
     let is_from = |(_, t, kind): &(egui::LayerId, egui::Id, StopKind)| {
         Some(*t) == from || matches!(kind, StopKind::Field(typed) if Some(*typed) == from)
     };
@@ -956,6 +977,8 @@ pub fn next_tab_stop(
     });
     mine.dedup_by_key(|s| s.1);
     reading_order(&mut mine);
+    // Stable: each part keeps its reading order.
+    mine.sort_by_key(|s| late.contains(&s.1));
     let n = mine.len();
     if n == 0 {
         return None;
@@ -1177,35 +1200,48 @@ fn combo_keys<R>(
 
 /// The first field drawn in an opening dialog takes the keyboard at once,
 /// rather than the focus walking to it one widget a frame (keys typed
-/// meanwhile would be lost).
+/// meanwhile would be lost). It gets it at the start of the next frame, as
+/// Tab gives it: the field then sees it gained the keyboard and selects its
+/// text, so that typing replaces the value.
 pub fn claim_first_field(ui: &Ui, id: egui::Id) {
-    if ui.is_enabled()
-        && ui.ctx().data_mut(|d| {
-            let wanted = d.remove_temp::<bool>(first_field_id()).is_some();
-            if wanted {
-                d.insert_temp(first_field_id().with("claimed"), id);
-            }
-            wanted
-        })
-    {
-        ui.memory_mut(|m| m.request_focus(id));
+    if ui.is_enabled() && ui.ctx().data_mut(|d| d.remove_temp::<bool>(first_field_id()).is_some()) {
+        tab_to(ui.ctx(), id);
+        ui.ctx().request_repaint();
     }
-}
-
-/// The field that took the keyboard this frame as its dialog opened (a
-/// number field shows its text field a frame later).
-pub fn claimed_first_field(ctx: &egui::Context) -> Option<egui::Id> {
-    ctx.data_mut(|d| {
-        let key = first_field_id().with("claimed");
-        let id = d.get_temp::<egui::Id>(key);
-        d.remove::<egui::Id>(key);
-        id
-    })
 }
 
 /// Room after the last digit of a right-aligned value being typed in, so
 /// that the caret doesn't touch it.
 pub const CARET_ROOM: f32 = 3.0;
+
+/// How many shapes `ui`'s layer has so far (see [`caret_room`]).
+pub fn painted(ui: &Ui) -> usize {
+    ui.ctx().graphics_mut(|g| g.entry(ui.layer_id()).next_idx().0)
+}
+
+/// The value of a field being typed in, drawn `CARET_ROOM` left of where
+/// it was laid out (`ui` given that room on its right), keeps its caret
+/// where it was: [`CARET_ROOM`] apart from the last digit. (egui draws the
+/// caret right against the last glyph, which monospace digits fill.) The
+/// caret is among the shapes painted since `from`, in `rect`.
+pub fn caret_room(ui: &Ui, from: usize, rect: Rect) {
+    let stroke = ui.visuals().text_cursor.stroke;
+    ui.ctx().graphics_mut(|g| {
+        let list = g.entry(ui.layer_id());
+        for i in from..list.next_idx().0 {
+            list.mutate_shape(egui::layers::ShapeIdx(i), |s| {
+                if let egui::Shape::LineSegment { points, stroke: line } = &mut s.shape
+                    && *line == stroke
+                    && rect.expand(4.0).contains(points[0])
+                {
+                    for p in points {
+                        p.x += CARET_ROOM;
+                    }
+                }
+            });
+        }
+    });
+}
 
 /// Numeric field with its label inside on the left ("X", "W", "Tolerance"…)
 /// and the value on the right, in Geist Mono; drag or type to change it.
@@ -1310,7 +1346,7 @@ fn number_field_in<N: Numeric>(
             TextStyle::Monospace.resolve(ui.style()),
             color::LABEL,
         );
-        child.add_space(unit_rect.width() + 4.0);
+        child.add_space(unit_rect.width() + 4.0 + CARET_ROOM);
     } else if typed_in {
         // The caret after the last digit, not against it.
         child.add_space(CARET_ROOM);
@@ -1331,7 +1367,11 @@ fn number_field_in<N: Numeric>(
         // "48" rather than "48.0", but "48.5" stays.
         drag = drag.custom_formatter(|v, _| i18n::short_decimal(v));
     }
+    let from = painted(&child);
     let response = child.add(drag);
+    if typed_in {
+        caret_room(&child, from, value_rect);
+    }
     claim_first_field(&child, response.id);
     tab_stop(&child, response.id, response.id);
     // The painted label names the value for screen readers.
@@ -1356,6 +1396,41 @@ pub fn bounded_drag<N: Numeric>(value: &mut N, range: RangeInclusive<N>) -> egui
     .range(range)
     .clamp_existing_to_range(false);
     if N::INTEGRAL { drag.max_decimals(0).speed(0.25) } else { drag }
+}
+
+/// A number field with no label inside (Levels' and Curves' values),
+/// `size`: framed and focused as the kit's fields (an accent border), its
+/// value on the right, the caret apart from it.
+pub fn plain_number(ui: &mut Ui, size: Vec2, drag: egui::DragValue<'_>) -> Response {
+    let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+    let hovered = ui.rect_contains_pointer(rect);
+    let frame = ui.painter().add(egui::Shape::Noop);
+    let inner = rect.shrink2(vec2(6.0, 0.0));
+    let mut child = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(inner)
+            .layout(egui::Layout::right_to_left(egui::Align::Center)),
+    );
+    frameless(&mut child);
+    let typed_in = child.memory(|m| m.has_focus(child.next_auto_id()));
+    let room = if typed_in { CARET_ROOM } else { 0.0 };
+    child.add_space(room);
+    child.spacing_mut().interact_size = vec2(inner.width() - room, rect.height());
+    child.spacing_mut().button_padding.x = 0.0;
+    let from = painted(&child);
+    let response = child.add(drag);
+    if typed_in {
+        caret_room(&child, from, inner);
+    }
+    ui.painter()
+        .set(frame, field_shape(rect, hovered, response.has_focus()));
+    response
+}
+
+/// The kit's field frame (a focused field's border is the accent), for a
+/// text field drawn without its own (a layer's name edited in its row).
+pub fn focused_field_frame(rect: Rect) -> egui::Shape {
+    field_shape(rect, false, true)
 }
 
 /// [`number_field`] labelled by a glyph: `name` is its tooltip and what
@@ -1414,6 +1489,7 @@ pub fn text_field(
         .desired_width(edit_rect.width())
         .font(FontId::proportional(TEXT_SIZE))
         .show(&mut child);
+    select_when_reached(&child, &output, text);
     tab_stop(&child, id, id);
     // The painted label names the field for screen readers.
     ui.ctx()
@@ -1430,6 +1506,23 @@ pub fn text_field(
         color::LABEL,
     );
     output
+}
+
+/// A text field given the keyboard with Tab (or as its dialog opened)
+/// selects its whole text, so that typing replaces it, as number fields
+/// do. A click puts the caret where it lands.
+pub fn select_when_reached(ui: &Ui, output: &egui::text_edit::TextEditOutput, text: &str) {
+    let id = output.response.id;
+    if output.response.gained_focus() && keyboard_focus(ui.ctx()) == Some(id) {
+        let mut state = output.state.clone();
+        state
+            .cursor
+            .set_char_range(Some(egui::text::CCursorRange::two(
+                egui::text::CCursor::new(0),
+                egui::text::CCursor::new(text.chars().count()),
+            )));
+        state.store(ui.ctx(), id);
+    }
 }
 
 /// Widgets without their own background or border, inside a field frame.
@@ -1656,6 +1749,12 @@ pub fn combo_closing<R>(
     let shown = egui::InnerResponse::new(shown.inner.flatten(), shown.response);
     debug_assert_eq!(shown.response.id, button);
     tab_control(ui, &shown.response);
+    // Given the keyboard, its own frame turns accent: no ring around it
+    // too.
+    if keyboard_focus(ui.ctx()) == Some(button) {
+        let pass = ui.ctx().cumulative_pass_nr();
+        ui.data_mut(|d| d.insert_temp(ring_drawn_id(), (pass, button)));
+    }
     // Named by its label, its value apart ("Scale" and "100%", not
     // "Scale100%"); without one, by the `field_label` just above it.
     let above = || {
@@ -1785,17 +1884,21 @@ pub fn link(ui: &mut Ui, text: &str, url: &str) -> Response {
         FontId::proportional(TEXT_SIZE),
         color::ACCENT_TEXT,
     );
-    let (rect, response) =
-        ui.allocate_exact_size(vec2(galley.size().x, CONTROL_HEIGHT), Sense::click());
+    // Room on both sides: its focus ring doesn't hug the text.
+    const PAD: f32 = 4.0;
+    let (rect, response) = ui.allocate_exact_size(
+        vec2(galley.size().x + 2.0 * PAD, CONTROL_HEIGHT),
+        Sense::click(),
+    );
     tab_button(ui, &response);
-    let pos = pos2(rect.left(), rect.center().y - galley.size().y / 2.0);
+    let pos = pos2(rect.left() + PAD, rect.center().y - galley.size().y / 2.0);
     let underline = response.hovered();
     let width = galley.size().x;
     let baseline = pos.y + galley.size().y;
     ui.painter().galley(pos, galley, color::ACCENT_TEXT);
     if underline {
         ui.painter().hline(
-            rect.left()..=rect.left() + width,
+            pos.x..=pos.x + width,
             baseline,
             Stroke::new(1.0, color::ACCENT_TEXT),
         );

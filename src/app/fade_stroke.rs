@@ -362,6 +362,7 @@ impl AtelierApp {
                 );
             },
         );
+        super::dialogs::restore_on_cancel(ctx, "stroke", &mut o, &out);
         self.filters.stroke_options = o;
         if out.ok || out.cancel {
             self.filters.stroke_open = false;
