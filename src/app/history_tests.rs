@@ -637,7 +637,7 @@ fn an_eye_clicked_while_select_and_mask_outputs_hides_its_layer() {
         d.add_empty_layer();
         d.layers[1].name = "L1".into();
         d.layers[2].name = "L2".into();
-        let (w, hh) = d.layers[1].image().dimensions();
+        let (w, hh) = (d.width(), d.height());
         d.layers[1].replace_pixels(image::RgbaImage::from_pixel(w, hh, image::Rgba([0, 255, 0, 255])));
         d.active = 1;
         d.layers[2].id

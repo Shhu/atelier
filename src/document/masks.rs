@@ -1048,6 +1048,10 @@ impl Document {
         {
             self.layers[self.active].keep_alpha_of(&kept, None);
         }
+        // Enlarged to the canvas to be painted: back to what it holds.
+        if !self.mask_targeted() {
+            self.fit_to_content(self.active);
+        }
     }
 
     /// Copies area `area` (canvas) of the painted stand-in into the mask

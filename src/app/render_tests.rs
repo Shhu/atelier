@@ -324,12 +324,17 @@ fn composite_follows_changes_made_while_the_blend_layer_was_hidden() {
                 layer.pixels_mut().put_pixel(x, y, Rgba([0, 0, 0, 255]));
             }
         }
-        app.stroke_dirty = Some(DirtyRect {
-            x: 0,
-            y: 0,
-            w: 10,
-            h: 10,
-        });
+        let offset = layer.offset;
+        app.stroke_dirty = super::paint_tools::grow_dirty(
+            None,
+            offset,
+            DirtyRect {
+                x: 0,
+                y: 0,
+                w: 10,
+                h: 10,
+            },
+        );
     }
     h.run_steps(2);
     let doc = h.state_mut().doc.as_mut().unwrap();
@@ -824,7 +829,8 @@ fn dab(h: &mut Harness<'static, AtelierApp>, (x, y): (u32, u32), color: [u8; 4])
         }
     }
     let r = crate::paint::DirtyRect { x, y, w: 30, h: 30 };
-    app.stroke_dirty = Some(app.stroke_dirty.map_or(r, |d| d.union(r)));
+    let offset = layer.offset;
+    app.stroke_dirty = super::paint_tools::grow_dirty(app.stroke_dirty, offset, r);
     h.run_steps(1);
 }
 

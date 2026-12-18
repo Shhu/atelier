@@ -193,16 +193,18 @@ fn a_filter_applied_moves_its_preview() {
 /// frames, not at the next step.
 #[test]
 fn the_history_is_trimmed_once_a_step_is_in() {
-    use crate::document::HISTORY_BUDGET;
-    // 64 MiB per step (untouched zero pages: not really allocated).
-    let mut h = harness(Document::new(RgbaImage::new(4096, 4096), None));
-    let step = 4096 * 4096 * 4;
+    // 64 KiB per step (a small layer: kept whole, not in tiles), a budget
+    // of 16 steps.
+    const HISTORY_BUDGET: usize = 1 << 20;
+    crate::document::TEST_HISTORY_BUDGET.set(Some(HISTORY_BUDGET));
+    let mut h = harness(Document::new(RgbaImage::new(128, 128), None));
+    let step = 128 * 128 * 4;
     let app = h.state_mut();
     let doc = app.doc.as_mut().unwrap();
-    for _ in 0..HISTORY_BUDGET / step + 1 {
+    for v in 0..HISTORY_BUDGET / step + 1 {
         doc.checkpoint("step".into());
-        doc.active_layer_mut()
-            .replace_pixels(RgbaImage::new(4096, 4096));
+        let image = RgbaImage::from_pixel(128, 128, image::Rgba([v as u8 + 1; 4]));
+        doc.active_layer_mut().replace_pixels(image);
     }
     assert!(doc.history_bytes() > HISTORY_BUDGET, "one step over");
     app.history.trimmed_at = None;
@@ -210,6 +212,7 @@ fn the_history_is_trimmed_once_a_step_is_in() {
     let doc = h.state().doc.as_ref().unwrap();
     assert!(doc.history_bytes() <= HISTORY_BUDGET);
     assert!(doc.can_undo());
+    crate::document::TEST_HISTORY_BUDGET.set(None);
 }
 
 /// Layer thumbnails of deleted layers leave.

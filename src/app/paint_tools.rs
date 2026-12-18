@@ -534,8 +534,8 @@ impl AtelierApp {
             if let (Some(stroke), Some(doc)) = (&mut self.stroke, &mut self.doc)
                 && let Some(r) = doc.active_layer_mut().paint(|px| stroke.repeat(px))
             {
-                self.stroke_dirty = Some(self.stroke_dirty.map_or(r, |d| d.union(r)));
                 let offset = doc.active_layer().offset;
+                self.stroke_dirty = grow_dirty(self.stroke_dirty, offset, r);
                 doc.keep_locked_alpha([r.x, r.y, r.x + r.w, r.y + r.h]);
                 sync_paint(doc, offset, r);
             }
@@ -591,7 +591,7 @@ impl AtelierApp {
         let offset = layer.offset;
         let (lx, ly) = (at.x - offset.0 as f32, at.y - offset.1 as f32);
         if let Some(r) = layer.paint(|px| stroke.add_point(px, lx, ly, pressure)) {
-            self.stroke_dirty = Some(self.stroke_dirty.map_or(r, |d| d.union(r)));
+            self.stroke_dirty = grow_dirty(self.stroke_dirty, offset, r);
             self.retouch.dabbed(r);
             doc.keep_locked_alpha([r.x, r.y, r.x + r.w, r.y + r.h]);
             sync_paint(doc, offset, r);
@@ -971,6 +971,23 @@ impl AtelierApp {
             painter.circle(p, 4.0, Color32::WHITE, UiStroke::new(1.0, Color32::BLACK));
         }
     }
+}
+
+/// `dirty` grown by `r`, pixels of the layer at `offset`: in the canvas, as
+/// the layer's frame may change before the next frame (cut to its content
+/// once painted).
+pub(super) fn grow_dirty(
+    dirty: Option<PixelRect>,
+    offset: (i64, i64),
+    r: DirtyRect,
+) -> Option<PixelRect> {
+    let r = PixelRect {
+        x: offset.0 + i64::from(r.x),
+        y: offset.1 + i64::from(r.y),
+        w: r.w,
+        h: r.h,
+    };
+    Some(dirty.map_or(r, |d| d.union(r)))
 }
 
 #[cfg(test)]

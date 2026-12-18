@@ -518,6 +518,9 @@ pub fn reduce_rgba(image: &RgbaImage, b: u32) -> RgbaImage {
 
 /// Recomputes area `[x, y, w, h]` (in pixels of `out`) of a reduction.
 fn reduce_rgba_into(out: &mut RgbaImage, image: &RgbaImage, b: u32, [x, y, w, h]: [u32; 4]) {
+    if out.width() == 0 || out.height() == 0 {
+        return;
+    }
     let (iw, ih) = image.dimensions();
     let (ow, raw) = (out.width() as usize, image.as_raw());
     let stride = iw as usize * 4;

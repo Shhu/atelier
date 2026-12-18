@@ -151,7 +151,6 @@ impl Document {
         self.checkpoint(t!("menu-image-crop"));
         for (i, kept) in cuttable {
             let layer = &mut self.layers[i];
-            let old = layer.offset;
             if plain_pixels(layer) && overhangs(layer.rect(), kept) {
                 let r = layer.rect();
                 let (image, offset) = match intersect(r, kept) {
@@ -169,9 +168,11 @@ impl Document {
                     None => (RgbaImage::new(0, 0), (0, 0)),
                 };
                 layer.replace_pixels(image);
+                // Its mask stays where it is.
                 layer.reframe(offset);
             }
-            layer.edit_mask(old, |m| m.cut_to(kept));
+            let at = layer.offset;
+            layer.edit_mask(at, |m| m.cut_to(kept));
         }
         true
     }

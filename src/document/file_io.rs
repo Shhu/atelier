@@ -243,6 +243,8 @@ impl MemoryUse {
 struct SystemMemory {
     /// Memory and swap (or page file): all it can hold.
     total: u64,
+    /// The memory alone.
+    ram: u64,
     /// Memory free now, other programs' caches included.
     available: Option<u64>,
 }
@@ -252,6 +254,7 @@ fn system_memory() -> SystemMemory {
     #[cfg_attr(not(test), allow(unused_mut))]
     let mut memory = memory_info().unwrap_or(SystemMemory {
         total: 16 << 30,
+        ram: 16 << 30,
         available: None,
     });
     #[cfg(test)]
@@ -259,6 +262,12 @@ fn system_memory() -> SystemMemory {
         memory.available = Some(free);
     }
     memory
+}
+
+/// The computer's memory (without swap), in bytes; 16 GB when it can't
+/// be told.
+pub fn ram() -> u64 {
+    memory_info().map_or(16 << 30, |m| m.ram)
 }
 
 #[cfg(test)]
@@ -288,6 +297,7 @@ fn memory_info() -> Option<SystemMemory> {
     let total = field("MemTotal:")?;
     Some(SystemMemory {
         total: total + field("SwapTotal:").unwrap_or(0),
+        ram: total,
         available: field("MemAvailable:"),
     })
 }
@@ -321,6 +331,7 @@ fn memory_info() -> Option<SystemMemory> {
     // The commit limit: memory and page file.
     (ok != 0).then_some(SystemMemory {
         total: status.total_page_file.max(status.total_phys),
+        ram: status.total_phys,
         available: Some(status.avail_phys),
     })
 }
@@ -343,6 +354,7 @@ fn memory_info() -> Option<SystemMemory> {
     // Swap grows as needed: the memory alone bounds it.
     (ok == 0).then_some(SystemMemory {
         total: memory,
+        ram: memory,
         available: None,
     })
 }
@@ -432,14 +444,12 @@ pub fn read_image(path: &Path, budget: &mut Budget) -> Result<Decoded, FileError
     let mut decoder = reader.into_decoder()?;
     let (w, h) = decoder.dimensions();
     check_size(w, h)?;
-    // The decoded pixels, a copy of them converted or turned, and the
-    // 8-bit RGBA image made of them.
     let decoded = u64::from(decoder.color_type().bytes_per_pixel());
-    budget.take(w, h, 2 * decoded + 4)?;
     decoder.set_limits(limits(u64::from(w) * u64::from(h) * (2 * decoded + 4)))?;
     let orientation = decoder.orientation()?;
     let icc_profile = decoder.icc_profile().ok().flatten();
     let original = decoder.original_color_type();
+    budget.take(w, h, open_bytes_per_pixel(decoder.color_type(), original, orientation))?;
     let mut exif = decoder.exif_metadata().ok().flatten();
     if let Some(exif) = &mut exif {
         let _ = image::metadata::Orientation::remove_from_exif_chunk(exif);
@@ -504,6 +514,32 @@ pub fn read_image(path: &Path, budget: &mut Budget) -> Result<Decoded, FileError
         metadata,
         losses,
     })
+}
+
+/// What decoding an image takes at most at once, per pixel: the decoded
+/// pixels (`color`), with a turned copy of them if `orientation` turns
+/// them, or the 8-bit RGBA image made of them if they aren't already
+/// (inks first converted to RGB).
+fn open_bytes_per_pixel(
+    color: image::ColorType,
+    original: ExtendedColorType,
+    orientation: image::metadata::Orientation,
+) -> u64 {
+    use image::metadata::Orientation::*;
+    let decoded = u64::from(color.bytes_per_pixel());
+    let turned = match orientation {
+        Rotate90 | Rotate270 | Rotate90FlipH | Rotate270FlipH => decoded,
+        _ => 0,
+    };
+    let inks = match original {
+        ExtendedColorType::Cmyk8 | ExtendedColorType::Cmyk16 => 4 + 3,
+        _ => 0,
+    };
+    let rgba = match color {
+        image::ColorType::Rgba8 => 0,
+        _ => 4,
+    };
+    decoded + turned.max(inks + rgba)
 }
 
 /// A JPEG stores inks (four components: CMYK or YCCK), with a profile or
@@ -1789,6 +1825,29 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
+    /// Opening takes what decoding holds at once: an RGBA image its pixels
+    /// alone, an RGB one with the RGBA copy made of them; not twice that.
+    #[test]
+    fn opening_counts_only_the_copies_it_makes() {
+        let dir = dir("image-estimate");
+        let (png, jpg) = (dir.join("rgba.png"), dir.join("rgb.jpg"));
+        RgbaImage::from_pixel(200, 200, image::Rgba([1, 2, 3, 255])).save(&png).unwrap();
+        image::RgbImage::from_pixel(200, 200, image::Rgb([1, 2, 3])).save(&jpg).unwrap();
+        let open = |path: &Path, free: u64| {
+            set_test_free_memory(Some(free));
+            let opened = crate::document::Document::open_within(path, MemoryUse::Free);
+            set_test_free_memory(None);
+            opened.is_ok()
+        };
+        // Three fifths of what is free: 4 bytes a pixel for RGBA, 3 + 4 for RGB.
+        let px = 200 * 200;
+        assert!(open(&png, px * 4 * 5 / 3 + 5));
+        assert!(!open(&png, px * 4 * 5 / 3 - 5));
+        assert!(open(&jpg, px * 7 * 5 / 3 + 5));
+        assert!(!open(&jpg, px * 7 * 5 / 3 - 5));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     /// An image's pixels come from the memory budget, as a document's
     /// layers do: past what is free, opening asks (Open Anyway); its
     /// thumbnail is not made.
@@ -1796,7 +1855,7 @@ mod tests {
     fn images_ask_past_the_free_memory() {
         let dir = dir("image-budget");
         let path = dir.join("big.png");
-        RgbaImage::from_pixel(100, 100, image::Rgba([1, 2, 3, 255]))
+        RgbaImage::from_pixel(200, 200, image::Rgba([1, 2, 3, 255]))
             .save(&path)
             .unwrap();
         set_test_free_memory(Some(100_000));

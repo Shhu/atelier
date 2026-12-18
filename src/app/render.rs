@@ -982,17 +982,7 @@ impl AtelierApp {
         let (display, lut) = color.canvas_lut(doc);
         // Area painted since the last frame (a mask being painted shows as
         // painted).
-        let painted = stroke_dirty.take().map(|r| {
-            let layer = doc.active_layer();
-            let rect = PixelRect {
-                x: layer.offset.0 + r.x as i64,
-                y: layer.offset.1 + r.y as i64,
-                w: r.w,
-                h: r.h,
-            };
-            doc.sync_paint(Some(rect));
-            rect
-        });
+        let painted = stroke_dirty.take().inspect(|&rect| doc.sync_paint(Some(rect)));
         let level = render_level(*zoom);
         crate::document::set_display_level(level);
         let doc = &*doc;

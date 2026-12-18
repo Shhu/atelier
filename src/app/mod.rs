@@ -79,6 +79,8 @@ mod recovery_ui;
 mod quick_mask_tests;
 #[cfg(test)]
 mod memory14_tests;
+#[cfg(test)]
+mod memory16_tests;
 mod render;
 #[cfg(test)]
 mod render_tests;
@@ -927,8 +929,8 @@ pub struct AtelierApp {
     /// Part of the Layers panel's list in view at the last frame (list
     /// coordinates, top and bottom): its rows only are laid out.
     layer_list_view: (f32, f32),
-    /// Area of the active layer changed by the brush, to composite again.
-    stroke_dirty: Option<DirtyRect>,
+    /// Area of the canvas changed by the brush, to composite again.
+    stroke_dirty: Option<PixelRect>,
 
     tool: Tool,
     /// Foreground color (brush, text, fill).

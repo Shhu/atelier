@@ -370,7 +370,7 @@ fn blur_with_sample_all_layers_paints_on_an_empty_layer() {
     h.state_mut().undo();
     h.state_mut().paint.sample_all = false;
     drag(&mut h, (100.0, 10.0), &[(100.0, 90.0)], no_pen);
-    assert_eq!(pixel(&h, 100, 50)[3], 0);
+    assert_eq!(doc(&h).active_layer().alpha_at(100, 50), 0);
 }
 
 #[test]

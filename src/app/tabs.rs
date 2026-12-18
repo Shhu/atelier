@@ -2,7 +2,7 @@
 //! the others are set aside with their own view, selection and textures.
 
 use super::*;
-use crate::document::{HISTORY_BUDGET, TOTAL_HISTORY_BUDGET};
+use crate::document::{history_budget, total_history_budget};
 
 /// How often the active document's history is trimmed again.
 const RETRIM_EVERY: std::time::Duration = std::time::Duration::from_secs(1);
@@ -218,12 +218,12 @@ impl AtelierApp {
     }
 
     /// The histories of all open documents together stay within
-    /// [`TOTAL_HISTORY_BUDGET`]: the active one keeps its own budget, the
+    /// [`total_history_budget`]: the active one keeps its own budget, the
     /// documents set aside share what is left and lose their oldest steps.
     pub(super) fn trim_histories(&mut self) {
-        // The step being recorded cost nothing when it was (it shared every
-        // buffer): once its change is in, the history may be past its
-        // budget. Trimmed again now and then.
+        // A step may cost more once its change is in (small layers stay
+        // whole in the history, shared with the current state until then):
+        // the history may be past its budget. Trimmed again now and then.
         let now = std::time::Instant::now();
         if self
             .history
@@ -232,7 +232,7 @@ impl AtelierApp {
         {
             self.history.trimmed_at = Some(now);
             if let Some(doc) = &mut self.doc {
-                doc.trim_history(HISTORY_BUDGET);
+                doc.trim_history(history_budget());
             }
         }
         let key = self
@@ -244,7 +244,7 @@ impl AtelierApp {
         }
         self.history.budget_key = key;
         let used = self.doc.as_ref().map_or(0, Document::history_bytes);
-        let left = TOTAL_HISTORY_BUDGET.saturating_sub(used.min(HISTORY_BUDGET));
+        let left = total_history_budget().saturating_sub(used.min(history_budget()));
         let share = left / self.parked.len();
         for p in &mut self.parked {
             p.doc.trim_history(share);
