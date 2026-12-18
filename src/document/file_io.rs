@@ -18,7 +18,9 @@ use image::{
 
 use crate::i18n::t;
 
+mod decoding;
 mod metadata;
+pub(crate) use decoding::Decoding;
 pub use metadata::ImageMetadata;
 pub(super) use metadata::{fresh_exif, fresh_xmp};
 
@@ -218,6 +220,14 @@ impl Budget {
     /// What can still be taken.
     pub(crate) fn left(&self) -> u64 {
         self.left
+    }
+
+    /// What it says when it can't give, and of how much memory.
+    pub(crate) fn refusal(&self) -> (fn(u64) -> FileError, u64) {
+        match self.free {
+            true => (FileError::LowMemory, self.memory),
+            false => (FileError::OutOfMemory, self.memory),
+        }
     }
 
     /// Takes `w` × `h` pixels of `bpp` bytes from the budget.

@@ -11,7 +11,7 @@ use super::bytes::{Reader, Result, unpack_row};
 use super::descriptor::Descriptor;
 use super::{Imported, adjust, artboard, blend_of, effects, vector};
 use crate::document::file_io::{Budget, check_size, layer_fits};
-use crate::document::native::par_map;
+use crate::document::native::par_map_on;
 use crate::document::{BlendMode, Channel, Document, FileError, Fill, LayerKind, Mask, PsdResource};
 use crate::guides::{Guide, Orientation};
 use crate::i18n::t;
@@ -848,7 +848,63 @@ struct Decoded {
     mask: Option<(GrayImage, (i64, i64))>,
 }
 
-fn decode_record(rec: &Record, h: &Header, palette: &[u8]) -> Result<Decoded> {
+/// The most a record holds while it decodes: its planes (one at the
+/// file's depth at a time, each kept in 8 bits), what color management
+/// makes of them, and its image.
+fn decoding_bytes(rec: &Record, h: &Header) -> u64 {
+    let (w, ht) = size(rec.rect);
+    let planes = rec.channels.iter().filter(|(id, _)| *id >= -1).count() as u64;
+    let depth = u64::from(h.depth).div_ceil(8).max(1);
+    let managed = if matches!(h.mode, CMYK | GRAYSCALE) { 7 } else { 0 };
+    (u64::from(w) * u64::from(ht)).saturating_mul(planes + depth + managed + 4)
+}
+
+/// For an RGB record with transparency (a shape's may be of one color):
+/// the most it holds while it is checked a plane at a time and made a
+/// cover (its alpha, a plane at the file's depth, the cover's tiles).
+fn cover_bytes(rec: &Record, h: &Header) -> Option<u64> {
+    let (w, ht) = size(rec.rect);
+    let alpha = rec.channels.iter().any(|(id, d)| *id == -1 && !d.is_empty());
+    let depth = u64::from(h.depth).div_ceil(8).max(1);
+    (h.mode == RGB && alpha && w * ht > 0).then(|| (u64::from(w) * u64::from(ht)).saturating_mul(4 + depth))
+}
+
+/// Most threads decoding the records of a file.
+const DECODERS: usize = 4;
+
+/// The records' channels decoded (see [`decode`]).
+type Planes<'a> = dyn Fn(i16, [i32; 4], bool) -> Result<Option<Vec<u8>>> + 'a;
+
+/// An RGB record's cover, if it is of one color (see [`Cover::of_one_color`]):
+/// each color plane checked, then dropped, as it decodes (never all of
+/// them, nor the image).
+///
+/// [`Cover::of_one_color`]: crate::compose::Cover::of_one_color
+fn one_color(rec: &Record, plane: &Planes) -> Result<Option<crate::compose::Cover>> {
+    let (w, ht) = size(rec.rect);
+    let Some(a) = plane(-1, rec.rect, false)?.filter(|a| !a.is_empty()) else {
+        return Ok(None);
+    };
+    let at = |p: &[u8], i: usize| p.get(i).copied().unwrap_or(0);
+    let first = a.iter().position(|&v| v > 0);
+    let mut color = [0; 3];
+    for (c, v) in color.iter_mut().enumerate() {
+        let p = plane(c as i16, rec.rect, true)?.unwrap_or_default();
+        *v = first.map_or(0, |i| at(&p, i));
+        if !(0..a.len()).all(|i| at(&p, i) == if a[i] > 0 { *v } else { 0 }) {
+            return Ok(None);
+        }
+    }
+    let coverage = GrayImage::from_raw(w, ht, a).ok_or(FileError::Damaged)?;
+    Ok(Some(crate::compose::Cover::from_gray(&coverage, color)))
+}
+
+fn decode_record(
+    rec: &Record,
+    h: &Header,
+    palette: &[u8],
+    decoding: &crate::document::file_io::Decoding,
+) -> Result<Decoded> {
     let (w, ht) = size(rec.rect);
     let n = color_channels(h.mode);
     let plane = |id: i16, rect: [i32; 4], color: bool| -> Result<Option<Vec<u8>>> {
@@ -858,6 +914,26 @@ fn decode_record(rec: &Record, h: &Header, palette: &[u8]) -> Result<Decoded> {
             .map(|(_, data)| decode(data, size(rect), h.depth, h.big, color))
             .transpose()
     };
+    let mask = || -> Result<Option<(GrayImage, (i64, i64))>> {
+        let Some(m) = rec.user_mask() else { return Ok(None) };
+        let (mw, mh) = size(m.rect);
+        Ok(plane(m.channel, m.rect, false)?.map(|p| {
+            let image = GrayImage::from_raw(mw, mh, p).filter(|_| mw * mh > 0);
+            let origin = (m.rect[1] as i64, m.rect[0] as i64);
+            (image.unwrap_or_else(|| GrayImage::new(0, 0)), origin)
+        }))
+    };
+    // Pixels of one color (a shape's) keep only their coverage, losslessly.
+    if let Some(most) = cover_bytes(rec, h) {
+        let mut held = decoding.start(most)?;
+        if let Some(cover) = one_color(rec, &plane)? {
+            held.keep(cover.bytes() as u64);
+            drop(held);
+            let image = RgbaImage::new(0, 0);
+            return Ok(Decoded { image, cover: Some(cover), mask: mask()? });
+        }
+    }
+    let mut held = decoding.start(decoding_bytes(rec, h))?;
     let mut colors = Vec::with_capacity(n);
     for c in 0..n as i16 {
         colors.push(plane(c, rec.rect, true)?.unwrap_or_default());
@@ -870,23 +946,16 @@ fn decode_record(rec: &Record, h: &Header, palette: &[u8]) -> Result<Decoded> {
     let mut image = to_rgba(h, (w, ht), &refs, alpha.as_deref(), palette);
     drop(refs);
     drop((colors, alpha));
-    // Pixels of one color (a shape's) keep only their coverage, losslessly.
     let cover = (w * ht > 0).then(|| crate::compose::Cover::of_one_color(&image)).flatten();
     if cover.is_some() {
         image = RgbaImage::new(0, 0);
     }
-    let mask = match rec.user_mask() {
-        Some(m) => {
-            let (mw, mh) = size(m.rect);
-            plane(m.channel, m.rect, false)?.map(|p| {
-                let image = GrayImage::from_raw(mw, mh, p).filter(|_| mw * mh > 0);
-                let origin = (m.rect[1] as i64, m.rect[0] as i64);
-                (image.unwrap_or_else(|| GrayImage::new(0, 0)), origin)
-            })
-        }
-        None => None,
-    };
-    Ok(Decoded { image, cover, mask })
+    held.keep(match &cover {
+        Some(c) => c.bytes() as u64,
+        None => image.as_raw().len() as u64,
+    });
+    drop(held);
+    Ok(Decoded { image, cover, mask: mask()? })
 }
 
 /// What had to be simplified, by kind, with the layers concerned.
@@ -1204,18 +1273,10 @@ pub(super) fn document_within(data: &[u8], mut budget: Budget) -> Result<Importe
     let f = parse(data)?;
     let h = &f.header;
     check_size(h.width, h.height)?;
-    // A layer is kept as its RGBA image (at most). While it decodes, its
-    // planes take more (one at the file's depth at a time, each kept in 8
-    // bits; gone before its cover is made), on as many layers at once as
-    // there are cores.
+    // A layer is kept as its RGBA image (at most), or as its cover: taken
+    // from the budget as it decodes (see `decode_record`). Its masks now.
     let depth = u64::from(h.depth).div_ceil(8).max(1);
-    let mut decoding: Vec<u64> = Vec::with_capacity(f.records.len());
     for rec in &f.records {
-        let (w, ht) = size(rec.rect);
-        let planes = rec.channels.iter().filter(|(id, _)| *id >= -1).count() as u64;
-        budget.take(w, ht, 4)?;
-        let area = u64::from(w) * u64::from(ht);
-        decoding.push(area.saturating_mul(planes + depth));
         if let Some(m) = &rec.mask {
             let (w, ht) = size(m.rect);
             budget.take(w, ht, 1)?;
@@ -1229,9 +1290,6 @@ pub(super) fn document_within(data: &[u8], mut budget: Budget) -> Result<Importe
             budget.take(h.width, h.height, 1)?;
         }
     }
-    let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
-    decoding.sort_unstable_by(|a, b| b.cmp(a));
-    budget.take_bytes(decoding.iter().take(cores).fold(0, |a, &b| a.saturating_add(b)))?;
     // The tiles some layer uses.
     let wanted = pattern_ids(&f.records);
     let mut patterns = super::pattern::Patterns::new();
@@ -1270,8 +1328,21 @@ pub(super) fn document_within(data: &[u8], mut budget: Budget) -> Result<Importe
     doc.canvas = (h.width, h.height);
     let canvas = (h.width, h.height);
 
-    // Layers, decoded on all the cores.
-    let (decoded, ()) = par_map(&f.records, |rec| decode_record(rec, h, &f.palette), || ());
+    // Layers, decoded side by side as far as memory allows.
+    let decoding = crate::document::file_io::Decoding::new(&budget);
+    // As many threads as typical records decode at once, a few at most:
+    // each keeps what it freed for its next records (its heap arena), and
+    // more hardly go faster.
+    let mut most: Vec<u64> = f
+        .records
+        .iter()
+        .map(|r| cover_bytes(r, h).unwrap_or_else(|| decoding_bytes(r, h)))
+        .collect();
+    most.sort_unstable();
+    let typical = most.get(most.len() / 2).copied().unwrap_or(0);
+    let threads = ((decoding.at_once() / typical.max(1)) as usize).min(DECODERS);
+    let decoded = par_map_on(threads, &f.records, |rec| decode_record(rec, h, &f.palette, &decoding));
+    decoding.finish(&mut budget)?;
     let mut target = None;
     let mut depth = 0u32;
     for (i, (rec, decoded)) in f.records.iter().zip(decoded).enumerate() {
