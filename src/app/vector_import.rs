@@ -309,12 +309,13 @@ mod tests {
         assert_eq!(h.state().status, "\"slow.png\" was not opened.");
         assert_eq!(h.state().doc.as_ref().unwrap().layers.len(), 1);
         drop(guard);
-        // Again, let through.
+        // Again, let through (once the cancelled read has stopped).
         file_dialog::answer(Some(path));
         h.key_press_modifiers(Modifiers::COMMAND, Key::O);
         for () in crate::testing::patience() {
             h.step();
-            if h.state().opening.is_none() {
+            let s = h.state();
+            if s.opening.is_none() && !s.read_going_on() && s.reads_queued.is_empty() {
                 break;
             }
             std::thread::sleep(Duration::from_millis(10));
@@ -350,7 +351,8 @@ mod tests {
         h.key_press_modifiers(Modifiers::COMMAND.plus(Modifiers::SHIFT), Key::O);
         for () in crate::testing::patience() {
             h.step();
-            if !h.state().smart.busy() {
+            let s = h.state();
+            if !s.smart.busy() && !s.read_going_on() && s.reads_queued.is_empty() {
                 break;
             }
             std::thread::sleep(Duration::from_millis(10));
