@@ -553,7 +553,7 @@ const BAND_PIXELS: u32 = 1 << 20;
 
 /// Pixels of preview made and sent to the GPU per frame at most (a band
 /// at least): a large layer's preview over a few frames, not one long one.
-const UPLOAD_PIXELS: u64 = 1 << 21;
+const UPLOAD_PIXELS: u64 = 1 << 20;
 
 /// A preview as bands of rows, a texture each, made a few per frame (see
 /// [`UPLOAD_PIXELS`]). Each holds a row more on each side, so the
