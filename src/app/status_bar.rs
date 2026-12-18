@@ -124,7 +124,7 @@ impl AtelierApp {
         let hints = self.key_hints(ui.ctx());
 
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            ui.spacing_mut().item_spacing.x = 14.0;
+            ui.spacing_mut().item_spacing.x = GAP;
             super::models_window::download_chips(ui, &mut self.downloads);
             let pointer = self.hover_pixel.map_or(String::new(), |(x, y)| {
                 format!("x {} · y {}", signed(x as f32), signed(y as f32))
@@ -167,25 +167,38 @@ impl AtelierApp {
                     message_text(ui, s, color);
                     return;
                 }
-                // The hints that fit, whole (a long one left out, the
-                // next ones may still fit).
-                for (key, what) in hints {
-                    let font = egui::FontId::proportional(11.0);
-                    let painter = ui.painter();
-                    let width = painter
-                        .layout_no_wrap(key.clone(), ui_kit::mono(10.0), muted)
-                        .size()
-                        .x
-                        + painter
-                            .layout_no_wrap(what.clone(), font.clone(), muted)
+                // The hints that fit, whole: short of room, the least
+                // important leave first (the keys that end what is under
+                // way stay).
+                let font = egui::FontId::proportional(11.0);
+                let widths: Vec<f32> = hints
+                    .iter()
+                    .map(|(key, what)| {
+                        let painter = ui.painter();
+                        painter
+                            .layout_no_wrap(key.clone(), ui_kit::mono(10.0), muted)
                             .size()
                             .x
-                        + 16.0;
-                    if width > ui.available_width() {
+                            + painter
+                                .layout_no_wrap(what.clone(), font.clone(), muted)
+                                .size()
+                                .x
+                            + KBD_PAD
+                            + HINT_GAP
+                            + GAP
+                    })
+                    .collect();
+                let ranks: Vec<u8> = hints.iter().map(|(key, _)| hint_rank(ui.ctx(), key)).collect();
+                // (The last one needs no gap after it.)
+                let kept = hints_kept(&widths, &ranks, ui.available_width() + GAP);
+                let hints = hints.into_iter().zip(widths).zip(kept).filter(|(_, k)| *k).map(|(h, _)| h);
+                for ((key, what), width) in hints {
+                    let font = font.clone();
+                    if width - GAP > ui.available_width() {
                         continue;
                     }
                     ui.scope(|ui| {
-                        ui.spacing_mut().item_spacing.x = 6.0;
+                        ui.spacing_mut().item_spacing.x = HINT_GAP;
                         ui_kit::kbd(ui, &key);
                         text(ui, what, font, muted);
                     });
@@ -195,7 +208,7 @@ impl AtelierApp {
     }
 
     /// Keys of the active tool and what they do, like the mockup's hints.
-    fn key_hints(&self, ctx: &egui::Context) -> Vec<(String, String)> {
+    pub(super) fn key_hints(&self, ctx: &egui::Context) -> Vec<(String, String)> {
         let shift = keys::modifiers(ctx, Modifiers::SHIFT);
         let alt = keys::modifiers(ctx, Modifiers::ALT);
         let ctrl = keys::modifiers(ctx, Modifiers::COMMAND);
@@ -448,5 +461,59 @@ impl AtelierApp {
             hints.push((keys::key(Key::Escape), t!("selection14-hint-stop-search")));
         }
         hints
+    }
+}
+
+/// Between the items of the status bar.
+const GAP: f32 = 14.0;
+/// Between a hint's key and what it does.
+const HINT_GAP: f32 = 6.0;
+/// A key cap's width beyond its text (see `ui_kit::kbd`).
+const KBD_PAD: f32 = 8.0;
+
+/// How much a hint matters when the status bar is short of room (0 most):
+/// the keys that end, undo or cancel what is under way (Enter, Esc,
+/// Backspace, with their modifiers) and Fit on Screen; then the others, in
+/// their order (a click or a drag, which go without saying, last).
+pub(super) fn hint_rank(ctx: &egui::Context, key: &str) -> u8 {
+    let ends = [Key::Enter, Key::Escape, Key::Backspace].map(keys::key);
+    let essential = ends.iter().any(|k| key.ends_with(k.as_str()))
+        || key == keys::shortcut(ctx, &SHORTCUT_FIT);
+    u8::from(!essential)
+}
+
+/// Which hints show in `room`, each `widths[i]` wide: all if they fit,
+/// else without the least important (`ranks`, 0 most), the last first.
+pub(super) fn hints_kept(widths: &[f32], ranks: &[u8], room: f32) -> Vec<bool> {
+    let mut kept = vec![true; widths.len()];
+    let total = |kept: &[bool]| -> f32 { widths.iter().zip(kept).filter(|(_, k)| **k).map(|(w, _)| w).sum() };
+    let least = ranks.iter().copied().max().unwrap_or(0);
+    for rank in (0..=least).rev() {
+        for i in (0..widths.len()).rev() {
+            if total(&kept) <= room {
+                return kept;
+            }
+            if ranks[i] == rank {
+                kept[i] = false;
+            }
+        }
+    }
+    kept
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_least_important_hints_leave_first() {
+        let widths = [100.0, 80.0, 120.0, 90.0];
+        let ranks = [1, 0, 1, 0];
+        assert_eq!(hints_kept(&widths, &ranks, 400.0), [true; 4]);
+        // The last of rank 1 first, then the other.
+        assert_eq!(hints_kept(&widths, &ranks, 300.0), [true, true, false, true]);
+        assert_eq!(hints_kept(&widths, &ranks, 170.0), [false, true, false, true]);
+        // Then the essential ones, the last first.
+        assert_eq!(hints_kept(&widths, &ranks, 100.0), [false, true, false, false]);
     }
 }

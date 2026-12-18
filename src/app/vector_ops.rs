@@ -129,9 +129,9 @@ pub(super) enum Dialog {
 /// document previews, the computation under way.
 pub(super) struct VectorOps {
     pub dialog: Option<Dialog>,
-    offset: OffsetSettings,
+    pub(super) offset: OffsetSettings,
     pub(super) each: Each,
-    repeat: RepeatSettings,
+    pub(super) repeat: RepeatSettings,
     blend: BlendSettings,
     pub preview: bool,
     /// The layers the dialog works on (ids, bottom up).

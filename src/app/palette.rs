@@ -1085,6 +1085,15 @@ fn highlight(label: &str, query: &str) -> Option<Range<usize>> {
     })
 }
 
+/// A greyed entry's text: on the highlighted row, one shade lighter, still
+/// readable on its background (4.5:1).
+pub(super) fn greyed(active: bool) -> egui::Color32 {
+    match active {
+        true => ui_kit::color::LABEL,
+        false => ui_kit::color::DISABLED,
+    }
+}
+
 /// One result row: label with the match highlighted, menu path, shortcut.
 fn palette_row(ui: &mut egui::Ui, entry: &Entry, query: &str, active: bool) -> egui::Response {
     use ui_kit::color;
@@ -1116,7 +1125,7 @@ fn palette_row(ui: &mut egui::Ui, entry: &Entry, query: &str, active: bool) -> e
     let text = if entry.enabled {
         color::TEXT
     } else {
-        color::DISABLED
+        greyed(active)
     };
     let format = |font_id, color| TextFormat {
         font_id,

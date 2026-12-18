@@ -3589,6 +3589,13 @@ impl AtelierApp {
     /// Tab gave it (a clicked one gives it up: Space and the shortcuts stay
     /// the app's). Then remembers whether something has the keyboard.
     fn keep_focus_on_text(&mut self, ctx: &egui::Context) {
+        // Given the keyboard at the start of the frame (Tab, a dialog's
+        // first field) but not drawn: its window closed meanwhile.
+        if let Some(id) = ctx.memory(|m| m.focused())
+            && !ctx.viewport(|v| v.this_pass.widgets.get(id).is_some())
+        {
+            ctx.memory_mut(|m| m.surrender_focus(id));
+        }
         let tab = ctx.input(|i| {
             i.events.iter().rev().find_map(|e| match e {
                 egui::Event::Key {

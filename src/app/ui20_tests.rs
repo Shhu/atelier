@@ -211,8 +211,14 @@ fn cancel_forgets_what_was_typed() {
         h.state_mut().doc.as_mut().unwrap().active = at;
         h.state_mut().layer_set.clear();
     };
+    // What the dialogs open with the next time.
+    let settings = |h: &H| {
+        let a = h.state();
+        (a.vop.offset, a.vop.each, a.vop.repeat, a.filters.stroke_options)
+    };
     for (name, action) in dialogs {
         let mut h = app();
+        let kept = settings(&h);
         aim(&mut h, action);
         h.state_mut().run(action);
         h.run_steps(6);
@@ -229,15 +235,13 @@ fn cancel_forgets_what_was_typed() {
         h.run_steps(6);
         assert_eq!(focused(&h), field, "{name}");
         assert_eq!(focused_value(&h), before, "{name}: as before");
-        // OK keeps what was typed.
+        assert!(settings(&h) == kept, "{name}: the settings as they were");
+        // OK keeps what was typed (taken at once: the command itself may
+        // wait for the background pool, busy with other tests).
         typed(&mut h, "5");
         press(&mut h, Modifiers::NONE, Key::Enter);
-        h.run_steps(6);
-        assert!(!h.state().modal_open(), "{name}: closed by Enter");
-        aim(&mut h, action);
-        h.state_mut().run(action);
-        h.run_steps(6);
-        assert_eq!(focused_value(&h), "5", "{name}: kept on OK");
+        assert!(h.state().vop.dialog.is_none() && !h.state().filters.stroke_open, "{name}: closed by Enter");
+        assert!(settings(&h) != kept, "{name}: kept on OK");
     }
 }
 
@@ -516,4 +520,172 @@ fn new_document_proposes_the_size_copied() {
     h.run_steps(4);
     assert_eq!(h.state().tab_count(), 2);
     assert_eq!((doc(&h).width(), doc(&h).height()), copied);
+}
+
+/// At 1280 px in French, pointer over a large canvas, the status bar
+/// shows every tool's keys that end or cancel what is under way and Fit on
+/// Screen: the others leave first. (The Pen's Enter and Backspace, the
+/// Crop's Esc, the Hand's Ctrl+0 were left out.)
+#[test]
+fn the_status_bar_keeps_each_tools_key_hints() {
+    for lang in [Lang::Fr, Lang::En] {
+        i18n::set_lang(lang);
+        let mut h = Harness::builder().with_size([1280.0, 720.0]).build_eframe(|cc| {
+            let mut app = AtelierApp::new(cc, None);
+            let doc = Document::new(
+                image::RgbaImage::from_pixel(2400, 1600, image::Rgba([200, 30, 30, 255])),
+                Some("affiche-printemps-definitive.png".into()),
+            );
+            app.doc = Some(doc);
+            app
+        });
+        h.run_steps(4);
+        let mut missing = Vec::new();
+        for tool in Tool::ALL {
+            h.state_mut().set_tool(tool);
+            h.run_steps(2);
+            h.hover_at(pos2(500.0, 400.0));
+            h.run_steps(3);
+            for (key, what) in h.state().key_hints(&h.ctx) {
+                if status_bar::hint_rank(&h.ctx, &key) == 0 && h.query_all_by_label(&what).next().is_none() {
+                    missing.push(format!("{tool:?}: {key} {what}"));
+                }
+            }
+        }
+        assert!(missing.is_empty(), "{lang:?}: {missing:#?}");
+    }
+    i18n::set_lang(Lang::En);
+}
+
+/// Curves at 1280 × 720 in French: its hint shows whole (its last line was
+/// under the edge of the dialog's body, which scrolled). The graph gives up
+/// a little height for it, only in a low window.
+#[test]
+fn the_curves_hint_shows_whole_in_a_low_window() {
+    for (lang, height) in [(Lang::Fr, 720.0), (Lang::En, 720.0), (Lang::Fr, 1080.0)] {
+        i18n::set_lang(lang);
+        let mut h = Harness::builder().with_size([1280.0, height]).build_eframe(|cc| {
+            let mut app = AtelierApp::new(cc, None);
+            app.doc = Some(Document::new(image::RgbaImage::from_pixel(240, 160, image::Rgba([200, 30, 30, 255])), None));
+            app
+        });
+        h.run_steps(4);
+        h.state_mut().run(Action::Adjust(AdjustKind::Curves));
+        h.run_steps(8);
+        let hidden = dialogs::hidden_body(&h.ctx, "adjustment");
+        assert!(hidden <= 0.5, "{lang:?} {height}: {hidden} px out of sight");
+        let shrink: f32 = h.ctx.data(|d| d.get_temp(egui::Id::new("curves-graph-shrink"))).unwrap_or(0.0);
+        if height > 1000.0 {
+            assert_eq!(shrink, 0.0, "a square graph when there is room");
+        }
+    }
+    i18n::set_lang(Lang::En);
+}
+
+/// The text caret drawn in `h`'s last frame, and the right edge of the
+/// text drawn just left of it, at the same height.
+fn caret_and_text(h: &H) -> Option<(f32, f32)> {
+    let stroke = h.ctx.style_of(egui::Theme::Dark).visuals.text_cursor.stroke;
+    let shapes = &h.output().shapes;
+    let caret = shapes.iter().find_map(|c| match &c.shape {
+        egui::Shape::LineSegment { points, stroke: s } if *s == stroke => Some(points[0].lerp(points[1], 0.5)),
+        _ => None,
+    })?;
+    let text = shapes
+        .iter()
+        .filter_map(|c| match &c.shape {
+            egui::Shape::Text(t) => {
+                let r = t.visual_bounding_rect();
+                (r.y_range().contains(caret.y) && r.right() <= caret.x + 2.0 && r.right() > caret.x - 40.0)
+                    .then_some(r.right())
+            }
+            _ => None,
+        })
+        .reduce(f32::max)?;
+    Some((caret.x, text))
+}
+
+/// The caret of a value being typed in stands apart from its last digit
+/// (it touched it): number fields, the sliders' value fields, Levels'.
+#[test]
+fn the_caret_stands_apart_from_the_last_digit() {
+    for (name, action) in [
+        ("Image Size", Action::ImageSize),
+        ("Gaussian Blur", Action::Filter(crate::filters::FilterKind::GaussianBlur)),
+        ("Levels", Action::Adjust(AdjustKind::Levels)),
+    ] {
+        let mut h = app();
+        h.state_mut().doc.as_mut().unwrap().active = 0;
+        h.state_mut().run(action);
+        h.run_steps(6);
+        typed(&mut h, "42");
+        let (caret, text) = caret_and_text(&h).unwrap_or_else(|| panic!("{name}: a caret after a value ({})", focused(&h)));
+        // (The caret's line is 2 px wide, centered on its x.)
+        let gap = caret - 1.0 - text;
+        assert!(gap >= ui_kit::CARET_ROOM - 1.5, "{name}: {gap} px between the digit and the caret");
+    }
+}
+
+/// One focus style: the Levels' values, Curves' and a layer's name edited
+/// in its row get the accent border of the kit's fields (they had a white
+/// one, or none); a drop-down given the keyboard isn't ringed twice.
+#[test]
+fn fields_have_one_focus_style() {
+    let accent_border = |h: &H| {
+        h.output().shapes.iter().any(|c| {
+            matches!(&c.shape, egui::Shape::Rect(r) if r.stroke.color == ui_kit::color::ACCENT && r.stroke.width == 1.0)
+        })
+    };
+    let white_border = |h: &H| {
+        h.output().shapes.iter().any(|c| {
+            matches!(&c.shape, egui::Shape::Rect(r) if r.stroke.color == ui_kit::color::TEXT && r.stroke.width >= 1.0)
+        })
+    };
+    // Levels.
+    let mut h = app();
+    h.state_mut().doc.as_mut().unwrap().active = 0;
+    h.state_mut().run(Action::Adjust(AdjustKind::Levels));
+    h.run_steps(6);
+    assert!(focused(&h).contains("Input black"), "{}", focused(&h));
+    assert!(accent_border(&h) && !white_border(&h), "Levels");
+    // A layer's name.
+    let mut h = app();
+    let at = first_name(&mut h);
+    double_click(&mut h, at);
+    assert!(h.state().layer_rename.is_some());
+    assert!(accent_border(&h) && !white_border(&h), "rename");
+    // A drop-down reached with Tab: its own accent frame, no ring.
+    let rings = |h: &H| {
+        h.output()
+            .shapes
+            .iter()
+            .filter(|c| matches!(&c.shape, egui::Shape::Rect(r) if r.stroke.color == ui_kit::color::ACCENT && r.stroke.width == 1.5))
+            .count()
+    };
+    let mut h = app();
+    h.state_mut().run(Action::ImageSize);
+    h.run_steps(6);
+    // (A field has the keyboard: no ring, its border.)
+    let none = rings(&h);
+    for _ in 0..20 {
+        press(&mut h, Modifiers::NONE, Key::Tab);
+        if focused(&h).starts_with("ComboBox") {
+            break;
+        }
+    }
+    assert!(focused(&h).starts_with("ComboBox"), "{}", focused(&h));
+    assert_eq!(rings(&h), none, "no ring around its accent frame");
+}
+
+/// About's links have room around their text for their focus ring.
+#[test]
+fn links_have_room_for_their_ring() {
+    let mut h = app();
+    h.state_mut().run(Action::Workspace(workspace::Command::About));
+    h.run_steps(4);
+    let label = t!("ui3-menu-website");
+    let r = h.get_by_label(&label).rect();
+    let font = egui::FontId::proportional(ui_kit::TEXT_SIZE);
+    let text = h.ctx.fonts_mut(|f| f.layout_no_wrap(label.clone(), font, Color32::WHITE).size().x);
+    assert!(r.width() >= text + 8.0 - 0.5, "{r:?} for {text}");
 }

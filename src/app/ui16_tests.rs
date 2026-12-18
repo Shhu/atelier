@@ -334,6 +334,7 @@ fn palette_text_contrast() {
     for (what, fg, bg) in [
         ("label on a hovered button", LABEL, BUTTON_HOVER),
         ("label on a selected row", LABEL, ACCENT_SOFT),
+        ("greyed command on the highlighted row", super::palette::greyed(true), ACCENT_SOFT),
         ("label on a button", LABEL, BG3),
         ("muted on the selection", MUTED, SELECTION),
         ("text on the selection", TEXT, SELECTION),
