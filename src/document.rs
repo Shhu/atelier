@@ -11,7 +11,7 @@ use crate::compose;
 pub use crate::compose::{BlendMode, Cover};
 use crate::compose::gradient::GradientFill;
 use crate::compose::styles::{Effects, Styles, render_styles};
-use crate::elements::group_pixels;
+use crate::elements::group_shown;
 use crate::guides::{self, Guide};
 use crate::i18n::t;
 use crate::mask_ops;
@@ -36,6 +36,8 @@ mod measures;
 mod memory16_tests;
 #[cfg(test)]
 mod cover16_tests;
+#[cfg(test)]
+mod cover18_tests;
 mod native;
 mod pdf_open;
 mod psd;
@@ -420,6 +422,53 @@ impl Layer {
             Pixels::Image(i) => Cow::Borrowed(&**i),
             Pixels::Cover(_, made) if made.get().is_some() => Cow::Borrowed(self.image()),
             Pixels::Cover(c, _) => Cow::Owned(c.to_rgba()),
+        }
+    }
+
+    /// Puts its pixels in `out`, their corner at `at` (as
+    /// `image::imageops::replace`): those of a cover without making its
+    /// image.
+    pub fn replace_into(&self, out: &mut RgbaImage, at: (i64, i64)) {
+        let Pixels::Cover(c, made) = &self.pixels else {
+            return image::imageops::replace(out, self.image(), at.0, at.1);
+        };
+        if let Some(i) = made.get() {
+            return image::imageops::replace(out, &**i, at.0, at.1);
+        }
+        let (w, h) = (i64::from(c.width()), i64::from(c.height()));
+        let (ow, oh) = (i64::from(out.width()), i64::from(out.height()));
+        let (x0, x1) = (at.0.max(0), (at.0 + w).min(ow));
+        let (y0, y1) = (at.1.max(0), (at.1 + h).min(oh));
+        if x0 >= x1 || y0 >= y1 {
+            return;
+        }
+        let row = ow as usize * 4;
+        use rayon::prelude::*;
+        out.par_chunks_exact_mut(row)
+            .skip(y0 as usize)
+            .take((y1 - y0) as usize)
+            .enumerate()
+            .for_each(|(i, line)| {
+                let px = &mut line[x0 as usize * 4..x1 as usize * 4];
+                c.rgba_row((y0 + i as i64 - at.1) as u32, (x0 - at.0) as u32, px);
+            });
+    }
+
+    /// Which of its pixels show (opacity above 0), row by row.
+    pub fn shown(&self) -> Vec<bool> {
+        let (w, h) = self.size();
+        match &self.pixels {
+            Pixels::Cover(c, _) => {
+                let mut out = vec![false; w as usize * h as usize];
+                use rayon::prelude::*;
+                out.par_chunks_exact_mut(w.max(1) as usize).enumerate().for_each(|(y, row)| {
+                    for (x, v) in row.iter_mut().enumerate() {
+                        *v = c.get(x as u32, y as u32) > 0;
+                    }
+                });
+                out
+            }
+            Pixels::Image(i) => i.pixels().map(|p| p.0[3] > 0).collect(),
         }
     }
 
@@ -975,12 +1024,7 @@ pub fn intersect(a: PixelRect, b: PixelRect) -> Option<PixelRect> {
 /// if any, transparent elsewhere.
 fn pixels_within(layer: &Layer, r: PixelRect, selection: Option<&Selection>) -> RgbaImage {
     let mut out = RgbaImage::new(r.w, r.h);
-    image::imageops::replace(
-        &mut out,
-        layer.image(),
-        layer.offset.0 - r.x,
-        layer.offset.1 - r.y,
-    );
+    layer.replace_into(&mut out, (layer.offset.0 - r.x, layer.offset.1 - r.y));
     if let Some(s) = selection.filter(|s| s.inverted || s.mask.is_some()) {
         use rayon::prelude::*;
         let w = r.w as usize * 4;
@@ -2238,12 +2282,13 @@ impl Document {
     }
 
     /// Splits the active layer into one layer per group of visible pixels
-    /// (see [`group_pixels`]). Each new layer is cropped to its content and
+    /// (see [`group_shown`]). Each new layer is cropped to its content and
     /// keeps its place. Returns the number of elements found; the layer is
     /// not modified if there is only one.
     pub fn split_active(&mut self, gap: u32) -> usize {
         let src = self.active_layer().clone();
-        let groups = group_pixels(src.image(), gap);
+        let (w, h) = src.size();
+        let groups = group_shown(src.shown(), w as usize, h as usize, gap);
         if groups.boxes.len() <= 1 {
             return groups.boxes.len();
         }
@@ -2445,7 +2490,8 @@ impl Document {
     ) -> Option<RgbaImage> {
         let layer = self.target_layer()?;
         let layer = &*layer;
-        let mut out = layer.image().clone();
+        // A cover's image is made for this only, not kept.
+        let mut out = layer.flat_image().into_owned();
         let Some(selection) = within else {
             op(&mut out);
             return Some(out);
@@ -2455,8 +2501,7 @@ impl Document {
         if x0 >= x1 || y0 >= y1 {
             return None;
         }
-        let mut part =
-            image::imageops::crop_imm(layer.image(), x0, y0, x1 - x0, y1 - y0).to_image();
+        let mut part = image::imageops::crop_imm(&out, x0, y0, x1 - x0, y1 - y0).to_image();
         op(&mut part);
         let (row, part_row) = (out.width() as usize * 4, (x1 - x0) as usize * 4);
         let rows = &mut out.as_mut()[y0 as usize * row..y1 as usize * row];
@@ -2513,7 +2558,7 @@ impl Document {
     /// no longer fits them.
     pub fn put_processed_active(&mut self, name: String, image: RgbaImage) -> bool {
         self.with_target(|doc| {
-            if doc.active_layer().image().dimensions() != image.dimensions() {
+            if doc.active_layer().size() != image.dimensions() {
                 return false;
             }
             doc.checkpoint(name);

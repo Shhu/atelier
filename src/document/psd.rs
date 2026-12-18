@@ -1691,4 +1691,37 @@ mod interop_tests {
         let (data, _) = write::document(&doc, None, false).unwrap();
         assert!(read::document(&data).unwrap().notes.is_empty());
     }
+
+    /// Many layers of one color: kept as covers once opened, and the memory
+    /// asked counts their planes only for those decoding at once (one per
+    /// core), not for all of them.
+    #[test]
+    fn layers_of_one_color_open_as_covers_within_a_closer_budget() {
+        let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
+        let (n, side) = (cores + 6, 64u32);
+        let mut doc = Document::new(RgbaImage::from_pixel(side, side, Rgba([9, 9, 9, 255])), None);
+        for i in 0..n {
+            let mut image = RgbaImage::new(side, side);
+            for (x, y, p) in image.enumerate_pixels_mut() {
+                if !(x + y + i as u32).is_multiple_of(5) {
+                    *p = Rgba([200, i as u8, 30, ((x * 7 + y) % 255 + 1) as u8]);
+                }
+            }
+            doc.add_layer(format!("L{i}"), image, (0, 0));
+        }
+        let (data, _) = write::document(&doc, None, false).unwrap();
+        let opened = read::document(&data).unwrap().doc;
+        assert_eq!(opened.layers.iter().filter(|l| l.cover().is_some()).count(), n + 1);
+        for (a, b) in opened.layers.iter().zip(&doc.layers) {
+            assert!(*a.flat_image() == *b.flat_image(), "{}", b.name);
+        }
+        // It asked 4 + 4 planes + 1 bytes a pixel for every layer, at least
+        // 8 for the background and the merged image: now 4 for each, and 5
+        // more for those decoding at once.
+        let px = u64::from(side * side);
+        let before = (n as u64 * 9 + 16) * px;
+        let open = |m| read::document_within(&data, crate::document::file_io::Budget::of(m)).is_ok();
+        assert!(open(before - 10 * px));
+        assert!(!open((n as u64 + 1) * px * 4));
+    }
 }

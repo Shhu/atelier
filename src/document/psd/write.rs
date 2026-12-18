@@ -20,8 +20,8 @@ const MAX_CHANNELS: usize = 56;
 /// What a record's channels are made of, to compress on the other cores:
 /// the pixels over their visible box (canvas coordinates) with their
 /// layer's position, and the mask.
-/// A layer's pixels: a shape's cover is made into an image only while its
-/// channels are made.
+/// A layer's pixels: a shape's cover is read a row at a time, never made
+/// into an image.
 type Source = Result<Arc<RgbaImage>, Arc<crate::compose::Cover>>;
 
 struct Pixels {
@@ -584,15 +584,22 @@ fn empty_channel() -> Vec<u8> {
 /// lengths of 2 bytes, 4 in a PSB (`big`). A PSD's rows are at most
 /// [`PSD_SIDE`] bytes, which pack within 2 bytes.
 fn rle(plane: &[u8], w: usize, h: usize, big: bool) -> Vec<u8> {
+    rle_rows(w, h, big, |y, row| row.copy_from_slice(&plane[y * w..][..w]))
+}
+
+/// [`rle`] of a plane made a row at a time: `fill(y, row)`.
+fn rle_rows(w: usize, h: usize, big: bool, mut fill: impl FnMut(usize, &mut [u8])) -> Vec<u8> {
     if w == 0 || h == 0 {
         return empty_channel();
     }
     debug_assert!(big || w <= PSD_SIDE as usize);
-    let mut rows = Vec::with_capacity(plane.len() / 2);
+    let mut rows = Vec::new();
     let mut lengths = Vec::with_capacity(h);
-    for row in plane.chunks_exact(w) {
+    let mut row = vec![0; w];
+    for y in 0..h {
+        fill(y, &mut row);
         let at = rows.len();
-        pack_row(row, &mut rows);
+        pack_row(&row, &mut rows);
         lengths.push(rows.len() - at);
     }
     let count = if big { 4 } else { 2 };
@@ -609,19 +616,42 @@ fn rle(plane: &[u8], w: usize, h: usize, big: bool) -> Vec<u8> {
     out
 }
 
-/// One channel of `image` over `r` (canvas coordinates; the layer at
-/// `offset`): `c` 0..3, 3 being alpha.
-fn plane(image: &RgbaImage, offset: (i64, i64), r: PixelRect, c: usize) -> Vec<u8> {
-    let mut out = Vec::with_capacity(r.w as usize * r.h as usize);
-    for y in 0..r.h as i64 {
-        let ly = (r.y + y - offset.1) as u32;
-        let row = &image.as_raw()[(ly as usize * image.width() as usize) * 4..];
-        let lx0 = (r.x - offset.0) as usize;
-        out.extend(
-            row[lx0 * 4..(lx0 + r.w as usize) * 4]
-                .chunks_exact(4)
-                .map(|p| p[c]),
-        );
+/// Fills `out` with channel `c` (0..3, 3 being alpha) of row `y` of the
+/// pixels over `r` (canvas coordinates; the layer at `offset`). `rgba`:
+/// room for a row of a cover.
+fn channel_row(
+    pixels: &Source,
+    offset: (i64, i64),
+    r: PixelRect,
+    (y, c): (usize, usize),
+    rgba: &mut Vec<u8>,
+    out: &mut [u8],
+) {
+    let ly = (r.y + y as i64 - offset.1) as u32;
+    let lx0 = (r.x - offset.0) as usize;
+    let row = match pixels {
+        Ok(image) => {
+            let at = ly as usize * image.width() as usize * 4;
+            &image.as_raw()[at + lx0 * 4..at + (lx0 + out.len()) * 4]
+        }
+        Err(cover) => {
+            rgba.resize(out.len() * 4, 0);
+            cover.rgba_row(ly, lx0 as u32, rgba);
+            &rgba[..]
+        }
+    };
+    for (o, p) in out.iter_mut().zip(row.chunks_exact(4)) {
+        *o = p[c];
+    }
+}
+
+/// One channel of the pixels over `r` (see [`channel_row`]).
+fn plane(pixels: &Source, offset: (i64, i64), r: PixelRect, c: usize) -> Vec<u8> {
+    let w = r.w as usize;
+    let mut out = vec![0; w * r.h as usize];
+    let mut rgba = Vec::new();
+    for (y, row) in out.chunks_exact_mut(w.max(1)).enumerate() {
+        channel_row(pixels, offset, r, (y, c), &mut rgba, row);
     }
     out
 }
@@ -641,16 +671,31 @@ fn channels_of(p: &Pixels, cmyk: Option<&Conversion>, big: bool) -> Vec<(i16, Ve
     let rle = |plane: &[u8], w, h| rle(plane, w, h, big);
     let r = p.rect;
     let (w, h) = (r.w as usize, r.h as usize);
-    let image = p.image.as_ref().map(|(pixels, offset)| {
-        let image = match pixels {
-            Ok(i) => std::borrow::Cow::Borrowed(&**i),
-            Err(c) => std::borrow::Cow::Owned(c.to_rgba()),
-        };
-        (image, offset)
-    });
-    let mut channels: Vec<(i16, Vec<u8>)> = match (&image, cmyk) {
-        (Some((image, offset)), Some(cmyk)) if w * h > 0 => {
-            let planes: Vec<Vec<u8>> = (0..4).map(|c| plane(image, **offset, r, c)).collect();
+    let image = p.image.as_ref().filter(|_| w * h > 0);
+    // Each channel a row at a time (a cover is never made into an image).
+    let rows = |pixels: &Source, offset: (i64, i64), c: usize| {
+        let mut rgba = Vec::new();
+        rle_rows(w, h, big, |y, row| channel_row(pixels, offset, r, (y, c), &mut rgba, row))
+    };
+    let mut channels: Vec<(i16, Vec<u8>)> = match (image, cmyk) {
+        // A cover's inks: those of its color where it shows, of black
+        // elsewhere (as its image's transparent pixels give).
+        (Some((Err(cover), offset)), Some(cmyk)) => {
+            let [cr, cg, cb] = cover.color;
+            let inks = cmyk_planes(&[0, 0, 0, cr, cg, cb], cmyk);
+            let pixels = Err(Arc::clone(cover));
+            let alpha = (-1, rows(&pixels, *offset, 3));
+            let ink = |k: usize| {
+                let mut rgba = Vec::new();
+                rle_rows(w, h, big, |y, row| {
+                    channel_row(&pixels, *offset, r, (y, 3), &mut rgba, row);
+                    row.iter_mut().for_each(|v| *v = inks[k][usize::from(*v > 0)]);
+                })
+            };
+            [alpha].into_iter().chain((0..4).map(|k| (k as i16, ink(k)))).collect()
+        }
+        (Some((pixels, offset)), Some(cmyk)) => {
+            let planes: Vec<Vec<u8>> = (0..4).map(|c| plane(pixels, *offset, r, c)).collect();
             let rgb: Vec<u8> = (0..w * h)
                 .flat_map(|i| [planes[0][i], planes[1][i], planes[2][i]])
                 .collect();
@@ -669,11 +714,9 @@ fn channels_of(p: &Pixels, cmyk: Option<&Conversion>, big: bool) -> Vec<(i16, Ve
             };
             ids.iter()
                 .map(|&(id, c)| {
-                    let data = match &image {
-                        Some((image, offset)) if w * h > 0 => {
-                            rle(&plane(image, **offset, r, c), w, h)
-                        }
-                        _ => empty_channel(),
+                    let data = match image {
+                        Some((pixels, offset)) => rows(pixels, *offset, c),
+                        None => empty_channel(),
                     };
                     (id, data)
                 })

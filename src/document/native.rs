@@ -1025,7 +1025,7 @@ pub(super) fn write(
     // the other cores while this one flattens.
     enum Pixels<'a> {
         Color(&'a RgbaImage),
-        // Made into an image only while encoded.
+        // Encoded row by row, never made into an image.
         Cover(&'a crate::compose::Cover),
         Gray(&'a GrayImage),
     }
@@ -1044,7 +1044,7 @@ pub(super) fn write(
         &images,
         |image| match image {
             Pixels::Color(i) => (i.width() > 0 && i.height() > 0).then(|| encode_png(i)),
-            Pixels::Cover(c) => (c.width() > 0 && c.height() > 0).then(|| encode_png(&c.to_rgba())),
+            Pixels::Cover(c) => (c.width() > 0 && c.height() > 0).then(|| encode_cover(c)),
             Pixels::Gray(i) => (i.width() > 0 && i.height() > 0).then(|| encode_gray(i)),
         },
         || encode_png(&thumbnail(&doc.flatten())),
@@ -2287,6 +2287,29 @@ fn encode_png(image: &RgbaImage) -> Result<Vec<u8>, FileError> {
     let mut png = Vec::new();
     let (w, h) = image.dimensions();
     PngEncoder::new(&mut png).write_image(image.as_raw(), w, h, ExtendedColorType::Rgba8)?;
+    Ok(png)
+}
+
+/// A cover's pixels as an RGBA PNG (as [`encode_png`] of its image),
+/// made a row at a time.
+fn encode_cover(cover: &crate::compose::Cover) -> Result<Vec<u8>, FileError> {
+    let mut png = Vec::new();
+    let (w, h) = cover.dimensions();
+    let mut encoder = png::Encoder::new(&mut png, w, h);
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.set_depth(png::BitDepth::Eight);
+    // As `image`'s PNG encoder does by default.
+    encoder.set_compression(png::Compression::Fast);
+    encoder.set_filter(png::Filter::Adaptive);
+    let mut writer = encoder.write_header().map_err(std::io::Error::from)?;
+    let mut stream = writer.stream_writer().map_err(std::io::Error::from)?;
+    let mut row = vec![0; w as usize * 4];
+    for y in 0..h {
+        cover.rgba_row(y, 0, &mut row);
+        stream.write_all(&row)?;
+    }
+    stream.finish().map_err(std::io::Error::from)?;
+    writer.finish().map_err(std::io::Error::from)?;
     Ok(png)
 }
 
