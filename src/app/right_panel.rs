@@ -31,6 +31,28 @@ const PROPERTIES_KEEP: f32 = 90.0;
 const COMPACT_PANEL: f32 = 450.0;
 /// Temp data: the Properties' height, unscrolled.
 const PROPERTIES_NATURAL: &str = "side-properties-natural";
+/// Temp data: where each section of the Properties ends, from their top.
+const PROPERTIES_ENDS: &str = "side-properties-ends";
+
+/// What the Layers panel wants in the column (see `layers_room`).
+#[derive(Clone, Copy, Debug)]
+pub(super) struct LayersRoom {
+    pub natural: f32,
+    pub least: f32,
+    pub kept: f32,
+    pub compact: bool,
+}
+
+/// The Properties' height above a long list: the end of the first section
+/// past `target` if it isn't past `most`, else of the last one before it,
+/// else `target`.
+pub(super) fn properties_keep(ends: &[f32], target: f32, most: f32) -> f32 {
+    ends.iter()
+        .copied()
+        .find(|&e| e >= target && e <= most.max(target))
+        .or_else(|| ends.iter().copied().filter(|&e| e <= target).reduce(f32::max))
+        .unwrap_or(target)
+}
 /// Buttons under the list, with their top border.
 const FOOTER_HEIGHT: f32 = 28.0;
 /// Gap between the fields of a row.
@@ -44,42 +66,68 @@ const MAX_OFFSET: i64 = 2 * MAX_DIMENSION as i64;
 
 impl AtelierApp {
     /// What the Layers panel wants of a column `full` high: its height
-    /// fitted to the list, its least height (heading, one row, buttons),
-    /// and whether it is compact (the locks in its heading). Heights
-    /// include the tab strip.
-    pub(super) fn layers_room(&self, ui: &Ui, full: Rect) -> (f32, f32, bool) {
+    /// fitted to the list, its least height (heading, one row, buttons), the
+    /// height it keeps before others give up theirs (a few rows), and
+    /// whether it is compact (the locks in its heading). Heights include the
+    /// tab strip.
+    pub(super) fn layers_room(&self, ui: &Ui, full: Rect) -> LayersRoom {
         let compact = full.height() < COMPACT_PANEL;
         let lock_row = if compact { 0.0 } else { LOCK_ROW };
         let fixed = HEADING_HEIGHT + BLEND_ROW + lock_row + 4.0 + FOOTER_HEIGHT;
-        let Some((n, sub)) = self.doc.as_ref().map(|d| {
+        let least = fixed + ROW_HEIGHT;
+        let Some(content) = self.doc.as_ref().map(|d| {
             let rows = shown_rows(d);
-            (rows.len(), smart_rows::height(d, &rows))
+            let n = rows.len().max(1) as f32;
+            n * ROW_HEIGHT + (n - 1.0) * ROW_GAP + smart_rows::height(d, &rows)
         }) else {
-            return (fixed + ROW_HEIGHT, fixed + ROW_HEIGHT, compact);
+            return LayersRoom {
+                natural: least,
+                least,
+                kept: least,
+                compact,
+            };
         };
-        // The list takes the larger share: as many rows as leave the
-        // Properties their height, at most a seventh of the column (at least
-        // `PROPERTIES_KEEP`); they scroll in what is left (and can be
-        // collapsed, or the border dragged).
+        // The list takes the larger share: what leaves the Properties their
+        // height, at most a seventh of the column (at least
+        // `PROPERTIES_KEEP`), up to the end of one of their sections (no
+        // field cut through); the rows scroll in what is left (and the
+        // Properties can be collapsed, or the border dragged).
         let natural = ui
             .data(|d| d.get_temp::<f32>(Id::new(PROPERTIES_NATURAL)))
             .map_or(f32::INFINITY, |h| h + HEADING_HEIGHT);
-        let keep = natural.min((full.height() / 7.0).max(PROPERTIES_KEEP));
-        let room = full.height() - keep - BLOCK_GAP - fixed + ROW_GAP;
-        let visible = MIN_VISIBLE_ROWS.max((room / (ROW_HEIGHT + ROW_GAP)).floor().max(0.0) as usize);
+        let ends: Vec<f32> = ui
+            .data(|d| d.get_temp::<Vec<f32>>(Id::new(PROPERTIES_ENDS)))
+            .unwrap_or_default()
+            .into_iter()
+            .map(|e| e + HEADING_HEIGHT)
+            .collect();
+        let target = (full.height() / 7.0).max(PROPERTIES_KEEP);
+        let keep = properties_keep(&ends, target, full.height() * 0.35).min(natural);
+        let rows = |k: usize| k as f32 * (ROW_HEIGHT + ROW_GAP) - ROW_GAP;
+        // A few rows at least: the Properties then end at the end of a
+        // section above them, if one is.
+        let most = full.height() - BLOCK_GAP - fixed - rows(MIN_VISIBLE_ROWS);
+        let keep = if keep > most {
+            ends.iter().copied().filter(|&e| e <= most).reduce(f32::max).unwrap_or(most)
+        } else {
+            keep
+        };
+        let room = (full.height() - keep - BLOCK_GAP - fixed).max(rows(1));
         // Not while the pointer is over the column: a click on a layer whose
         // Properties are taller would move the rows under it.
-        let id = Id::new("side-visible-rows");
+        let id = Id::new("side-list-room");
         let over = ui.rect_contains_pointer(full);
-        let visible = match ui.data(|d| d.get_temp::<(f32, usize)>(id)) {
+        let room = match ui.data(|d| d.get_temp::<(f32, f32)>(id)) {
             Some((height, kept)) if over && height == full.height() => kept,
-            _ => visible,
+            _ => room,
         };
-        ui.data_mut(|d| d.insert_temp(id, (full.height(), visible)));
-        let rows = n.clamp(1, visible) as f32;
-        let most = visible as f32 * (ROW_HEIGHT + ROW_GAP) - ROW_GAP;
-        let list_height = (rows * ROW_HEIGHT + (rows - 1.0) * ROW_GAP + sub).min(most);
-        (list_height + fixed, ROW_HEIGHT + fixed, compact)
+        ui.data_mut(|d| d.insert_temp(id, (full.height(), room)));
+        LayersRoom {
+            natural: content.min(room) + fixed,
+            least,
+            kept: content.min(rows(MIN_VISIBLE_ROWS)) + fixed,
+            compact,
+        }
     }
 
     /// Least height of the Properties panel in the column, its tab strip
@@ -109,9 +157,14 @@ impl AtelierApp {
 
     /// In the Properties' tab strip: the kind of the active layer.
     pub(super) fn properties_strip(&mut self, ui: &mut Ui) {
-        if let Some(doc) = &self.doc {
-            badge(ui, &kind_label(doc.active_layer()));
+        if let Some(kind) = self.properties_kind() {
+            badge(ui, &kind);
         }
+    }
+
+    /// The kind of the active layer, in the Properties' tab strip.
+    pub(super) fn properties_kind(&self) -> Option<String> {
+        self.doc.as_ref().map(|d| kind_label(d.active_layer()))
     }
     // ------------------------------------------------------------ properties
 
@@ -136,14 +189,17 @@ impl AtelierApp {
         let mut fill = None;
         let mut action = None;
         let top = ui.min_rect().height();
+        let ends_id = Id::new(PROPERTIES_ENDS);
+        ui.data_mut(|d| d.insert_temp::<Vec<f32>>(ends_id, Vec::new()));
+        let mut origin = 0.0;
         let scrolled = egui::ScrollArea::vertical()
             .auto_shrink([false, false])
             .min_scrolled_height(0.0)
             .show(ui, |ui| {
+                origin = ui.min_rect().top();
                 ui.spacing_mut().item_spacing.y = 0.0;
                 section(ui, None, |ui| {
-                    let focus = std::mem::take(&mut self.focus_name);
-                    name_field(ui, &mut name, focus);
+                    name_field(ui, &mut name);
                     if locked {
                         locked_notice(ui);
                     }
@@ -219,9 +275,16 @@ impl AtelierApp {
                     });
                 }
             });
-        // Their height unscrolled: what a tall panel leaves to the Layers.
+        // Their height unscrolled: what a tall panel leaves to the Layers;
+        // where their sections end.
         let natural = top + scrolled.content_size.y;
-        ui.data_mut(|d| d.insert_temp(Id::new(PROPERTIES_NATURAL), natural));
+        ui.data_mut(|d| {
+            d.insert_temp(Id::new(PROPERTIES_NATURAL), natural);
+            let ends = d.get_temp_mut_or_default::<Vec<f32>>(ends_id);
+            for e in ends.iter_mut() {
+                *e += top - origin;
+            }
+        });
 
         let Some(doc) = &self.doc else { return };
         let layer = doc.active_layer();
@@ -548,19 +611,7 @@ impl AtelierApp {
             return;
         };
         ui.spacing_mut().item_spacing.x = 6.0;
-        // The count, as a small pill (its tooltip says it in words).
-        let tip = t!("side-layer-count", count = n);
-        let galley = ui
-            .painter()
-            .layout_no_wrap(n.to_string(), ui_kit::mono(10.0), color::MUTED);
-        let (pill, response) =
-            ui.allocate_exact_size(vec2(galley.size().x + 12.0, 16.0), Sense::hover());
-        ui.painter().rect_filled(pill, 8.0, color::BG0);
-        ui.painter()
-            .galley(pill.center() - galley.size() / 2.0, galley, color::MUTED);
-        response
-            .on_hover_text(&tip)
-            .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, &tip));
+        count_pill(ui, n);
         if compact {
             // Four locks, as the row lays them out.
             let side = ui_kit::ICON_BUTTON;
@@ -600,7 +651,11 @@ impl AtelierApp {
             pos2(rect.left() + 4.0, top),
             pos2(rect.right() - 4.0, (footer.top() - 4.0).max(top)),
         );
-        self.layer_rows(&mut ui.new_child(UiBuilder::new().max_rect(list)));
+        // The rows stay in the list's room, however low (never over the
+        // buttons).
+        let mut rows = ui.new_child(UiBuilder::new().max_rect(list));
+        rows.set_clip_rect(list.intersect(ui.clip_rect()));
+        self.layer_rows(&mut rows);
         ui.painter()
             .hline(footer.x_range(), footer.top() + 0.5, line());
         let mut buttons = ui.new_child(
@@ -702,7 +757,11 @@ impl AtelierApp {
         let target_mask = doc.mask_targeted();
         let filter_mask = doc.filter_mask_targeted();
         let mut click = None;
-        let mut rename = false;
+        let mut rename = None;
+        // The name being edited in its row: kept, given up (Esc), or done.
+        let mut renaming = self.layer_rename.take();
+        let mut renamed = None;
+        let mut rename_seen = false;
         let mut visibility = None;
         let mut unlock = None;
         let mut fold = None;
@@ -749,8 +808,9 @@ impl AtelierApp {
         let mut filter_rows = smart_rows::FilterRows::default();
         let mut in_view = self.layer_list_view;
         let Some(doc) = &self.doc else { return };
-        egui::ScrollArea::vertical()
+        let _scrolled = egui::ScrollArea::vertical()
             .max_height(height)
+            .min_scrolled_height(0.0)
             .auto_shrink([false, true])
             .show_viewport(ui, |ui, viewport| {
                 in_view = (viewport.top(), viewport.bottom());
@@ -1001,7 +1061,20 @@ impl AtelierApp {
                         let name_y = rect.center().y - name_galley.size().y / 2.0;
                         let name_rect =
                             Rect::from_min_size(pos2(text.left(), name_y), name_galley.size());
-                        text_painter.galley(pos2(text.left(), name_y), name_galley, name_color);
+                        if let Some(edit) = renaming.as_mut().filter(|r| r.id == layer.id) {
+                            rename_seen = true;
+                            let field = Rect::from_min_max(
+                                pos2(text.left() - 4.0, rect.top() + 1.0),
+                                pos2(text.right().max(text.left() + 40.0), rect.bottom() - 1.0),
+                            );
+                            match rename_field(ui, field, edit) {
+                                Some(true) => renamed = Some((layer.id, edit.text.clone())),
+                                Some(false) => renamed = Some((layer.id, layer.name.clone())),
+                                None => {}
+                            }
+                        } else {
+                            text_painter.galley(pos2(text.left(), name_y), name_galley, name_color);
+                        }
 
                         let tip = layer_row_tip(ui.ctx());
                         let row = row.on_hover_ui(|ui| {
@@ -1052,7 +1125,7 @@ impl AtelierApp {
                         let on_name = on(Some(name_rect)) || !layer.has_pixels();
                         if row.double_clicked() {
                             if part == RowPart::Name && on_name {
-                                rename = true;
+                                rename = Some((layer.id, layer.name.clone()));
                             } else if layer.artboard.is_some() {
                                 // Zoom to fit the artboard.
                                 let fit = artboard_tool::Command::Fit(i);
@@ -1093,6 +1166,10 @@ impl AtelierApp {
                     });
                 }
             });
+        // Where the list was shown, for tests.
+        #[cfg(test)]
+        ui.ctx()
+            .data_mut(|d| d.insert_temp(Id::new("layers-list-shown"), _scrolled.inner_rect));
         if in_view != self.layer_list_view {
             // Rows came into view without their thumbnails.
             ui.ctx().request_repaint();
@@ -1219,8 +1296,22 @@ impl AtelierApp {
         if let Some(action) = menu_action {
             self.run(action);
         }
-        if rename {
-            self.focus_name = true;
+        // A name edited: done (Enter, a click elsewhere, its row gone from
+        // view) or given up (Esc); it never waits for a later frame.
+        match renaming {
+            Some(edit) if renamed.is_none() && !rename_seen => renamed = Some((edit.id, edit.text)),
+            Some(edit) if renamed.is_none() => self.layer_rename = Some(edit),
+            _ => {}
+        }
+        if let Some((id, name)) = renamed {
+            self.rename_layer(id, name);
+        }
+        if let Some((id, text)) = rename {
+            self.layer_rename = Some(LayerRename {
+                id,
+                text,
+                fresh: true,
+            });
         }
         if let Some(i) = unlock {
             self.unlock_layer(i);
@@ -1262,6 +1353,31 @@ impl AtelierApp {
             {
                 self.reset_pending_but_crop();
             }
+        }
+    }
+
+    /// The layer `id` named `name` (its name edited in its row): one step.
+    pub(super) fn rename_layer(&mut self, id: u64, name: String) {
+        let same = |app: &Self| {
+            app.doc.as_ref().is_none_or(|d| {
+                d.layers.iter().find(|l| l.id == id).is_none_or(|l| l.name == name)
+            })
+        };
+        if same(self) {
+            return;
+        }
+        // A text being typed ends first (an empty new one goes away).
+        self.commit_text();
+        if same(self) {
+            return;
+        }
+        self.record_change(t!("xchg-hist-rename-layer"), None);
+        if let Some(layer) = self
+            .doc
+            .as_mut()
+            .and_then(|d| d.layers.iter_mut().find(|l| l.id == id))
+        {
+            layer.name = name;
         }
     }
 
@@ -1472,6 +1588,51 @@ fn property_step(prop: &str, layer: &Layer) -> String {
         "content" => t!("xchg-hist-modify-layer", name = kind_label(layer)),
         _ => t!("xchg-hist-mask-properties"),
     }
+}
+
+/// A layer's name being edited in its row (a double click on it), like
+/// the reference editor.
+pub(super) struct LayerRename {
+    pub id: u64,
+    pub text: String,
+    /// Just opened: takes the keyboard, the whole name selected.
+    pub fresh: bool,
+}
+
+/// The field of a name edited in its row, in `rect`: `Some(true)` when it
+/// is done (Enter, or a click elsewhere), `Some(false)` given up (Esc).
+fn rename_field(ui: &mut Ui, rect: Rect, edit: &mut LayerRename) -> Option<bool> {
+    let id = Id::new("layer_rename");
+    let mut out = ui
+        .scope_builder(UiBuilder::new().max_rect(rect), |ui| {
+            egui::TextEdit::singleline(&mut edit.text)
+                .id(id)
+                .font(FontId::proportional(ui_kit::TEXT_SIZE))
+                .margin(Margin::symmetric(3, 2))
+                .desired_width(rect.width())
+                .min_size(rect.size())
+                .show(ui)
+        })
+        .inner;
+    out.response.widget_info(|| {
+        egui::WidgetInfo::text_edit(true, String::new(), &edit.text, t!("panel-name"))
+    });
+    if std::mem::take(&mut edit.fresh) {
+        let len = edit.text.chars().count();
+        out.state
+            .cursor
+            .set_char_range(Some(egui::text::CCursorRange::two(
+                egui::text::CCursor::new(0),
+                egui::text::CCursor::new(len),
+            )));
+        out.state.store(ui.ctx(), id);
+        ui.ctx().memory_mut(|m| m.request_focus(id));
+        return None;
+    }
+    if !out.response.has_focus() && !out.response.gained_focus() {
+        return Some(!ui.input(|i| i.key_pressed(Key::Escape)));
+    }
+    None
 }
 
 /// Where a click on a row of the Layers list landed.
@@ -1692,8 +1853,25 @@ pub(super) fn panel_line() -> UiStroke {
     UiStroke::new(1.0, color::PANEL_LINE)
 }
 
+/// The Layers' count, as a small pill in their tab strip (its tooltip says
+/// it in words).
+pub(super) fn count_pill(ui: &mut Ui, n: usize) {
+    let tip = t!("side-layer-count", count = n);
+    let galley = ui
+        .painter()
+        .layout_no_wrap(n.to_string(), ui_kit::mono(10.0), color::MUTED);
+    let (pill, response) =
+        ui.allocate_exact_size(vec2(galley.size().x + 12.0, 16.0), Sense::hover());
+    ui.painter().rect_filled(pill, 8.0, color::BG0);
+    ui.painter()
+        .galley(pill.center() - galley.size() / 2.0, galley, color::MUTED);
+    response
+        .on_hover_text(&tip)
+        .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, &tip));
+}
+
 /// Small grey label (layer kind in the Properties heading).
-fn badge(ui: &mut Ui, text: &str) {
+pub(super) fn badge(ui: &mut Ui, text: &str) {
     let galley = ui
         .painter()
         .layout_no_wrap(text.to_owned(), ui_kit::medium(11.0), color::MUTED);
@@ -1723,25 +1901,17 @@ fn section(ui: &mut Ui, title: Option<&str>, add: impl FnOnce(&mut Ui)) {
             }
             add(ui);
         });
+    // Where it ends (see `properties_keep`).
+    let end = ui.cursor().top();
+    ui.data_mut(|d| {
+        d.get_temp_mut_or_default::<Vec<f32>>(Id::new(PROPERTIES_ENDS))
+            .push(end);
+    });
 }
 
-/// Layer name, label inside. `focus`: whole name selected, ready to replace
-/// (double-click in the list).
-fn name_field(ui: &mut Ui, name: &mut String, focus: bool) {
-    let id = Id::new("layer_name");
-    let mut output = ui_kit::text_field(ui, &t!("panel-name"), name, id);
-    if focus {
-        let len = name.chars().count();
-        output
-            .state
-            .cursor
-            .set_char_range(Some(egui::text::CCursorRange::two(
-                egui::text::CCursor::new(0),
-                egui::text::CCursor::new(len),
-            )));
-        output.state.store(ui.ctx(), id);
-        ui.ctx().memory_mut(|m| m.request_focus(id));
-    }
+/// Layer name, label inside.
+fn name_field(ui: &mut Ui, name: &mut String) {
+    ui_kit::text_field(ui, &t!("panel-name"), name, Id::new("layer_name"));
 }
 
 fn locked_notice(ui: &mut Ui) {

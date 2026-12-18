@@ -4,13 +4,24 @@
 
 use super::dialogs::{DialogSpec, floating_dialog};
 use super::dock::{Dock, Group, Panel, Target};
-use super::right_panel::{BLOCK_GAP, HEADING_HEIGHT, paint_block, panel_line};
+use super::right_panel::{self, BLOCK_GAP, HEADING_HEIGHT, paint_block, panel_line};
 use super::*;
 use egui::{Align2, Id, LayerId, Order, Ui, UiBuilder};
 use ui_kit::color;
 
 /// Height of a group's tab strip.
 pub(super) const STRIP: f32 = HEADING_HEIGHT;
+/// From a floating group's body to its window's sides, and to its strip:
+/// the Layers and Properties span it, as docked.
+const FLOAT_MARGIN: Vec2 = vec2(8.0, 16.0);
+/// Above and below a docked panel's content (other than Properties and
+/// Layers).
+const COLUMN_PAD: f32 = 6.0;
+/// Body of a docked panel that says there is no image.
+const NO_IMAGE_BODY: f32 = 48.0;
+/// With no group docked, the width along the right of the window where a
+/// dropped tab or group makes the column again.
+const EMPTY_DROP: f32 = 48.0;
 /// Least body of a panel other than Properties and Layers.
 const MIN_BODY: f32 = 60.0;
 /// Half the height of the drop zone between two groups of the column.
@@ -19,6 +30,14 @@ const EDGE: f32 = 7.0;
 const FLOAT_WIDTH: f32 = 282.0;
 /// Height of a tab, in its strip.
 const TAB_HEIGHT: f32 = 22.0;
+/// Least width of a tab that isn't in front: its name cut short, with "…".
+const MIN_TAB: f32 = 44.0;
+/// Between two tabs.
+const TAB_GAP: f32 = 2.0;
+/// The button that lists the tabs that don't fit.
+const MORE: f32 = 20.0;
+/// Corners of a tab: the kit's.
+const TAB_RADIUS: f32 = 5.0;
 
 /// A panel's content, in its group: `height`, the body height it wants
 /// when floating (`None`: as high as its content).
@@ -77,12 +96,13 @@ pub(super) struct Drag {
 /// A place to drop, as laid out this frame.
 #[derive(Clone, Debug)]
 enum Zone {
-    /// Among a group's tabs: `edges`, the left of each tab, then the right
-    /// of the last.
+    /// Among a group's tabs: `edges`, the left of each tab shown and its
+    /// place in the group, then the right of the last and the place after
+    /// it.
     Strip {
         rect: Rect,
         group: u32,
-        edges: Vec<f32>,
+        edges: Vec<(f32, usize)>,
     },
     /// On a group: added as its last tab.
     Body { rect: Rect, group: u32, tabs: usize },
@@ -113,9 +133,9 @@ impl Zone {
     fn target(&self, p: Pos2) -> (Target, Lit) {
         match self {
             Zone::Strip { rect, group, edges } => {
-                let mids: Vec<f32> = edges.windows(2).map(|w| (w[0] + w[1]) / 2.0).collect();
-                let index = mids.iter().filter(|&&m| m < p.x).count();
-                let x = edges.get(index).copied().unwrap_or(rect.left() + 4.0);
+                let mids: Vec<f32> = edges.windows(2).map(|w| (w[0].0 + w[1].0) / 2.0).collect();
+                let k = mids.iter().filter(|&&m| m < p.x).count();
+                let (x, index) = edges.get(k).copied().unwrap_or((rect.left() + 4.0, 0));
                 let bar = Rect::from_x_y_ranges(
                     x - 1.0..=x + 1.0,
                     rect.top() + 3.0..=rect.bottom() - 3.0,
@@ -170,6 +190,15 @@ pub(super) struct DockUi {
     split: Option<(u32, u32, f32, f32, f32)>,
 }
 
+/// What a group's strip shows on the right of its tabs, for its front
+/// panel.
+enum StripExtra {
+    /// The Layers' count.
+    Count(usize),
+    /// The kind of layer the Properties show.
+    Kind(String),
+}
+
 /// What a tab strip asks for.
 enum Ask {
     Activate(u32, usize),
@@ -179,12 +208,53 @@ enum Ask {
     CloseGroup(u32),
 }
 
-/// A group's tab strip in `strip`: its tabs, then the room left (for the
-/// front panel's buttons). `moves`: dragging the empty part drags the
-/// group (in the column; a floating group moves with its window).
+/// Tabs' widths in a strip `room` wide, `wanted` the width each wants: all
+/// as they want when they fit; otherwise the one in front (`front`) whole
+/// and the others narrower, `MIN_TAB` at least, as many as fit (`None`:
+/// listed by the `MORE` button instead, never the front one). Says whether
+/// the button shows.
+pub(super) fn tab_widths(wanted: &[f32], front: usize, room: f32) -> (Vec<Option<f32>>, bool) {
+    let n = wanted.len();
+    let gaps = |c: usize| TAB_GAP * c.saturating_sub(1) as f32;
+    if wanted.iter().sum::<f32>() + gaps(n) <= room {
+        return (wanted.iter().map(|&w| Some(w)).collect(), false);
+    }
+    let front = front.min(n.saturating_sub(1));
+    // The front one and the first `c - 1` others, as many as fit.
+    for c in (1..=n).rev() {
+        let more = c < n;
+        let room = room - if more { MORE + TAB_GAP } else { 0.0 };
+        let others = (c - 1) as f32;
+        let front_w = wanted[front].min(room - others * (MIN_TAB + TAB_GAP));
+        if c > 1 && front_w < wanted[front].min(room) {
+            continue;
+        }
+        let shown: Vec<usize> = (0..n).filter(|&i| i != front).take(c - 1).collect();
+        // The others share what is left: none wider than it wants, the
+        // narrowest whole first.
+        let mut left = (room - front_w - gaps(c)).max(0.0);
+        let mut order = shown.clone();
+        order.sort_by(|&a, &b| wanted[a].total_cmp(&wanted[b]));
+        let mut widths = vec![None; n];
+        widths[front] = Some(front_w.max(0.0));
+        for (k, &i) in order.iter().enumerate() {
+            let w = wanted[i].min(left / (order.len() - k) as f32);
+            widths[i] = Some(w);
+            left -= w;
+        }
+        return (widths, more);
+    }
+    unreachable!("one tab always fits")
+}
+
+/// A group's tab strip in `strip`, its tabs ending at `end` at most (the
+/// front panel's buttons on their right): its tabs, then the room left.
+/// `moves`: dragging the empty part drags the group (in the column; a
+/// floating group moves with its window).
 fn tab_strip(
     ui: &mut Ui,
     strip: Rect,
+    end: f32,
     group: &Group,
     dragged: Option<Dragged>,
     moves: bool,
@@ -202,23 +272,25 @@ fn tab_strip(
                 + 16.0
         })
         .collect();
-    // Narrower when they don't fit, their names cut.
-    let room = (strip.width() - 8.0).max(0.0);
-    let total: f32 = wanted.iter().sum::<f32>() + 2.0 * wanted.len().saturating_sub(1) as f32;
-    let k = if total > room { room / total } else { 1.0 };
+    // Narrower when they don't fit, their names cut short; those that
+    // still don't, in a menu.
+    let end = end.min(strip.right());
+    let room = (end - strip.left() - 8.0).max(0.0);
+    let (widths, more) = tab_widths(&wanted, group.active, room);
     let mut x = strip.left() + 4.0;
     let mut edges = Vec::new();
+    let mut hidden = Vec::new();
     for (i, (&panel, title)) in group.tabs.iter().zip(&titles).enumerate() {
-        let w = (wanted[i] * k)
-            .max(24.0)
-            .min(strip.right() - 4.0 - x)
-            .max(0.0);
+        let Some(w) = widths[i] else {
+            hidden.push(i);
+            continue;
+        };
         let tab = Rect::from_min_size(
             pos2(x, strip.center().y - TAB_HEIGHT / 2.0),
             vec2(w, TAB_HEIGHT),
         );
-        edges.push(x);
-        x += w + 2.0;
+        edges.push((x, i));
+        x += w + TAB_GAP;
         let front = i == group.active;
         let response = ui.interact(
             tab,
@@ -242,17 +314,27 @@ fn tab_strip(
         } else {
             (fill, text)
         };
-        ui.painter().rect_filled(tab, 6.0, fill);
-        let galley = ui
-            .painter()
-            .layout_no_wrap(title.clone(), font.clone(), text);
+        ui.painter().rect_filled(tab, TAB_RADIUS, fill);
+        // Cut short with "…" (the whole name in the tooltip).
+        let mut job = egui::text::LayoutJob::single_section(
+            title.clone(),
+            egui::TextFormat::simple(font.clone(), text),
+        );
+        job.wrap = egui::text::TextWrapping::truncate_at_width((w - 12.0).max(0.0));
+        let galley = ui.painter().layout_job(job);
+        let elided = galley.elided;
         let at = pos2(
-            (tab.center().x - galley.size().x / 2.0).max(tab.left() + 8.0),
+            (tab.center().x - galley.size().x / 2.0).max(tab.left() + 6.0),
             tab.center().y - galley.size().y / 2.0,
         );
         ui.painter()
-            .with_clip_rect(tab.shrink2(vec2(4.0, 0.0)).intersect(ui.clip_rect()))
+            .with_clip_rect(tab.intersect(ui.clip_rect()))
             .galley(at, galley, text);
+        let response = if elided {
+            response.on_hover_text(title)
+        } else {
+            response
+        };
         if response.double_clicked() {
             asks.push(Ask::Collapse(group.id));
         } else if response.clicked() {
@@ -265,12 +347,47 @@ fn tab_strip(
         }
         response.context_menu(|ui| tab_menu(ui, Some(panel), group, asks));
     }
-    edges.push(x - 2.0);
+    let after = edges.last().map_or(0, |&(_, i)| i + 1);
+    edges.push((x - TAB_GAP, after));
+    if more {
+        let button = Rect::from_min_size(
+            pos2(x, strip.center().y - TAB_HEIGHT / 2.0),
+            vec2(MORE, TAB_HEIGHT),
+        );
+        x += MORE + TAB_GAP;
+        let response = ui
+            .interact(button, Id::new(("dock-more", group.id)), Sense::click())
+            .on_hover_text(t!("dock-more-tabs"));
+        response.widget_info(|| {
+            egui::WidgetInfo::labeled(egui::WidgetType::Button, true, t!("dock-more-tabs"))
+        });
+        if response.hovered() {
+            ui.painter().rect_filled(button, TAB_RADIUS, color::BG3);
+        }
+        ui.painter().text(
+            button.center(),
+            Align2::CENTER_CENTER,
+            icon::CARET_DOUBLE_RIGHT,
+            egui::FontId::proportional(12.0),
+            color::LABEL,
+        );
+        egui::Popup::menu(&response).show(|ui| {
+            for &i in &hidden {
+                if ui.button(&titles[i]).clicked() {
+                    asks.push(Ask::Activate(group.id, i));
+                    ui.close();
+                }
+            }
+        });
+    }
     ui.painter()
         .hline(strip.x_range(), strip.bottom() - 0.5, panel_line());
     // The rest of the strip: double click (un)collapses the group; in the
     // column, dragging it drags the group.
-    let rest = Rect::from_min_max(pos2(x.min(strip.right()), strip.top()), strip.max);
+    let rest = Rect::from_min_max(
+        pos2(x.min(end), strip.top()),
+        pos2(end.max(x.min(end)), strip.bottom()),
+    );
     let sense = if moves {
         Sense::click_and_drag()
     } else {
@@ -318,20 +435,22 @@ fn tab_menu(ui: &mut Ui, panel: Option<Panel>, group: &Group, asks: &mut Vec<Ask
 }
 
 /// What a group of the column wants: collapsed to its strip; its share
-/// as dragged; its height fitted to its content; its least height.
+/// as dragged; its height fitted to its content; the height it keeps
+/// before the others give up theirs; its least height.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Need {
     pub collapsed: bool,
     pub share: Option<f32>,
     pub natural: Option<f32>,
+    pub kept: f32,
     pub min: f32,
 }
 
 /// The groups' places in the column `full`, `gap` apart: collapsed ones
 /// as high as their strip; the others as dragged, or fitted to their
 /// content, those that are neither sharing what is left. Short of room,
-/// they give up room down to their least height, then down to their strip:
-/// every strip stays in sight.
+/// they give up room down to what they keep, then to their least height,
+/// then down to their strip: every strip stays in sight.
 pub(super) fn column_layout(full: Rect, needs: &[Need], gap: f32) -> Vec<Rect> {
     let n = needs.len();
     if n == 0 {
@@ -366,7 +485,7 @@ pub(super) fn column_layout(full: Rect, needs: &[Need], gap: f32) -> Vec<Rect> {
         h[first] += room - sized;
     }
     // Too high: down to their least heights, then to their strips.
-    for floor in [|g: &Need| g.min, |_: &Need| STRIP] {
+    for floor in [|g: &Need| g.kept, |g: &Need| g.min, |_: &Need| STRIP] {
         let over = h.iter().sum::<f32>() - room;
         if over <= 0.0 {
             break;
@@ -470,35 +589,82 @@ impl AtelierApp {
     pub(super) fn dock_column(&mut self, ui: &mut Ui) {
         let full = ui.max_rect();
         let groups = self.workspace.layout.dock.column.clone();
-        let (layers, layers_min, compact) = self.layers_room(ui, full);
+        let layers = self.layers_room(ui, full);
+        let compact = layers.compact;
         let props_min = Self::properties_min();
+        let image = self.doc.is_some();
         let needs: Vec<Need> = groups
             .iter()
-            .map(|g| Need {
-                collapsed: g.collapsed,
-                share: g.share,
-                natural: (g.front() == Some(Panel::Layers)).then_some(layers),
-                min: g
+            .map(|g| {
+                let min = g
                     .tabs
                     .iter()
                     .map(|p| match p {
                         Panel::Properties => props_min,
-                        Panel::Layers => layers_min,
+                        Panel::Layers => layers.least,
                         _ => STRIP + MIN_BODY,
                     })
-                    .fold(STRIP, f32::max),
+                    .fold(STRIP, f32::max);
+                // As high as they want: the Layers fitted to their list, the
+                // panels with a height of their own (Navigator, Info…) that
+                // height; the others share what is left. Short of room, the
+                // lists (Layers, History, Actions) scroll first, down to a few
+                // rows.
+                let (natural, kept) = match g.front() {
+                    Some(Panel::Layers) => (Some(layers.natural), layers.kept),
+                    Some(p) if !image && p.needs_image() && p != Panel::Properties => {
+                        (Some(STRIP + NO_IMAGE_BODY), STRIP + NO_IMAGE_BODY)
+                    }
+                    Some(p) if p != Panel::Properties => match float_body(&self.ctx, p) {
+                        Some(body) => {
+                            let natural = STRIP + body + 2.0 * COLUMN_PAD;
+                            let kept = match p {
+                                Panel::History | Panel::Actions => natural / 2.0,
+                                _ => natural,
+                            };
+                            (Some(natural), kept)
+                        }
+                        None => (None, min),
+                    },
+                    _ => (None, min),
+                };
+                Need {
+                    collapsed: g.collapsed,
+                    share: g.share,
+                    natural,
+                    kept: kept.max(min),
+                    min,
+                }
             })
             .collect();
         let rects = column_layout(full, &needs, BLOCK_GAP);
         let dragged = self.workspace.dock_ui.drag.map(|d| d.what);
         let mut asks = Vec::new();
         let mut zones = Vec::new();
-        // From the bottom: a double click in the Layers focuses the Name
-        // field in the Properties in the same frame.
-        for (g, &r) in groups.iter().zip(&rects).rev() {
+        for (g, &r) in groups.iter().zip(&rects) {
             paint_block(ui, r);
             let strip = Rect::from_min_size(r.min, vec2(r.width(), STRIP.min(r.height())));
-            let (rest, zone) = tab_strip(ui, strip, g, dragged, true, &mut asks);
+            // The front panel's buttons on the right of the strip, its tabs
+            // in the room they leave.
+            let mut end = strip.right();
+            if let Some(front) = g.front() {
+                let room = Rect::from_min_max(pos2(strip.left() + 4.0 + MIN_TAB, strip.top()), strip.max);
+                let mut buttons = ui.new_child(
+                    UiBuilder::new()
+                        .max_rect(room.shrink2(vec2(6.0, 0.0)))
+                        .layout(egui::Layout::right_to_left(egui::Align::Center)),
+                );
+                match front {
+                    Panel::Properties => self.properties_strip(&mut buttons),
+                    Panel::Layers => self.layers_strip(&mut buttons, compact && !g.collapsed),
+                    _ => {}
+                }
+                let used = buttons.min_rect();
+                if used.width() > 0.5 {
+                    end = used.left() - 4.0;
+                }
+            }
+            let (_, zone) = tab_strip(ui, strip, end, g, dragged, true, &mut asks);
             zones.push(Zone::Body {
                 rect: r,
                 group: g.id,
@@ -506,16 +672,6 @@ impl AtelierApp {
             });
             zones.push(zone);
             let Some(front) = g.front() else { continue };
-            let mut buttons = ui.new_child(
-                UiBuilder::new()
-                    .max_rect(rest.shrink2(vec2(6.0, 0.0)))
-                    .layout(egui::Layout::right_to_left(egui::Align::Center)),
-            );
-            match front {
-                Panel::Properties => self.properties_strip(&mut buttons),
-                Panel::Layers => self.layers_strip(&mut buttons, compact && !g.collapsed),
-                _ => {}
-            }
             if g.collapsed || r.height() < STRIP + 2.0 {
                 continue;
             }
@@ -628,10 +784,24 @@ impl AtelierApp {
     /// A panel's content in `ui` (its group's body). In the column, those
     /// as high as their content scroll.
     fn dock_body(&mut self, panel: Panel, ui: &mut Ui, compact: bool, column: bool) {
+        if self.doc.is_none() && panel.needs_image() {
+            return no_image(ui, column);
+        }
         self.workspace.dock_ui.drawn.push(panel);
-        match panel {
-            Panel::Properties => return self.properties_panel(ui),
-            Panel::Layers => return self.layers_panel(ui, compact),
+        match (panel, column) {
+            (Panel::Properties, true) => return self.properties_panel(ui),
+            (Panel::Layers, true) => return self.layers_panel(ui, compact),
+            // Floating: across the window, under its strip, as docked.
+            (Panel::Properties | Panel::Layers, false) => {
+                let r = ui.max_rect();
+                let rect = Rect::from_min_max(r.min - FLOAT_MARGIN, pos2(r.max.x + FLOAT_MARGIN.x, r.max.y));
+                let mut child = ui.new_child(UiBuilder::new().max_rect(rect));
+                ui.advance_cursor_after_rect(r);
+                return match panel {
+                    Panel::Properties => self.properties_panel(&mut child),
+                    _ => self.layers_panel(&mut child, compact),
+                };
+            }
             _ => {}
         }
         let draw = |app: &mut Self, ui: &mut Ui| match panel {
@@ -648,7 +818,7 @@ impl AtelierApp {
         if !column {
             return draw(self, ui);
         }
-        let inner = ui.max_rect().shrink2(vec2(8.0, 6.0));
+        let inner = ui.max_rect().shrink2(vec2(8.0, COLUMN_PAD));
         let mut child = ui.new_child(UiBuilder::new().max_rect(inner));
         if float_body(&self.ctx, panel).is_none() {
             egui::ScrollArea::vertical()
@@ -702,16 +872,40 @@ impl AtelierApp {
             let mut strip_zone = None;
             let group = &f.group;
             let mut header_asks = Vec::new();
+            // The front panel's count or kind, as docked.
+            let extra = match front {
+                Panel::Layers => self.doc.as_ref().map(|d| StripExtra::Count(d.layers.len())),
+                Panel::Properties => self.properties_kind().map(StripExtra::Kind),
+                _ => None,
+            };
             let out = floating_dialog(
                 ctx,
                 DialogSpec {
                     modal: false,
                     footer: false,
                     width,
-                    resize: float_body(ctx, front),
+                    // With no image, as high as what says so.
+                    resize: float_body(ctx, front)
+                        .filter(|_| self.doc.is_some() || !front.needs_image()),
                     tabs: Some(Box::new(|ui: &mut Ui, strip: Rect| {
+                        let end = extra.map_or(strip.right(), |extra| {
+                            let room = Rect::from_min_max(
+                                pos2(strip.left() + 4.0 + MIN_TAB, strip.top()),
+                                strip.max,
+                            );
+                            let mut buttons = ui.new_child(
+                                UiBuilder::new()
+                                    .max_rect(room.shrink2(vec2(2.0, 0.0)))
+                                    .layout(egui::Layout::right_to_left(egui::Align::Center)),
+                            );
+                            match extra {
+                                StripExtra::Count(n) => right_panel::count_pill(&mut buttons, n),
+                                StripExtra::Kind(kind) => right_panel::badge(&mut buttons, &kind),
+                            }
+                            buttons.min_rect().left() - 4.0
+                        });
                         let (_, zone) =
-                            tab_strip(ui, strip, group, dragged, false, &mut header_asks);
+                            tab_strip(ui, strip, end, group, dragged, false, &mut header_asks);
                         strip_zone = Some(zone);
                     })),
                     collapsed: group.collapsed,
@@ -794,8 +988,17 @@ impl AtelierApp {
                 return Some(zone.target(p));
             }
         }
-        if !self.side_shown() {
+        if !self.panels_shown() {
             return None;
+        }
+        if self.workspace.layout.dock.column.is_empty() {
+            // No column: dropped along the right of the window, a group
+            // makes one there.
+            let area = dialogs::canvas_area(ctx);
+            let edge = Rect::from_x_y_ranges(area.right() - EMPTY_DROP..=area.right(), area.y_range());
+            return edge
+                .contains(p)
+                .then_some((Target::Column { index: 0 }, Lit::Group(edge)));
         }
         let rank = |z: &Zone| match z {
             Zone::Edge { .. } => 0,
@@ -891,6 +1094,12 @@ impl AtelierApp {
         if !drawn.contains(&Panel::Histogram) {
             self.hist_panel.stop();
         }
+        // A name edited in the Layers ends with them (kept).
+        if !drawn.contains(&Panel::Layers)
+            && let Some(edit) = self.layer_rename.take()
+        {
+            self.rename_layer(edit.id, edit.text);
+        }
         self.workspace.dock_ui.drawn = drawn;
         self.sync_panel_flags();
         // Changed: kept, once the pointer is up.
@@ -909,7 +1118,7 @@ fn paint_lit(painter: &egui::Painter, lit: Lit) {
     let stroke = egui::Stroke::new(2.0, color::ACCENT);
     match lit {
         Lit::Strip(strip, bar) => {
-            painter.rect_stroke(strip.shrink(1.0), 6.0, stroke, egui::StrokeKind::Inside);
+            painter.rect_stroke(strip.shrink(1.0), TAB_RADIUS, stroke, egui::StrokeKind::Inside);
             painter.rect_filled(bar.expand2(vec2(0.5, 0.0)), 1.0, color::ACCENT);
         }
         Lit::Group(r) => {
@@ -931,6 +1140,27 @@ fn paint_lit(painter: &egui::Painter, lit: Lit) {
     }
 }
 
+/// A panel that shows the image, with none open: says so, in the middle
+/// of its body (`fill`), or on a short body of its own (floating).
+fn no_image(ui: &mut Ui, fill: bool) {
+    let text = egui::RichText::new(t!("panel-no-image")).color(color::LABEL);
+    if fill {
+        ui.painter().text(
+            ui.max_rect().center(),
+            Align2::CENTER_CENTER,
+            t!("panel-no-image"),
+            egui::FontId::proportional(ui_kit::TEXT_SIZE),
+            color::LABEL,
+        );
+    } else {
+        ui.vertical_centered(|ui| {
+            ui.add_space(10.0);
+            ui.label(text);
+            ui.add_space(10.0);
+        });
+    }
+}
+
 /// The dragged tab, under the pointer.
 fn paint_ghost(painter: &egui::Painter, at: Pos2, label: &str) {
     let galley = painter.layout_no_wrap(
@@ -941,7 +1171,7 @@ fn paint_ghost(painter: &egui::Painter, at: Pos2, label: &str) {
     let r = Rect::from_min_size(at, vec2(galley.size().x + 16.0, TAB_HEIGHT));
     painter.rect(
         r,
-        6.0,
+        TAB_RADIUS,
         color::RAISED.gamma_multiply(0.92),
         egui::Stroke::new(1.0, color::ACCENT),
         egui::StrokeKind::Inside,
@@ -964,6 +1194,7 @@ mod tests {
             collapsed,
             share,
             natural,
+            kept: min,
             min,
         }
     }
@@ -1014,5 +1245,64 @@ mod tests {
             assert!(rect.height() >= STRIP - 0.01, "{rect:?}");
         }
         assert!(r[3].bottom() <= 200.01, "{r:?}");
+    }
+
+    #[test]
+    fn tabs_too_many_for_their_strip_keep_a_readable_width() {
+        let wanted = [70.0, 80.0, 60.0, 90.0, 75.0, 66.0, 72.0, 85.0];
+        // They fit: as they want.
+        let (w, more) = tab_widths(&wanted[..2], 1, 200.0);
+        assert_eq!(w, vec![Some(70.0), Some(80.0)]);
+        assert!(!more);
+        for front in 0..wanted.len() {
+            let (w, more) = tab_widths(&wanted, front, 240.0);
+            assert!(more);
+            assert_eq!(w[front], Some(wanted[front]), "the front one whole");
+            let shown: Vec<f32> = w.iter().flatten().copied().collect();
+            assert!(shown.iter().all(|&x| x >= MIN_TAB - 0.01), "{w:?}");
+            let total: f32 = shown.iter().sum::<f32>() + TAB_GAP * shown.len() as f32 + MORE;
+            assert!(total <= 240.0 + 0.01, "{w:?}");
+        }
+        // Hardly any room: the front one alone, never below nothing.
+        let (w, _) = tab_widths(&wanted, 3, 30.0);
+        assert_eq!(w.iter().flatten().count(), 1);
+        assert!(w[3].unwrap() >= 0.0);
+    }
+
+    #[test]
+    fn the_properties_keep_up_to_the_end_of_a_section() {
+        let ends = [80.0, 175.0, 400.0];
+        assert_eq!(right_panel::properties_keep(&ends, 90.0, 220.0), 175.0);
+        // The next end too far: the one before.
+        assert_eq!(right_panel::properties_keep(&ends, 200.0, 300.0), 175.0);
+        assert_eq!(right_panel::properties_keep(&[], 90.0, 200.0), 90.0);
+    }
+
+    #[test]
+    fn lists_scroll_before_the_panels_of_a_fixed_height_shrink() {
+        let full = Rect::from_min_size(Pos2::ZERO, vec2(300.0, 800.0));
+        let fixed = |h: f32| Need {
+            collapsed: false,
+            share: None,
+            natural: Some(h),
+            kept: h,
+            min: 88.0,
+        };
+        let layers = Need {
+            collapsed: false,
+            share: None,
+            natural: Some(600.0),
+            kept: 270.0,
+            min: 140.0,
+        };
+        let r = column_layout(
+            full,
+            &[need(false, None, None, 90.0), layers, fixed(200.0), fixed(150.0)],
+            6.0,
+        );
+        assert_eq!(r[2].height(), 200.0);
+        assert_eq!(r[3].height(), 150.0);
+        assert!(r[1].height() >= 230.0, "{r:?}");
+        assert!(r[3].bottom() <= 800.01);
     }
 }

@@ -1146,7 +1146,7 @@ uip-status-swatch-added = Ajouté au nuancier : { $hex }
 uip-swatches-title = Nuancier
 uip-swatches-recent = Couleurs utilisées récemment
 uip-swatches-new-tip = Créer une nuance à partir de la couleur de premier plan
-uip-swatches-hint = Clic : premier plan · { $background } : arrière-plan · { $delete } : supprimer
+uip-swatches-hint = Clic : premier plan · { $background } : arrière-plan · { $delete } : supprimer
 
 ## View, Window and Edit menus
 

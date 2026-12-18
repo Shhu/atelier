@@ -437,7 +437,7 @@ fn the_layers_list_keeps_its_height_under_the_pointer() {
     h.run_steps(3);
     let rows = |h: &Harness<'static, AtelierApp>| {
         h.ctx
-            .data(|d| d.get_temp::<(f32, usize)>(egui::Id::new("side-visible-rows")))
+            .data(|d| d.get_temp::<(f32, f32)>(egui::Id::new("side-list-room")))
             .expect("list shown")
             .1
     };
@@ -455,7 +455,7 @@ fn the_layers_list_keeps_its_height_under_the_pointer() {
     h.hover_at(pos2(400.0, 500.0));
     h.ctx.data_mut(|d| d.insert_temp(natural, 0.0f32));
     h.run_steps(1);
-    assert!(rows(&h) > before, "{} > {before}", rows(&h));
+    assert!(rows(&h) > before + 1.0, "{} > {before}", rows(&h));
 }
 
 /// The blend row sits between the Layers heading and the list, the first

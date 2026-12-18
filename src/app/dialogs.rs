@@ -916,7 +916,7 @@ pub(super) fn set_work_area(ctx: &egui::Context, area: Rect) {
 }
 
 /// The canvas area, or the whole window before it is known.
-fn canvas_area(ctx: &egui::Context) -> Rect {
+pub(super) fn canvas_area(ctx: &egui::Context) -> Rect {
     ctx.data(|d| d.get_temp::<Rect>(work_area_id()))
         .unwrap_or_else(|| ctx.content_rect())
 }
@@ -963,18 +963,34 @@ pub(super) fn panel_pos(ctx: &egui::Context, id: &'static str) -> Pos2 {
         .map(|r| r.with_max_y(r.max.y + cut.unwrap_or(0.0)));
     // Around those placed before it only: placed again, a panel doesn't
     // move away from those that were placed around it.
+    // Those still being placed (opened together) where they were placed
+    // this frame, not where they showed last frame.
     let others: Vec<Rect> = places
         .0
         .iter()
         .take_while(|p| p.0 != id)
-        .filter_map(|p| ctx.memory(|m| m.area_rect(egui::Id::new(p.0))))
+        .filter_map(|p| {
+            let r = ctx.memory(|m| m.area_rect(egui::Id::new(p.0)))?;
+            Some(if pass <= p.2 + PLACING {
+                Rect::from_min_size(pos2(p.1.x - r.width(), p.1.y), r.size())
+            } else {
+                r
+            })
+        })
         .collect();
     let pos = match places.0.iter_mut().find(|p| p.0 == id) {
-        // Placed again in its first frames, once its height is known.
-        Some(place) if pass <= place.2 + 2 => {
+        // Placed again in its first frames, once its height (and the others')
+        // is known.
+        Some(place) if pass <= place.2 + PLACING => {
             let (width, height) = own.map_or((PANEL_WIDTH, 160.0), |r| (r.width(), r.height()));
             place.1 = free_place(ctx, &others, width, height);
             place.3 = pass;
+            // Over those placed before it, as its place assumes (unless
+            // hidden with the panels: that would show it).
+            let layer = egui::LayerId::new(egui::Order::Foreground, egui::Id::new(id));
+            if !ctx.data(|d| d.get_temp::<bool>(panels_hidden_id()).unwrap_or(false)) {
+                ctx.move_to_top(layer);
+            }
             place.1
         }
         Some(place) => {
@@ -1067,8 +1083,11 @@ fn free_place(ctx: &egui::Context, others: &[Rect], width: f32, height: f32) -> 
         });
     // Against the bottom of each column: over the end of what is above.
     let low = (0..4).map(|c| pos2(start.x - c as f32 * (width + 8.0), bottom - height));
+    // Right under another, shortened.
+    let below = others.iter().map(|r| pos2(r.right(), r.bottom() + 8.0));
     // Too many for the room: over as few title bars as can be.
-    let best = from_panels
+    let best = below
+        .chain(from_panels)
         .chain(columns)
         .chain(low)
         .filter_map(|p| covers(p).map(|n| (n, p)))
@@ -1082,7 +1101,7 @@ fn free_place(ctx: &egui::Context, others: &[Rect], width: f32, height: f32) -> 
     };
     let mut pos = pos2(last.right() - CASCADE, last.top() + CASCADE);
     if pos.y + height > bottom || pos.x - width < left {
-        pos = pos2(start.x - CASCADE, start.y);
+        pos = start + vec2(-CASCADE, CASCADE);
     }
     for _ in 0..others.len() {
         if !others.iter().any(|r| (r.right() - pos.x).abs() < 4.0) {
@@ -1099,6 +1118,10 @@ const HIDES_TITLE: f32 = 1e12;
 
 /// A floating panel's width at first, with its border.
 const PANEL_WIDTH: f32 = 284.0;
+
+/// Passes in which a floating panel just opened is placed again, its size
+/// and the others' settling (a panel's height is known once drawn).
+const PLACING: u64 = 6;
 
 /// Offset of a floating panel cascaded over another (px).
 const CASCADE: f32 = 28.0;
