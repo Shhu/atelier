@@ -1445,8 +1445,8 @@ mod tests {
     }
 
     /// A split dragged on a tall screen (most of the panel for the Layers)
-    /// still leaves the Properties their name field and a line in a small
-    /// window.
+    /// still leaves the Properties their name field, whole, in a small
+    /// window (down to the end of a section: none cut through).
     #[test]
     fn a_saved_split_keeps_room_for_the_properties() {
         let mut h = app([1280.0, 720.0], true);
@@ -1454,9 +1454,14 @@ mod tests {
         h.run_steps(3);
         let properties = h.get_by_label(&t!("panel-properties")).rect();
         let layers = h.get_by_label(&t!("panel-layers")).rect();
+        let name = h
+            .query_all_by_label(&t!("panel-name"))
+            .map(|n| n.rect())
+            .find(|r| r.top() > properties.bottom())
+            .expect("the name field");
         assert!(
-            layers.top() - properties.top() >= 90.0,
-            "{properties:?} {layers:?}"
+            name.bottom() <= layers.top() - ui_kit::chrome::GAP,
+            "{properties:?} {name:?} {layers:?}"
         );
     }
 

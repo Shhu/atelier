@@ -564,7 +564,10 @@ fn tabs_that_dont_fit_go_in_a_menu() {
     assert!(shown.contains(&Panel::History), "the front one shows");
     for &p in &shown {
         let r = tab(&h, p);
-        assert!(r.width() >= 44.0 - 0.01, "{p:?} {r:?}");
+        // Narrower only when whole.
+        let font = ui_kit::medium(ui_kit::TEXT_SIZE);
+        let whole = h.ctx.fonts_mut(|f| f.layout_no_wrap(p.title(), font, Color32::WHITE).size().x) + 16.0;
+        assert!(r.width() >= 56.0_f32.min(whole) - 0.5, "{p:?} {r:?}");
         assert!(r.right() <= strip_right, "{p:?} {r:?}");
     }
     // The front one whole: as wide as its name wants.
@@ -575,7 +578,9 @@ fn tabs_that_dont_fit_go_in_a_menu() {
             .x
     }) + 16.0;
     assert!((tab(&h, Panel::History).width() - wanted).abs() < 0.5);
-    // The others from the menu.
+    // The others from the menu, behind a button as large as the others.
+    let more = h.get_by_label(&t!("dock-more-tabs")).rect();
+    assert!(more.width() >= 24.0 - 0.01 && more.height() >= 24.0 - 0.01, "{more:?}");
     h.get_by_label(&t!("dock-more-tabs")).click();
     h.run_steps(2);
     let hidden = group
@@ -629,8 +634,44 @@ fn the_properties_end_between_two_sections() {
     }
 }
 
-/// Panels with a height of their own docked under a long list keep it;
-/// the list scrolls first.
+/// The Properties of a shape layer end at the end of a section whatever is
+/// in front below them (Channels, Paths: they were cut through a row of
+/// fields), and no heading shows without its section.
+#[test]
+fn the_properties_end_between_two_sections_whatever_is_in_front() {
+    use crate::vector::{Bounds, Live, Paint, Shape, ShapeKind, ShapeStroke, pt};
+    for size in [[1280.0, 720.0], [1024.0, 640.0], [1920.0, 1080.0]] {
+        for front in [Panel::Channels, Panel::Paths, Panel::Layers] {
+            let mut h = app(size);
+            let doc = h.state_mut().doc.as_mut().unwrap();
+            let live = Live::new(ShapeKind::Rectangle, Bounds::of(pt(20.0, 40.0), pt(260.0, 300.0)));
+            doc.add_shape_layer("Rect".into(), "Rect", Shape::live(live, Paint::Color([0, 0, 220]), ShapeStroke::default()));
+            all_tabs(&mut h);
+            h.state_mut().workspace.layout.dock.open(front);
+            h.run_steps(6);
+            // Their body: under their strip, to the next group.
+            let top = tab(&h, Panel::Properties).top() - 3.0 + 28.0;
+            let bottom = tab(&h, front).top() - 3.0 - ui_kit::chrome::GAP;
+            let ends: Vec<f32> = h.ctx.data(|d| d.get_temp(egui::Id::new("side-properties-ends"))).unwrap_or_default();
+            let natural: f32 = h.ctx.data(|d| d.get_temp(egui::Id::new("side-properties-natural"))).unwrap();
+            let shown = bottom - top;
+            let whole = shown >= natural - 0.5;
+            let at_end = ends.iter().any(|&e| (e - shown).abs() <= 1.0) || shown <= 1.0;
+            assert!(whole || at_end, "{size:?} {front:?}: {shown} not a section end of {ends:?} (natural {natural})");
+            // The fields shown aren't cut.
+            for n in h.query_all_by_role(egui::accesskit::Role::SpinButton) {
+                let r = n.rect();
+                if r.top() > top && r.top() < bottom {
+                    assert!(r.bottom() <= bottom + 0.5, "{size:?} {front:?}: cut {r:?} at {bottom}");
+                }
+            }
+        }
+    }
+}
+
+/// Panels with a height of their own docked under a long list keep it
+/// (or, short of room, show only their strip, the lowest first); the list
+/// scrolls first.
 #[test]
 fn small_panels_keep_their_height_under_a_long_list() {
     let mut h = app([1920.0, 1080.0]);
@@ -639,10 +680,38 @@ fn small_panels_keep_their_height_under_a_long_list() {
     let heights = group_heights(&h);
     // Properties, Layers, History, Navigator, Histogram, Info.
     for (i, &height) in heights.iter().enumerate().skip(3) {
-        assert!(height >= 150.0, "{i}: {heights:?}");
+        assert!(height >= 150.0 || (i == 5 && (height - 28.0).abs() < 1.0), "{i}: {heights:?}");
     }
     // The Layers still show a few rows.
     assert!(heights[1] >= 28.0 + 30.0 + 26.0 + 4.0 + 28.0 + 3.0 * 25.0, "{heights:?}");
+}
+
+/// Six groups in a low window: a panel of a fixed height (Navigator,
+/// Histogram, Info) shows whole or only its strip, never cut through.
+#[test]
+fn panels_of_a_fixed_height_are_never_cut_through() {
+    for size in [[1280.0, 720.0], [1920.0, 1080.0]] {
+        let mut h = app(size);
+        add_layers(&mut h, 39);
+        six_groups(&mut h);
+        let heights = group_heights(&h);
+        // (Never drawn: not known, and shown as a strip.)
+        let wanted: Vec<f32> = [Panel::Navigator, Panel::Histogram, Panel::Info]
+            .iter()
+            .map(|&p| {
+                let body: Option<f32> = h.ctx.data(|d| d.get_temp(egui::Id::new(("dock-wanted", p.key()))));
+                body.map_or(f32::INFINITY, |b| 28.0 + b + 12.0)
+            })
+            .collect();
+        for (k, &height) in heights.iter().skip(3).enumerate() {
+            let strip = (height - 28.0).abs() < 1.0;
+            assert!(strip || height >= wanted[k] - 1.0, "{size:?} {k}: {heights:?} {wanted:?}");
+        }
+        // The lowest give way first.
+        if size[1] > 1000.0 {
+            assert!(heights[3] >= wanted[0] - 1.0, "{size:?}: {heights:?}");
+        }
+    }
 }
 
 /// With no image, the panels say so, and floating ones are no taller than

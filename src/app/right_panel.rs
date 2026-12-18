@@ -130,6 +130,27 @@ impl AtelierApp {
         }
     }
 
+    /// The height of the Properties' group, `height` at most (its tab
+    /// strip included): as high when they show whole, else down to the end
+    /// of the last section that shows whole, so that no control is cut
+    /// through and no heading shows without its section (none: the strip).
+    pub(super) fn properties_fit(&self, ui: &Ui, height: f32) -> f32 {
+        let Some(natural) = ui.data(|d| d.get_temp::<f32>(Id::new(PROPERTIES_NATURAL))) else {
+            return height;
+        };
+        if height >= natural + HEADING_HEIGHT - 0.5 {
+            return height;
+        }
+        ui.data(|d| d.get_temp::<Vec<f32>>(Id::new(PROPERTIES_ENDS)))
+            .unwrap_or_default()
+            .into_iter()
+            .map(|e| e + HEADING_HEIGHT)
+            .filter(|&e| e <= height + 0.5)
+            .reduce(f32::max)
+            .unwrap_or(HEADING_HEIGHT)
+            .min(height)
+    }
+
     /// Least height of the Properties panel in the column, its tab strip
     /// included.
     pub(super) fn properties_min() -> f32 {
@@ -1639,10 +1660,13 @@ pub(super) struct LayerRename {
 /// is done (Enter, or a click elsewhere), `Some(false)` given up (Esc).
 fn rename_field(ui: &mut Ui, rect: Rect, edit: &mut LayerRename) -> Option<bool> {
     let id = Id::new("layer_rename");
+    // The kit's focused field: an accent border, as in the dialogs.
+    ui.painter().add(ui_kit::focused_field_frame(rect));
     let mut out = ui
         .scope_builder(UiBuilder::new().max_rect(rect), |ui| {
             egui::TextEdit::singleline(&mut edit.text)
                 .id(id)
+                .frame(egui::Frame::NONE)
                 .font(FontId::proportional(ui_kit::TEXT_SIZE))
                 .margin(Margin::symmetric(3, 2))
                 .desired_width(rect.width())
