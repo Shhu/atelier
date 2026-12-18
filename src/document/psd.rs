@@ -1693,8 +1693,8 @@ mod interop_tests {
     }
 
     /// Many layers of one color: kept as covers once opened, and the memory
-    /// asked counts their planes only for those decoding at once (one per
-    /// core), not for all of them.
+    /// asked counts what they keep (their covers) and the planes of those
+    /// decoding at once, not an image for each.
     #[test]
     fn layers_of_one_color_open_as_covers_within_a_closer_budget() {
         let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
@@ -1716,12 +1716,13 @@ mod interop_tests {
             assert!(*a.flat_image() == *b.flat_image(), "{}", b.name);
         }
         // It asked 4 + 4 planes + 1 bytes a pixel for every layer, at least
-        // 8 for the background and the merged image: now 4 for each, and 5
-        // more for those decoding at once.
+        // 8 for the background and the merged image; then 4 for each, and 5
+        // more for those decoding at once: now less than the images.
         let px = u64::from(side * side);
         let before = (n as u64 * 9 + 16) * px;
         let open = |m| read::document_within(&data, crate::document::file_io::Budget::of(m)).is_ok();
         assert!(open(before - 10 * px));
-        assert!(!open((n as u64 + 1) * px * 4));
+        assert!(open((n as u64 + 1) * px * 4));
+        assert!(!open(px * 4));
     }
 }

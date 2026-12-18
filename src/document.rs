@@ -38,6 +38,8 @@ mod memory16_tests;
 mod cover16_tests;
 #[cfg(test)]
 mod cover18_tests;
+#[cfg(test)]
+mod open20_tests;
 mod native;
 mod pdf_open;
 mod psd;

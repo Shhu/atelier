@@ -1746,6 +1746,21 @@ impl<'a> Claims<'a> {
         Ok(png)
     }
 
+    /// [`read_pixels`], once per entry, only the PNG taken from the
+    /// budget (its pixels are, as they are decoded).
+    pub(super) fn png(
+        &mut self,
+        zip: &mut ZipArchive<impl Read + Seek>,
+        name: &str,
+        size: (u32, u32),
+        bpp: u64,
+    ) -> Result<Vec<u8>, FileError> {
+        self.claim(name)?;
+        let png = read_pixels(zip, name, size, bpp)?;
+        self.budget.take_bytes(png.len() as u64)?;
+        Ok(png)
+    }
+
     /// The bytes of entry `name` (`limit` at most), once, taken from the
     /// budget; refused when its stored bytes are too few to hold them,
     /// inflated more than `ratio` times (a few megabytes of deflated zeros
@@ -1819,44 +1834,58 @@ fn read_archive(
     if manifest.layers.is_empty() {
         return Err(FileError::Damaged);
     }
-    // The pixels of each layer, then of each mask.
+    // The shapes first: a layer drawn in one color is decoded straight
+    // into its cover, never as a whole image.
+    let mut shapes = Vec::with_capacity(manifest.layers.len());
+    for e in &manifest.layers {
+        shapes.push(match e.shape.as_ref().or(e.long_shape.as_ref()) {
+            Some(s) => Some(Box::new(vectors::shape_read(s, zip, &mut claims)?)),
+            None => None,
+        });
+    }
+    // The pixels of each layer, then of each mask. A cover's are taken
+    // from the budget as it is decoded (what it keeps); the others' now.
     let mut blobs = Vec::with_capacity(manifest.layers.len());
     let sizes = manifest
         .layers
         .iter()
-        .map(|e| (&e.image, e.width, e.height, false))
+        .zip(&shapes)
+        .map(|(e, s)| {
+            let color = s.as_ref().and_then(|s| s.single_color());
+            (&e.image, e.width, e.height, false, color)
+        })
         .chain(
             manifest
                 .layers
                 .iter()
                 .filter_map(|e| e.mask.as_ref())
-                .map(|m| (&m.image, m.width, m.height, true)),
+                .map(|m| (&m.image, m.width, m.height, true, None)),
         );
-    for (image, w, h, gray) in sizes {
+    for (image, w, h, gray, color) in sizes {
         if !layer_fits(w, h) {
             return Err(FileError::Damaged);
         }
-        let blob = match image {
-            Some(name) => Some(claims.pixels(zip, name, (w, h), if gray { 1 } else { 4 })?),
-            None if w == 0 || h == 0 => None,
-            None => return Err(FileError::Damaged),
+        let blob = match (image, color) {
+            (Some(name), Some(_)) => Some(claims.png(zip, name, (w, h), 4)?),
+            (Some(name), None) => Some(claims.pixels(zip, name, (w, h), if gray { 1 } else { 4 })?),
+            (None, _) if w == 0 || h == 0 => None,
+            (None, _) => return Err(FileError::Damaged),
         };
-        blobs.push((blob, w, h, gray));
+        blobs.push((blob, w, h, gray, color));
     }
-    enum Decoded {
-        Color(RgbaImage),
-        Gray(GrayImage),
-    }
+    let decoding = super::file_io::Decoding::new(claims.budget);
     let (images, ()) = par_map(
         &blobs,
-        |(blob, w, h, gray)| match (blob, gray) {
-            (Some(png), false) => decode_png(png, (*w, *h)).map(Decoded::Color),
-            (Some(png), true) => decode_gray(png, (*w, *h)).map(Decoded::Gray),
-            (None, false) => Ok(Decoded::Color(RgbaImage::new(*w, *h))),
-            (None, true) => Ok(Decoded::Gray(GrayImage::new(*w, *h))),
+        |(blob, w, h, gray, color)| match (blob, gray, color) {
+            (Some(png), false, Some(color)) => decode_cover(png, (*w, *h), *color, &decoding),
+            (Some(png), false, None) => decode_png(png, (*w, *h)).map(Decoded::Color),
+            (Some(png), true, _) => decode_gray(png, (*w, *h)).map(Decoded::Gray),
+            (None, false, _) => Ok(Decoded::Color(RgbaImage::new(*w, *h))),
+            (None, true, _) => Ok(Decoded::Gray(GrayImage::new(*w, *h))),
         },
         || (),
     );
+    decoding.finish(claims.budget)?;
     let icc_profile = match zip.index_for_name(PROFILE) {
         Some(_) => Some(Arc::new(read_entry(zip, PROFILE, MAX_SMALL_ENTRY)?)),
         None => None,
@@ -1909,7 +1938,7 @@ fn read_archive(
     let mut pixels = Vec::with_capacity(manifest.layers.len());
     for _ in &manifest.layers {
         match images.next() {
-            Some(Ok(Decoded::Color(image))) => pixels.push(image),
+            Some(Ok(d @ (Decoded::Color(_) | Decoded::Cover(_)))) => pixels.push(d),
             Some(Err(e)) => return Err(e),
             _ => return Err(FileError::Damaged),
         }
@@ -1919,7 +1948,7 @@ fn read_archive(
         let limit = 4 * MAX_DIMENSION as u64;
         x.unsigned_abs() > limit || y.unsigned_abs() > limit
     };
-    for (entry, image) in manifest.layers.into_iter().zip(pixels) {
+    for ((entry, decoded), shape) in manifest.layers.into_iter().zip(pixels).zip(shapes) {
         if far(entry.x, entry.y) || entry.mask.as_ref().is_some_and(|m| far(m.x, m.y)) {
             return Err(FileError::Damaged);
         }
@@ -1932,7 +1961,15 @@ fn read_archive(
                 blend: blend_mode(p.blend),
             };
         }
-        let mut layer = doc.make_layer(entry.name, image, (entry.x, entry.y));
+        let mut layer = match decoded {
+            Decoded::Cover(c) => {
+                let mut layer = doc.make_layer(entry.name, RgbaImage::new(0, 0), (entry.x, entry.y));
+                layer.set_cover(Arc::new(c));
+                layer
+            }
+            Decoded::Color(image) => doc.make_layer(entry.name, image, (entry.x, entry.y)),
+            Decoded::Gray(_) => return Err(FileError::Damaged),
+        };
         layer.kind = match entry.kind {
             KindEntry::Pixels => LayerKind::Pixels,
             KindEntry::Group { expanded } => LayerKind::Group { expanded },
@@ -1973,9 +2010,7 @@ fn read_archive(
         }
         layer.effects = fx;
         layer.text = entry.text.map(|t| text_data(t, layer.image()));
-        if let Some(s) = entry.shape.as_ref().or(entry.long_shape.as_ref()) {
-            layer.shape = Some(Box::new(vectors::shape_read(s, zip, &mut claims)?));
-        }
+        layer.shape = shape;
         layer.keep_cover();
         if let Some(e) = entry.smart.filter(|_| layer.has_pixels()) {
             let s = smart::smart_of(e, zip, &mut contents, layer.offset, folder, &mut claims)?;
@@ -2332,6 +2367,78 @@ fn decode_gray(png: &[u8], size: (u32, u32)) -> Result<GrayImage, FileError> {
     Ok(image.into_luma8())
 }
 
+/// A layer's or a mask's pixels, decoded.
+enum Decoded {
+    Color(RgbaImage),
+    /// A shape's, of its one color.
+    Cover(crate::compose::Cover),
+    Gray(GrayImage),
+}
+
+/// The PNG of a shape layer drawn in `color` decoded straight into its
+/// cover, a row at a time: what it holds is the cover, never the image
+/// (the reverse of [`encode_cover`]). As a whole image when it isn't of
+/// that color (or isn't 8-bit RGBA written in order). Its memory taken
+/// from `decoding`.
+fn decode_cover(
+    png: &[u8],
+    (w, h): (u32, u32),
+    color: [u8; 3],
+    decoding: &super::file_io::Decoding,
+) -> Result<Decoded, FileError> {
+    let damaged = |_| FileError::Damaged;
+    let (cols, rows) = (u64::from(w.div_ceil(32)), u64::from(h.div_ceil(32)));
+    // A byte a pixel at most (whole tiles) with their marks; a band of
+    // tiles, the decoder's rows and the coverage of one.
+    let most = cols * rows * (32 * 32 + 4) + cols * 32 * 32 + u64::from(w) * 12;
+    let mut held = decoding.start(most)?;
+    let mut reader = png::Decoder::new(Cursor::new(png)).read_info().map_err(damaged)?;
+    let info = reader.info();
+    if (info.width, info.height) != (w, h) {
+        return Err(FileError::Damaged);
+    }
+    let rgba8 = reader.output_color_type() == (png::ColorType::Rgba, png::BitDepth::Eight);
+    if !rgba8 || info.interlaced {
+        drop((reader, held));
+        return decode_whole(png, (w, h), decoding);
+    }
+    let mut cover = crate::compose::Cover::by_rows(w, h, color);
+    let mut alpha = vec![0u8; w as usize];
+    for y in 0..h {
+        if y % 64 == 0 && decoding.cancelled() {
+            return Err(FileError::Io(std::io::ErrorKind::Interrupted.into()));
+        }
+        let row = reader.next_row().map_err(damaged)?.ok_or(FileError::Damaged)?;
+        let mut fits = true;
+        for (a, p) in alpha.iter_mut().zip(row.data().chunks_exact(4)) {
+            fits &= p[3] == 0 || p[..3] == color;
+            *a = p[3];
+        }
+        if !fits {
+            drop((reader, cover, held));
+            return decode_whole(png, (w, h), decoding);
+        }
+        cover.push(&alpha);
+    }
+    let cover = cover.finish().ok_or(FileError::Damaged)?;
+    held.keep(cover.bytes() as u64);
+    Ok(Decoded::Cover(cover))
+}
+
+/// [`decode_png`], its memory taken from `decoding` (the image kept, and
+/// what decoding a 16-bit PNG holds besides).
+fn decode_whole(
+    png: &[u8],
+    size: (u32, u32),
+    decoding: &super::file_io::Decoding,
+) -> Result<Decoded, FileError> {
+    let area = u64::from(size.0) * u64::from(size.1);
+    let mut held = decoding.start(area * 12)?;
+    let image = decode_png(png, size)?;
+    held.keep(area * 4);
+    Ok(Decoded::Color(image))
+}
+
 fn decode_png(png: &[u8], size: (u32, u32)) -> Result<RgbaImage, FileError> {
     let decoder = PngDecoder::new(Cursor::new(png)).map_err(|_| FileError::Damaged)?;
     if decoder.dimensions() != size {
@@ -2372,6 +2479,42 @@ pub(super) fn par_map<T: Sync, R: Send, M>(
             .collect();
         (out, m)
     })
+}
+
+/// `f` on each item, in order, on `threads` threads at most (each taking
+/// the next item once done): what the decodes of a file hold is bounded
+/// by memory, and each thread keeps the memory it freed for its next
+/// allocations (its own heap arena), so as few threads as can be.
+pub(super) fn par_map_on<T: Sync, R: Send>(
+    threads: usize,
+    items: &[T],
+    f: impl Fn(&T) -> R + Sync,
+) -> Vec<R> {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
+    let threads = threads.clamp(1, cores).min(items.len().max(1));
+    let next = AtomicUsize::new(0);
+    let (f, next) = (&f, &next);
+    let mut done: Vec<(usize, R)> = std::thread::scope(|s| {
+        let workers: Vec<_> = (0..threads)
+            .map(|_| {
+                s.spawn(move || {
+                    let mut out = Vec::new();
+                    loop {
+                        let i = next.fetch_add(1, Ordering::Relaxed);
+                        let Some(item) = items.get(i) else { break out };
+                        out.push((i, f(item)));
+                    }
+                })
+            })
+            .collect();
+        workers
+            .into_iter()
+            .flat_map(|w| w.join().unwrap_or_else(|e| std::panic::resume_unwind(e)))
+            .collect()
+    });
+    done.sort_unstable_by_key(|(i, _)| *i);
+    done.into_iter().map(|(_, r)| r).collect()
 }
 
 #[cfg(test)]

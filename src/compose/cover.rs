@@ -144,6 +144,24 @@ impl Cover {
         }
     }
 
+    /// The cover of a `width × height` coverage given a row at a time (see
+    /// [`Rows`]): only a band of tiles is held besides what is kept.
+    pub fn by_rows(width: u32, height: u32, color: [u8; 3]) -> Rows {
+        let cols = width.div_ceil(SIDE);
+        Rows {
+            cover: Cover {
+                width,
+                height,
+                cols,
+                tiles: Vec::with_capacity((cols * height.div_ceil(SIDE)) as usize),
+                data: Vec::new(),
+                color,
+            },
+            band: vec![0; (cols * SIDE) as usize * SIDE as usize],
+            y: 0,
+        }
+    }
+
     pub fn width(&self) -> u32 {
         self.width
     }
@@ -345,6 +363,72 @@ impl Cover {
     }
 }
 
+/// A cover being made from its rows (see [`Cover::by_rows`]), top down:
+/// each band of [`SIDE`] rows becomes tiles once whole.
+pub struct Rows {
+    cover: Cover,
+    /// The band's rows, `cols × SIDE` wide (0 beyond the image).
+    band: Vec<u8>,
+    /// Rows given so far.
+    y: u32,
+}
+
+impl Rows {
+    /// The coverage of the next row (`width` bytes); ignored past the last.
+    pub fn push(&mut self, coverage: &[u8]) {
+        let c = &mut self.cover;
+        if self.y >= c.height {
+            return;
+        }
+        let stride = (c.cols * SIDE) as usize;
+        let at = (self.y % SIDE) as usize * stride;
+        let w = c.width as usize;
+        self.band[at..at + w].copy_from_slice(&coverage[..w]);
+        self.y += 1;
+        if self.y.is_multiple_of(SIDE) || self.y == c.height {
+            self.flush();
+        }
+    }
+
+    /// The band's tiles, kept when neither empty nor full.
+    fn flush(&mut self) {
+        let c = &mut self.cover;
+        let stride = (c.cols * SIDE) as usize;
+        let h = (self.y - 1) % SIDE + 1;
+        for tx in 0..c.cols {
+            let x0 = (tx * SIDE) as usize;
+            let w = (c.width - tx * SIDE).min(SIDE) as usize;
+            let rows = || (0..h as usize).map(|y| &self.band[y * stride + x0..][..w]);
+            if rows().all(|r| r.iter().all(|&v| v == 0)) {
+                c.tiles.push(EMPTY);
+            } else if rows().all(|r| r.iter().all(|&v| v == 255)) {
+                c.tiles.push(FULL);
+            } else {
+                c.tiles.push((c.data.len() / AREA) as u32);
+                for y in 0..SIDE as usize {
+                    match y < h as usize {
+                        true => {
+                            c.data.extend_from_slice(&self.band[y * stride + x0..][..w]);
+                            c.data.resize(c.data.len() + SIDE as usize - w, 0);
+                        }
+                        false => c.data.resize(c.data.len() + SIDE as usize, 0),
+                    }
+                }
+            }
+        }
+        self.band.fill(0);
+    }
+
+    /// The cover, once every row is given.
+    pub fn finish(mut self) -> Option<Cover> {
+        if self.y < self.cover.height {
+            return None;
+        }
+        self.cover.data.shrink_to_fit();
+        Some(self.cover)
+    }
+}
+
 /// The images made from covers (see [`Cover::to_rgba`]), counted by size
 /// for the tests that check nothing makes one.
 #[cfg(test)]
@@ -412,6 +496,23 @@ mod tests {
         assert!(c.data.len() <= 24 * AREA, "{} tiles kept", c.data.len() / AREA);
         assert!(c.tiles.contains(&FULL));
         assert_eq!(Cover::from_rgba(&c.to_rgba(), [1, 0, 0]), None);
+    }
+
+    /// A cover made a row at a time is the one made whole.
+    #[test]
+    fn a_cover_made_by_rows_is_the_same() {
+        for (w, h) in [(130, 97), (1, 1), (32, 64), (0, 0), (500, 400), (33, 31)] {
+            for g in [disc(w, h, 30.0), GrayImage::from_pixel(w, h, image::Luma([255]))] {
+                let mut rows = Cover::by_rows(w, h, [10, 20, 30]);
+                for y in 0..h {
+                    rows.push(&g.as_raw()[(y * w) as usize..][..w as usize]);
+                }
+                assert_eq!(rows.finish(), Some(Cover::from_gray(&g, [10, 20, 30])), "{w}×{h}");
+            }
+        }
+        let mut cut = Cover::by_rows(4, 4, [0; 3]);
+        cut.push(&[1; 4]);
+        assert_eq!(cut.finish(), None);
     }
 
     /// Time of [`Cover::reduce`] at the display's levels (a shape layer's
