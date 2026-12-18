@@ -23,7 +23,7 @@ const PREVIEW: f32 = 200.0;
 #[derive(Default)]
 pub(super) struct PdfImports {
     loading: Option<Reading<PdfFile>>,
-    window: Option<Box<ImportWindow>>,
+    pub(super) window: Option<Box<ImportWindow>>,
     rendering: Option<Rendering<(Arc<PdfFile>, PdfImport)>>,
 }
 

@@ -58,6 +58,13 @@ impl AtelierApp {
 
     /// [`Self::open_path`], taking at most `memory`.
     fn open_path_within(&mut self, path: &Path, memory: crate::document::MemoryUse) {
+        // Another file being read, or its window up: this one in turn
+        // (none is dropped).
+        if self.read_going_on() {
+            let later = path.to_path_buf();
+            self.reads_queued.push_back(Box::new(move |app| app.open_path_within(&later, memory)));
+            return;
+        }
         // A PDF opens in Import PDF first, another page of it as well
         // (Batch opens its first page as it is).
         if crate::pdf::is_pdf(path) && !self.automate.running() {
@@ -87,12 +94,6 @@ impl AtelierApp {
             self.open_svg(path, memory);
             return;
         }
-        // Another file being read: this one in turn (none is dropped).
-        if self.read_going_on() {
-            let later = path.to_path_buf();
-            self.reads_queued.push_back(Box::new(move |app| app.open_path_within(&later, memory)));
-            return;
-        }
         // Read off the UI thread: a large or crafted file leaves the
         // window responsive, and can be cancelled (Batch waits).
         let wait = match self.automate.running() {
@@ -116,14 +117,21 @@ impl AtelierApp {
         }
     }
 
-    /// A file is being read to be opened or placed.
+    /// A file is being read to be opened or placed (an SVG or a PDF until
+    /// its window is done with), or one cancelled is still stopping.
     pub(super) fn read_going_on(&self) -> bool {
-        self.opening.is_some() || self.smart.reading_going_on()
+        self.opening.is_some()
+            || self.smart.reading_going_on()
+            || self.svg_import.busy()
+            || self.pdf_import.busy()
+            || self.camera_raw.busy()
+            || self.reads_stopping.going_on()
     }
 
     /// The next file waiting to be opened or placed, once nothing is read
     /// and no window is up.
     fn next_read(&mut self) {
+        self.reads_stopping.prune(&self.ctx);
         if !self.reads_queued.is_empty()
             && !self.modal_open()
             && !self.read_going_on()
@@ -151,8 +159,8 @@ impl AtelierApp {
                 if o.job.show(ctx, "opening_busy")
                     && let Some(o) = self.opening.take()
                 {
-                    o.job.cancel();
-                    let name = o.job.name.as_str();
+                    let name = o.job.name.clone();
+                    self.reads_stopping.push(o.job);
                     self.status.set(t!("files6-status-open-cancelled", name = name));
                 }
             }

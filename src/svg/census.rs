@@ -9,7 +9,9 @@
 //! Resources (patterns, masks, clipping paths, filter images, SVGs
 //! within) are costed once each, in their own units, and scaled where
 //! they are used: a crafted chain of patterns each using the next twice
-//! costs its length, not two to its length, to count.
+//! costs its length, not two to its length, to count. A raster image's
+//! decoding is not scaled: the renderer decodes it whole wherever it
+//! is, however small it is drawn.
 
 use std::collections::HashMap;
 
@@ -56,8 +58,11 @@ pub struct Census {
     visits: f64,
     /// Bytes per pixel of a tile for the layers nested deepest.
     pub layers: f64,
-    /// Bytes beside them, at most at once (a pattern's tile, an image).
+    /// Bytes beside them, at most at once (a pattern's tile).
     pub memory: f64,
+    /// Bytes of the largest raster image decoded, at its own size
+    /// whatever the size it is drawn at.
+    pub decoded: f64,
     /// Filters: their layers reach past the tile drawn.
     pub filtered: bool,
     /// Of the elements drawn in one go (no Cancel within): most work
@@ -80,6 +85,9 @@ struct Sum {
     layers: f64,
     /// Bytes beside it (for a resource: per unit of area).
     memory: f64,
+    /// Bytes of the largest raster image decoded (never scaled: the
+    /// renderer decodes it whole however small it is drawn).
+    decoded: f64,
     filtered: bool,
 }
 
@@ -179,6 +187,7 @@ impl Census {
         }
         self.layers = self.layers.max(sum.layers);
         self.memory = self.memory.max(sum.memory);
+        self.decoded = self.decoded.max(sum.decoded);
         self.filtered |= sum.filtered;
         self.most_fixed = self.most_fixed.max(sum.fixed);
         self.most_work = self.most_work.max(sum.area);
@@ -305,6 +314,7 @@ impl Walker {
             sum.fixed += r.fixed;
             sum.layers = sum.layers.max(layers + r.layers * reach);
             sum.memory = sum.memory.max(r.memory * space.scale(t));
+            sum.decoded = sum.decoded.max(r.decoded);
             sum.filtered |= r.filtered;
         }
         (layers, filtered)
@@ -333,6 +343,7 @@ impl Walker {
                     let r = self.resource(pattern.root());
                     sum.fixed += tile * 2.0 + r.area * scale + r.fixed;
                     sum.memory = sum.memory.max(tile * (4.0 + r.layers) + r.memory * scale);
+                    sum.decoded = sum.decoded.max(r.decoded);
                     sum.filtered |= r.filtered;
                     3.0
                 }
@@ -353,14 +364,16 @@ impl Walker {
                 sum.fixed += r.fixed + MAX_TILE_PIXELS * 2.0;
                 sum.layers = sum.layers.max(above + 4.0 + r.layers);
                 sum.memory = sum.memory.max(r.memory * scale);
+                sum.decoded = sum.decoded.max(r.decoded);
                 sum.filtered |= r.filtered;
             }
             _ => {
-                // Decoded again by every tile drawing it.
+                // Decoded whole again by every tile drawing it, however
+                // small it is drawn (within a resource too).
                 let size = i.size();
                 let decoded = f64::from(size.width()) * f64::from(size.height());
                 sum.fixed += decoded * 4.0;
-                sum.memory = sum.memory.max(decoded * 8.0);
+                sum.decoded = sum.decoded.max(decoded * 8.0);
             }
         }
     }

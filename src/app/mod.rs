@@ -1169,6 +1169,8 @@ pub struct AtelierApp {
     /// Files to open or place once the one being read is (each read in
     /// turn).
     reads_queued: std::collections::VecDeque<Then>,
+    /// Reads cancelled, still stopping: the next waits for them.
+    reads_stopping: jobs::Stopped,
     /// "Discard hidden layers?" before Flatten Image.
     flatten_confirm: bool,
     /// Command palette (Ctrl+K).
@@ -1815,6 +1817,7 @@ impl AtelierApp {
             opening: None,
             saving: None,
             reads_queued: Default::default(),
+            reads_stopping: Default::default(),
             flatten_confirm: false,
             palette: Default::default(),
             recent: crate::recent::Recent::load(),

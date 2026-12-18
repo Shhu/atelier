@@ -676,3 +676,153 @@ fn elements_drawn_one_by_one_look_the_same() {
     }
 }
 
+
+/// A PNG's header only, saying `w` × `h` (all the reader looks at; the
+/// renderer, failing to decode it, draws nothing).
+fn png_header(w: u32, h: u32) -> Vec<u8> {
+    fn chunk(out: &mut Vec<u8>, kind: &[u8], data: &[u8]) {
+        out.extend((data.len() as u32).to_be_bytes());
+        let mut crc = flate2::Crc::new();
+        crc.update(kind);
+        crc.update(data);
+        out.extend(kind);
+        out.extend(data);
+        out.extend(crc.sum().to_be_bytes());
+    }
+    let mut out = b"\x89PNG\r\n\x1a\n".to_vec();
+    let mut ihdr = [w.to_be_bytes(), h.to_be_bytes()].concat();
+    ihdr.extend([8, 6, 0, 0, 0]);
+    chunk(&mut out, b"IHDR", &ihdr);
+    chunk(&mut out, b"IDAT", &[0x78, 0x9c, 0x03, 0x00, 0x00, 0x00, 0x00, 0x01]);
+    chunk(&mut out, b"IEND", &[]);
+    out
+}
+
+fn base64(data: &[u8]) -> String {
+    use base64::Engine as _;
+    base64::engine::general_purpose::STANDARD.encode(data)
+}
+
+/// A 1000-unit drawing with `defs` and `body`, `{img}` in them an
+/// embedded `side`² PNG.
+fn with_image(side: u32, defs: &str, body: &str) -> Source {
+    let img = format!("data:image/png;base64,{}", base64(&png_header(side, side)));
+    let data = format!(
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"1000\" height=\"1000\" viewBox=\"0 0 1000 1000\">\
+         <defs>{}</defs>{body}</svg>",
+        defs.replace("{img}", &img)
+    );
+    Source::from_bytes(Arc::new(data.into_bytes()), None).unwrap()
+}
+
+/// Sixteen cells over the drawing, `cell(x, y)` each.
+fn sixteen(cell: impl Fn(u32, u32) -> String) -> String {
+    (0..16).map(|i| cell(i % 4 * 250, i / 4 * 250)).collect()
+}
+
+/// A raster image within a pattern, a mask or an SVG image is decoded
+/// whole however small it is drawn: each tile rendered at once has room
+/// for it (the security audit's files aborted allocating a gigabyte per
+/// tile, eight at once). And drawn large, it is not charged by the area
+/// it covers: an honest mask holding a photo renders at 8192 pixels.
+#[test]
+fn images_within_resources_are_charged_their_decoding() {
+    let room = 2457 << 20;
+    let decoded = 16384u64 * 16384 * 8;
+    let at = |px: f32| tiny_skia::Transform::from_scale(px / 1000.0, px / 1000.0);
+    let pattern = with_image(
+        16384,
+        "<pattern id=\"p\" width=\"100\" height=\"100\" patternUnits=\"userSpaceOnUse\" \
+         patternTransform=\"scale(0.05)\"><image width=\"100\" height=\"100\" href=\"{img}\"/></pattern>",
+        &sixteen(|x, y| format!("<rect x=\"{x}\" y=\"{y}\" width=\"5\" height=\"5\" fill=\"url(#p)\"/>")),
+    );
+    let mask = with_image(
+        16384,
+        "<mask id=\"m\" maskUnits=\"userSpaceOnUse\" x=\"0\" y=\"0\" width=\"100\" height=\"100\">\
+         <image width=\"100\" height=\"100\" href=\"{img}\"/></mask>",
+        &sixteen(|x, y| {
+            format!(
+                "<g transform=\"translate({x} {y}) scale(0.05)\">\
+                 <rect width=\"100\" height=\"100\" mask=\"url(#m)\"/></g>"
+            )
+        }),
+    );
+    // One SVG holding the image, used sixteen times two units wide.
+    let inner = format!(
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"16384\" height=\"16384\"><image width=\"16384\" \
+         height=\"16384\" href=\"data:image/png;base64,{}\"/></svg>",
+        base64(&png_header(16384, 16384))
+    );
+    let nested = with_image(
+        1,
+        &format!(
+            "<image id=\"i\" width=\"2\" height=\"2\" href=\"data:image/svg+xml;base64,{}\"/>",
+            base64(inner.as_bytes())
+        ),
+        &sixteen(|x, y| format!("<use x=\"{x}\" y=\"{y}\" href=\"#i\"/>")),
+    );
+    for (name, s) in [("pattern", &pattern), ("mask", &mask), ("nested", &nested)] {
+        let census = census::Census::of(&s.tree, at(2048.0), (2048, 2048));
+        assert!(census.decoded >= decoded as f64, "{name}: {census:?}");
+        let t = s.tiling(at(2048.0), (2048, 2048), room).unwrap();
+        assert_eq!(t.at_once, 1, "{name}: {t:?}");
+        // Less room than one decoding: refused, not aborted.
+        assert_eq!(s.tiling(at(2048.0), (2048, 2048), decoded / 2).err(), Some(Halt::Memory), "{name}");
+    }
+    // A photo of 4000² in a mask over a 1000-unit drawing, at 8192
+    // pixels: its decoding (128 MB) beside the tiles, not scaled up.
+    let photo = with_image(
+        4000,
+        "<mask id=\"m\" maskUnits=\"userSpaceOnUse\" x=\"0\" y=\"0\" width=\"1000\" height=\"1000\">\
+         <image width=\"1000\" height=\"1000\" href=\"{img}\"/></mask>",
+        "<rect width=\"1000\" height=\"1000\" fill=\"#08f\" mask=\"url(#m)\"/>",
+    );
+    let census = census::Census::of(&photo.tree, at(8192.0), (8192, 8192));
+    assert!(census.memory + census.decoded < 1e9, "{census:?}");
+    let t = photo.tiling(at(8192.0), (8192, 8192), room).unwrap();
+    assert!(t.at_once >= 2, "{t:?}");
+}
+
+/// Style sheets are costed by the declarations they write and the
+/// attribute values they read, not only by their combinators (the
+/// security audit's files took minutes to parse): one `*` rule of 100 000
+/// declarations on 10 000 elements (the parser reads it in quadratic
+/// time), 2000 `[d~=…]` rules on long paths, refused at once. A style sheet as drawing programs write them (a class
+/// a style, each element of one class) reads.
+#[test]
+fn style_work_is_bounded() {
+    let rects = |n: usize| "<rect width=\"1\" height=\"1\"/>".repeat(n);
+    let decls = svg(
+        "10",
+        "10",
+        &format!("<style>* {{ {} }}</style>{}", "fill:red;".repeat(100_000), rects(10_000)),
+    );
+    let rules: String = (0..2000).map(|i| format!("[d~=z{i}]{{fill:url(#g)}}")).collect();
+    let d = format!("M0 0 {}", "L1 1 ".repeat(20_000));
+    let attrs = svg(
+        "10",
+        "10",
+        &format!("<style>{rules}</style><linearGradient id=\"g\"/>{}", format!("<path d=\"{d}\"/>").repeat(100)),
+    );
+    // Short enough to read, too many written.
+    let writes = svg(
+        "10",
+        "10",
+        &format!("<style>* {{ {} }}</style>{}", "fill:red;".repeat(2000), rects(10_000)),
+    );
+    for (name, data) in [("declarations", decls), ("attributes", attrs), ("writes", writes)] {
+        let started = Instant::now();
+        let read = Source::from_bytes(Arc::new(data), None);
+        assert!(matches!(read, Err(FileError::TooComplex)), "{name}: {:?}", read.err());
+        assert!(started.elapsed() < Duration::from_secs(5), "{name}: {:?}", started.elapsed());
+    }
+    let classes: String = (0..500)
+        .map(|i| format!(".st{i}{{fill:#{:06x};stroke:none;opacity:0.9}}", i * 997))
+        .collect();
+    let shapes: String = (0..20_000)
+        .map(|i| format!("<rect class=\"st{}\" x=\"{}\" width=\"1\" height=\"1\"/>", i % 500, i % 100))
+        .collect();
+    let honest = svg("100", "100", &format!("<style>{classes}</style>{shapes}"));
+    let s = Source::from_bytes(Arc::new(honest), None).unwrap();
+    assert_eq!(s.tree.root().children().len(), 20_000);
+}

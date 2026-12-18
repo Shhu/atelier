@@ -659,8 +659,8 @@ impl AtelierApp {
                 if r.job.show(ctx, "place_busy")
                     && let Some(r) = self.smart.reading.take()
                 {
-                    r.job.cancel();
-                    let name = r.job.name.as_str();
+                    let name = r.job.name.clone();
+                    self.reads_stopping.push(r.job);
                     self.status.set(t!("file-status-place-cancelled", name = name));
                 }
             }
