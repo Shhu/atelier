@@ -525,9 +525,16 @@ impl Builder<'_, '_> {
                     layer: l.id,
                     slot: 0,
                 };
-                let src = match self.opts.pixels {
-                    Some(p) if p.layer == l.id => {
+                let src = match (self.opts.pixels, l.cover()) {
+                    (Some(p), _) if p.layer == l.id => {
                         self.sources.rgba(key, p.version, p.image, p.origin)
+                    }
+                    (_, Some(c)) => {
+                        let src = self.sources.cover(key, l.rev(), c, l.offset);
+                        if src.cover.width() == 0 || src.cover.height() == 0 {
+                            return None;
+                        }
+                        return Some(self.pixel_node(i, Content::Cover(src)));
                     }
                     _ => self.sources.rgba(key, l.rev(), &l.shared_image(), l.offset),
                 };
@@ -550,9 +557,15 @@ impl Builder<'_, '_> {
             }
             LayerKind::Group { .. } => return None,
         };
+        Some(self.pixel_node(i, content))
+    }
+
+    /// Layer `i` showing `content`.
+    fn pixel_node(&mut self, i: usize, content: Content) -> LayerNode {
+        let l = &self.layers[i];
         let mask = self.mask(l);
         let (exterior, interior) = self.styles(i);
-        Some(LayerNode {
+        LayerNode {
             content,
             mask,
             blend: self.blend(l),
@@ -561,7 +574,7 @@ impl Builder<'_, '_> {
             exterior,
             interior,
             clipped: Vec::new(),
-        })
+        }
     }
 }
 
@@ -674,7 +687,7 @@ pub fn signatures(layers: &[Layer], opts: &Options) -> Vec<Sig> {
             [l.opacity.to_bits(), l.fill.to_bits()],
             blend,
             l.offset,
-            (l.image().width(), l.image().height()),
+            l.size(),
             mask,
             l.look_hash(),
             (

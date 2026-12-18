@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use image::{GrayImage, RgbaImage, imageops::FilterType};
 
 use crate::compose;
-pub use crate::compose::BlendMode;
+pub use crate::compose::{BlendMode, Cover};
 use crate::compose::gradient::GradientFill;
 use crate::compose::styles::{Effects, Styles, render_styles};
 use crate::elements::group_pixels;
@@ -34,6 +34,8 @@ mod masks;
 mod measures;
 #[cfg(test)]
 mod memory16_tests;
+#[cfg(test)]
+mod cover16_tests;
 mod native;
 mod pdf_open;
 mod psd;
@@ -282,6 +284,40 @@ impl Locks {
     }
 }
 
+/// A layer's pixels: an image, or the rendering of a shape of one color
+/// kept as its coverage (see [`crate::compose::Cover`]), made into an
+/// image only for what needs one, until the next history step.
+enum Pixels {
+    Image(Arc<RgbaImage>),
+    Cover(Arc<Cover>, std::cell::OnceCell<Arc<RgbaImage>>),
+}
+
+impl Clone for Pixels {
+    /// A copy of a cover leaves its image behind: made again if needed.
+    fn clone(&self) -> Self {
+        match self {
+            Pixels::Image(i) => Pixels::Image(Arc::clone(i)),
+            Pixels::Cover(c, _) => Pixels::Cover(Arc::clone(c), Default::default()),
+        }
+    }
+}
+
+impl Pixels {
+    fn image(&self) -> &Arc<RgbaImage> {
+        match self {
+            Pixels::Image(i) => i,
+            Pixels::Cover(c, made) => made.get_or_init(|| Arc::new(c.to_rgba())),
+        }
+    }
+
+    fn dimensions(&self) -> (u32, u32) {
+        match self {
+            Pixels::Image(i) => i.dimensions(),
+            Pixels::Cover(c, _) => c.dimensions(),
+        }
+    }
+}
+
 /// An element of the composition. Its pixels may extend beyond the canvas:
 /// they are never cut, only hidden on export.
 #[derive(Clone)]
@@ -293,7 +329,7 @@ pub struct Layer {
     /// Pixels, shared with the history as long as they don't change.
     /// Modifiable only through [`Layer::pixels_mut`] / [`Layer::replace_pixels`].
     /// Empty for the layers without pixels (groups, adjustments, fills).
-    image: Arc<RgbaImage>,
+    pixels: Pixels,
     /// Pixel revision: changes on every modification (cache key).
     rev: u64,
     /// Box of the visible pixels (layer coordinates) for a revision.
@@ -347,16 +383,66 @@ pub struct Layer {
 
 impl Layer {
     pub fn rect(&self) -> PixelRect {
+        let (w, h) = self.size();
         PixelRect {
             x: self.offset.0,
             y: self.offset.1,
-            w: self.image.width(),
-            h: self.image.height(),
+            w,
+            h,
         }
     }
 
+    /// Size of its pixels.
+    pub fn size(&self) -> (u32, u32) {
+        self.pixels.dimensions()
+    }
+
+    /// Its pixels. Those of a shape of one color are made from its cover
+    /// (see [`Self::cover`]) and kept until the next history step: what
+    /// reads them often reads the cover, or [`Self::flat_image`].
     pub fn image(&self) -> &RgbaImage {
-        &self.image
+        self.pixels.image()
+    }
+
+    /// Its pixels, without keeping those made from a cover.
+    pub fn flat_image(&self) -> Cow<'_, RgbaImage> {
+        match &self.pixels {
+            Pixels::Image(i) => Cow::Borrowed(&**i),
+            Pixels::Cover(_, made) if made.get().is_some() => Cow::Borrowed(self.image()),
+            Pixels::Cover(c, _) => Cow::Owned(c.to_rgba()),
+        }
+    }
+
+    /// The rendering of its shape, drawn in one color: its coverage.
+    pub fn cover(&self) -> Option<&Arc<Cover>> {
+        match &self.pixels {
+            Pixels::Cover(c, _) => Some(c),
+            Pixels::Image(_) => None,
+        }
+    }
+
+    /// Whether it has the same pixels as `other`.
+    pub fn same_pixels(&self, other: &Layer) -> bool {
+        match (&self.pixels, &other.pixels) {
+            (Pixels::Image(a), Pixels::Image(b)) => Arc::ptr_eq(a, b) || a == b,
+            (Pixels::Cover(a, _), Pixels::Cover(b, _)) => Arc::ptr_eq(a, b) || a == b,
+            _ => self.flat_image() == other.flat_image(),
+        }
+    }
+
+    /// Forgets the pixels made from its cover (see [`Self::image`]).
+    fn shed(&mut self) {
+        if let Pixels::Cover(_, made) = &mut self.pixels {
+            made.take();
+        }
+    }
+
+    /// The memory its pixels take.
+    pub fn pixel_bytes(&self) -> usize {
+        match &self.pixels {
+            Pixels::Image(i) => i.as_raw().len(),
+            Pixels::Cover(c, made) => c.bytes() + made.get().map_or(0, |i| i.as_raw().len()),
+        }
     }
 
     pub fn is_group(&self) -> bool {
@@ -395,8 +481,8 @@ impl Layer {
             return Some(self.placed_styles(c));
         }
         let shape = match self.active_mask() {
-            Some(m) => Cow::Owned(m.apply_to(&self.image, self.offset)),
-            None => Cow::Borrowed(&*self.image),
+            Some(m) => Cow::Owned(m.apply_to(&self.flat_image(), self.offset)),
+            None => self.flat_image(),
         };
         let key = styles_jobs::Key {
             rev: self.rev,
@@ -445,7 +531,7 @@ impl Layer {
     /// they have in `before`, an earlier state of the same size (see
     /// [`Locks::transparent`] and [`crate::pixel_ops::keep_opacity`]).
     pub(crate) fn keep_alpha_of(&mut self, before: &RgbaImage, rect: Option<[u32; 4]>) {
-        if before.dimensions() != self.image.dimensions() || std::ptr::eq(before, &*self.image) {
+        if before.dimensions() != self.size() || std::ptr::eq(before, self.image()) {
             return;
         }
         let w = before.width() as usize;
@@ -458,7 +544,7 @@ impl Layer {
         use rayon::prelude::*;
         let from = before.as_raw();
         self.rev = next_rev();
-        let image = Arc::make_mut(&mut self.image);
+        let image = Arc::make_mut(self.image_mut());
         image
             .par_chunks_exact_mut(w * 4)
             .enumerate()
@@ -474,9 +560,35 @@ impl Layer {
     }
 
     /// The shared pixels (without copy), to keep as they are while the layer
-    /// is being modified (brush stroke).
+    /// is being modified (brush stroke). Those made from a cover are not
+    /// kept (see [`Self::image`]).
     pub fn shared_image(&self) -> Arc<RgbaImage> {
-        Arc::clone(&self.image)
+        match &self.pixels {
+            Pixels::Image(i) => Arc::clone(i),
+            Pixels::Cover(c, made) => made.get().map_or_else(|| Arc::new(c.to_rgba()), Arc::clone),
+        }
+    }
+
+    /// The image of its pixels, to change: one made from a cover replaces
+    /// it.
+    fn image_mut(&mut self) -> &mut Arc<RgbaImage> {
+        if let Pixels::Cover(..) = self.pixels {
+            self.pixels = Pixels::Image(self.shared_image());
+        }
+        match &mut self.pixels {
+            Pixels::Image(i) => i,
+            Pixels::Cover(..) => unreachable!("made an image above"),
+        }
+    }
+
+    /// Its pixels are now `image`.
+    fn set_image(&mut self, image: Arc<RgbaImage>) {
+        self.pixels = Pixels::Image(image);
+    }
+
+    /// Its pixels are now those of `cover`.
+    fn set_cover(&mut self, cover: Arc<Cover>) {
+        self.pixels = Pixels::Cover(cover, Default::default());
     }
 
     pub fn rev(&self) -> u64 {
@@ -506,7 +618,7 @@ impl Layer {
         self.shape = None;
         self.smart = None;
         self.rev = next_rev();
-        Arc::make_mut(&mut self.image)
+        Arc::make_mut(self.image_mut())
     }
 
     /// Runs `f` on the mutable pixels (see [`Self::pixels_mut`]); when it
@@ -525,8 +637,11 @@ impl Layer {
     /// (no longer shared: painting them copies nothing), when it still has
     /// those. The same pixels: nothing else changes.
     pub fn adopt_copy(&mut self, of: &Arc<RgbaImage>, copy: RgbaImage) {
-        if Arc::ptr_eq(&self.image, of) && copy.dimensions() == of.dimensions() {
-            self.image = Arc::new(copy);
+        if let Pixels::Image(i) = &self.pixels
+            && Arc::ptr_eq(i, of)
+            && copy.dimensions() == of.dimensions()
+        {
+            self.set_image(Arc::new(copy));
         }
     }
 
@@ -536,7 +651,7 @@ impl Layer {
         self.shape = None;
         self.smart = None;
         self.rev = next_rev();
-        self.image = Arc::new(image);
+        self.set_image(Arc::new(image));
     }
 
     /// [`Self::replace_pixels`] with pixels shared with another owner (a
@@ -546,13 +661,13 @@ impl Layer {
         self.shape = None;
         self.smart = None;
         self.rev = next_rev();
-        self.image = image;
+        self.set_image(image);
     }
 
     /// Puts back pixels the layer had (`rev` their revision) at `offset`:
     /// a layer enlarged for a dialog's preview, the dialog cancelled.
     pub fn put_back_pixels(&mut self, image: Arc<RgbaImage>, offset: (i64, i64), rev: u64) {
-        self.image = image;
+        self.set_image(image);
         self.reframe(offset);
         self.rev = rev;
     }
@@ -616,7 +731,10 @@ impl Layer {
         let local = match self.bounds.get() {
             Some((rev, b)) if rev == self.rev => b,
             _ => {
-                let b = content_box(&self.image);
+                let b = match &self.pixels {
+                    Pixels::Image(i) => content_box(i),
+                    Pixels::Cover(c, _) => c.content_box(),
+                };
                 self.bounds.set(Some((self.rev, b)));
                 b
             }
@@ -632,17 +750,27 @@ impl Layer {
     /// Pixel (x, y) of the canvas, `None` outside the layer.
     pub fn pixel_at(&self, x: i64, y: i64) -> Option<[u8; 4]> {
         let (lx, ly) = (x - self.offset.0, y - self.offset.1);
-        (lx >= 0 && ly >= 0 && lx < self.image.width() as i64 && ly < self.image.height() as i64)
-            .then(|| self.image.get_pixel(lx as u32, ly as u32).0)
+        let (w, h) = self.size();
+        if lx < 0 || ly < 0 || lx >= w as i64 || ly >= h as i64 {
+            return None;
+        }
+        Some(self.local_pixel(lx as u32, ly as u32))
+    }
+
+    /// Pixel (x, y) of its own, within its size.
+    pub fn local_pixel(&self, x: u32, y: u32) -> [u8; 4] {
+        match &self.pixels {
+            Pixels::Image(i) => i.get_pixel(x, y).0,
+            Pixels::Cover(c, _) => match c.get(x, y) {
+                0 => [0; 4],
+                a => [c.color[0], c.color[1], c.color[2], a],
+            },
+        }
     }
 
     /// Alpha of the canvas pixel (x, y), 0 outside the layer.
     pub fn alpha_at(&self, x: i64, y: i64) -> u8 {
-        let (lx, ly) = (x - self.offset.0, y - self.offset.1);
-        if lx < 0 || ly < 0 || lx >= self.image.width() as i64 || ly >= self.image.height() as i64 {
-            return 0;
-        }
-        self.image.get_pixel(lx as u32, ly as u32).0[3]
+        self.pixel_at(x, y).map_or(0, |p| p[3])
     }
 
     /// Moves the layer, and its mask even if unlinked (canvas operations).
@@ -781,8 +909,13 @@ impl Layer {
     /// its styles' coverages, a smart object's contents and renderings),
     /// for the history's memory budget.
     fn buffers(&self, out: &mut Vec<(usize, usize)>) {
+        match &self.pixels {
+            Pixels::Image(i) => out.push((i.as_raw().as_ptr() as usize, i.as_raw().len())),
+            // Shared whole between the states (the image made from it is
+            // the current state's only).
+            Pixels::Cover(c, _) => out.push((Arc::as_ptr(c) as usize, c.bytes())),
+        }
         let mut raw = |r: &[u8]| out.push((r.as_ptr() as usize, r.len()));
-        raw(self.image.as_raw());
         if let Some(c) = self.styles_cache.borrow().as_ref() {
             for f in c.styles.exterior.iter().chain(&c.styles.interior) {
                 raw(f.coverage.as_raw());
@@ -881,7 +1014,8 @@ fn clear(p: &mut [u8; 4], coverage: u8) {
 /// Area `region` (canvas coordinates) converted to layer coordinates and
 /// clamped to its image: (x0, y0, x1, y1 exclusive).
 pub fn layer_clip(layer: &Layer, region: PixelRect) -> [u32; 4] {
-    let (w, h) = (layer.image.width() as i64, layer.image.height() as i64);
+    let (w, h) = layer.size();
+    let (w, h) = (w as i64, h as i64);
     let clamp = |v: i64, max: i64| v.clamp(0, max) as u32;
     [
         clamp(region.x - layer.offset.0, w),
@@ -1515,6 +1649,9 @@ impl Document {
     /// Records an already captured state (to add it only if something changed).
     fn push_state(&mut self, mut state: State, name: String) {
         let _measured = crate::diag::timer("History: record step");
+        for l in &mut self.layers {
+            l.shed();
+        }
         if let Some(prev) = self.undo.back() {
             state.pack(&prev.state.near());
         }
@@ -1893,7 +2030,7 @@ impl Document {
             id: self.next_id,
             name,
             kind: LayerKind::Pixels,
-            image: image.into(),
+            pixels: Pixels::Image(image.into()),
             rev: next_rev(),
             bounds: Cell::new(None),
             styles_cache: RefCell::new(None),
@@ -2013,7 +2150,7 @@ impl Document {
         layer.offset.1 += (data.anchor.1 - rendered.anchor.1).round() as i64;
         data.anchor = rendered.anchor;
         // New rendering of the same text: it stays editable.
-        layer.image = Arc::new(rendered.image);
+        layer.set_image(Arc::new(rendered.image));
         layer.rev = next_rev();
         layer.text = Some(data);
         self.modified = true;
@@ -2055,7 +2192,7 @@ impl Document {
     /// not modified if there is only one.
     pub fn split_active(&mut self, gap: u32) -> usize {
         let src = self.active_layer().clone();
-        let groups = group_pixels(&src.image, gap);
+        let groups = group_pixels(src.image(), gap);
         if groups.boxes.len() <= 1 {
             return groups.boxes.len();
         }
@@ -2065,7 +2202,7 @@ impl Document {
         let mut order: Vec<usize> = (0..groups.boxes.len()).collect();
         order.sort_by_key(|&g| (groups.boxes[g][1], groups.boxes[g][0]));
 
-        let width = src.image.width() as usize;
+        let width = src.size().0 as usize;
         let mut new_layers = Vec::with_capacity(order.len());
         for (n, &g) in order.iter().enumerate() {
             let [bx, by, bw, bh] = groups.boxes[g];
@@ -2073,7 +2210,7 @@ impl Document {
             let image = RgbaImage::from_fn(bw, bh, |x, y| {
                 let (sx, sy) = (bx + x, by + y);
                 if groups.labels[sy as usize * width + sx as usize] == label {
-                    *src.image.get_pixel(sx, sy)
+                    *src.image().get_pixel(sx, sy)
                 } else {
                     image::Rgba([0, 0, 0, 0])
                 }
@@ -2132,7 +2269,7 @@ impl Document {
             && only.shape.is_none()
             && only.artboard.is_none()
             && only.smart.is_none()
-            && *only.image == image
+            && *only.image() == image
         {
             return false;
         }
@@ -2635,7 +2772,7 @@ impl Document {
     /// untouched: a text, shape or smart object stays one.
     pub fn mask_active(&mut self, mask: &GrayImage) -> bool {
         let layer = &self.layers[self.active];
-        if !layer.has_pixels() || mask.dimensions() != layer.image().dimensions() {
+        if !layer.has_pixels() || mask.dimensions() != layer.size() {
             return false;
         }
         let offset = layer.offset;
@@ -2854,7 +2991,7 @@ impl Document {
             None => (RgbaImage::new(0, 0), (rect.x, rect.y)),
         };
         let (w, h) = image.dimensions();
-        layer.image = Arc::new(image);
+        layer.set_image(Arc::new(image));
         layer.rev = next_rev();
         layer.bounds.set(Some((layer.rev, (w * h > 0).then_some([0, 0, w, h]))));
         layer.reframe(at);
@@ -2966,14 +3103,14 @@ impl Document {
             let old = layer.offset;
             let (lw, lh) = match layer.artboard {
                 Some(a) => (a.size.0 as f32, a.size.1 as f32),
-                None => (layer.image.width() as f32, layer.image.height() as f32),
+                None => (layer.size().0 as f32, layer.size().1 as f32),
             };
             let center = (
                 layer.offset.0 as f32 + lw / 2.0,
                 layer.offset.1 as f32 + lh / 2.0,
             );
             let (dx, dy) = turn(center.0 - old_center.0, center.1 - old_center.1);
-            let (iw, ih) = rotate::rotated_dimensions(layer.image.width(), layer.image.height(), degrees);
+            let (iw, ih) = rotate::rotated_dimensions(layer.size().0, layer.size().1, degrees);
             let (mut iw, mut ih) = (iw as f32, ih as f32);
             if let Some(a) = &mut layer.artboard {
                 // An artboard becomes the box of its turned rectangle.
@@ -2990,7 +3127,7 @@ impl Document {
                 && layer.has_pixels()
             {
                 // Only now: a shape or a smart object renders its own.
-                layer.replace_pixels(rotate::rotate(&layer.image, degrees, false));
+                layer.replace_pixels(rotate::rotate(layer.image(), degrees, false));
             }
             layer.effects.turn(turn);
             layer.map_patterns(old, &map, |f| f.turned(degrees));
@@ -3048,17 +3185,20 @@ impl Document {
                 return;
             }
             let (old, r) = (layer.offset, layer.artboard_rect().unwrap_or(layer.rect()));
-            let image = if horizontal {
+            if horizontal {
                 layer.offset.0 = w - (r.x + r.w as i64);
-                image::imageops::flip_horizontal(&*layer.image)
             } else {
                 layer.offset.1 = h - (r.y + r.h as i64);
-                image::imageops::flip_vertical(&*layer.image)
-            };
+            }
+            // A shape or a smart object renders its own.
             if !layer.map_shape(old, &map, limit)
                 && !layer.map_smart(old, &map, limit)
                 && layer.has_pixels()
             {
+                let image = match horizontal {
+                    true => image::imageops::flip_horizontal(layer.image()),
+                    false => image::imageops::flip_vertical(layer.image()),
+                };
                 layer.replace_pixels(image);
             }
             layer
@@ -3095,7 +3235,7 @@ impl Document {
             }
         }
         let (dx, dy) = (bottom.offset.0 - region.x, bottom.offset.1 - region.y);
-        for (x, y, p) in bottom.image.enumerate_pixels() {
+        for (x, y, p) in bottom.flat_image().enumerate_pixels() {
             let dst = out.get_pixel_mut((x as i64 + dx) as u32, (y as i64 + dy) as u32);
             dst.0 = over(dst.0, p.0);
         }
@@ -3142,7 +3282,7 @@ impl Document {
                 return true;
             }
             let old = layer.offset;
-            let (w, h) = layer.image.dimensions();
+            let (w, h) = layer.size();
             let empty = w == 0 || h == 0;
             let x0 = (layer.offset.0 as f64 * sx).round() as i64;
             let y0 = (layer.offset.1 as f64 * sy).round() as i64;

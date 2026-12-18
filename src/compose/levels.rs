@@ -7,6 +7,8 @@ use std::sync::Arc;
 
 use image::{GrayImage, ImageBuffer, Luma, Pixel, Rgba, RgbaImage};
 
+use super::Cover;
+
 /// An image placed at `at`, in pixels of its level.
 pub struct Src<P: Pixel> {
     pub image: Arc<ImageBuffer<P, Vec<u8>>>,
@@ -20,6 +22,13 @@ impl<P: Pixel> Clone for Src<P> {
             at: self.at,
         }
     }
+}
+
+/// A shape's cover (see [`Cover`]) placed at `at`, in pixels of its level.
+#[derive(Clone)]
+pub struct CoverSrc {
+    pub cover: Arc<Cover>,
+    pub at: (i64, i64),
 }
 
 /// Which image of a layer.
@@ -50,6 +59,14 @@ pub trait Sources {
         image: &Arc<GrayImage>,
         at: (i64, i64),
     ) -> Src<Luma<u8>>;
+    /// [`Self::rgba`] for the pixels of a shape of one color.
+    fn cover(
+        &mut self,
+        key: SourceKey,
+        version: u64,
+        cover: &Arc<Cover>,
+        at: (i64, i64),
+    ) -> CoverSrc;
     /// [`Self::gray`], given `reduced`: `image` already at the level (made
     /// on a worker thread).
     fn gray_reduced(
@@ -100,6 +117,13 @@ impl Sources for FullSize {
     ) -> Src<Luma<u8>> {
         Src {
             image: Arc::clone(image),
+            at,
+        }
+    }
+
+    fn cover(&mut self, _: SourceKey, _: u64, cover: &Arc<Cover>, at: (i64, i64)) -> CoverSrc {
+        CoverSrc {
+            cover: Arc::clone(cover),
             at,
         }
     }
@@ -157,6 +181,14 @@ impl Sources for Sampled {
     ) -> Src<Luma<u8>> {
         self.sample(image, at)
     }
+
+    fn cover(&mut self, _: SourceKey, _: u64, cover: &Arc<Cover>, at: (i64, i64)) -> CoverSrc {
+        let b = 1i64 << self.0;
+        CoverSrc {
+            cover: Arc::new(cover.sample(1 << self.0)),
+            at: (at.0.div_euclid(b), at.1.div_euclid(b)),
+        }
+    }
 }
 
 /// Canvas area where the pixels and mask of a layer changed since the last
@@ -179,6 +211,7 @@ const MAX_HINTS: usize = 32;
 enum Reduced {
     Rgba(Arc<RgbaImage>),
     Gray(Arc<GrayImage>),
+    Cover(Arc<Cover>),
 }
 
 /// A reduced image: version, canvas origin and size of its source.
@@ -226,6 +259,7 @@ impl LevelCache {
             let image = match &e.image {
                 Reduced::Rgba(i) => Reduced::Rgba(Arc::new(reduce_rgba(i, 2))),
                 Reduced::Gray(i) => Reduced::Gray(Arc::new(reduce_gray(i, 2))),
+                Reduced::Cover(c) => Reduced::Cover(Arc::new(c.reduce(2))),
             };
             next.entries.insert(*key, Entry { image, ..e.clone() });
         }
@@ -300,6 +334,7 @@ impl LevelCache {
             .map(|e| match &e.image {
                 Reduced::Rgba(i) => i.as_raw().len(),
                 Reduced::Gray(i) => i.as_raw().len(),
+                Reduced::Cover(c) => c.bytes(),
             })
             .sum()
     }
@@ -471,6 +506,44 @@ impl Sources for LevelCache {
         );
         Src {
             image: reduced,
+            at: placed,
+        }
+    }
+
+    fn cover(
+        &mut self,
+        key: SourceKey,
+        version: u64,
+        cover: &Arc<Cover>,
+        at: (i64, i64),
+    ) -> CoverSrc {
+        if self.level == 0 {
+            return FullSize.cover(key, version, cover, at);
+        }
+        self.used.insert(key);
+        let placed = self.place(at);
+        if let Some(Entry {
+            version: v,
+            image: Reduced::Cover(cached),
+            ..
+        }) = self.entries.get(&key)
+            && *v == version
+        {
+            return CoverSrc {
+                cover: Arc::clone(cached),
+                at: placed,
+            };
+        }
+        let reduced = Arc::new(cover.reduce(self.block()));
+        let entry = Entry {
+            version,
+            at,
+            size: cover.dimensions(),
+            image: Reduced::Cover(Arc::clone(&reduced)),
+        };
+        self.entries.insert(key, entry);
+        CoverSrc {
+            cover: reduced,
             at: placed,
         }
     }

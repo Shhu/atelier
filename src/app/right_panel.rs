@@ -1436,7 +1436,7 @@ impl AtelierApp {
         let image = match &layer.mask {
             Some(m) if mask => mask_thumbnail(m, layer.offset, doc.full_rect(), tw, th),
             _ => {
-                let mut image = layer_thumbnail(layer.image(), tw, th);
+                let mut image = layer_thumbnail(layer, tw, th);
                 color_ui::show_through(lut.as_deref(), image.as_mut(), false);
                 image
             }
@@ -1532,7 +1532,7 @@ fn draw_thumb(painter: &egui::Painter, thumb: Rect, layer: &Layer, tex: Option<e
         LayerKind::Pixels => {
             draw_checker(painter, thumb);
             if let Some(tex) = tex {
-                let size = (layer.image().width(), layer.image().height());
+                let size = (layer.size().0, layer.size().1);
                 let uv = Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0));
                 painter.image(tex, fit_rect(thumb, size.0, size.1), uv, Color32::WHITE);
             }
@@ -1586,8 +1586,8 @@ pub(super) fn adjustment_icon(kind: AdjustKind) -> &'static str {
 
 /// `image` reduced to fit `w` × `h` (each pixel the average of a few
 /// samples of its block, in premultiplied colors).
-fn layer_thumbnail(image: &image::RgbaImage, w: u32, h: u32) -> image::RgbaImage {
-    let (iw, ih) = image.dimensions();
+fn layer_thumbnail(layer: &crate::document::Layer, w: u32, h: u32) -> image::RgbaImage {
+    let (iw, ih) = layer.size();
     if iw == 0 || ih == 0 {
         return image::RgbaImage::new(1, 1);
     }
@@ -1603,7 +1603,7 @@ fn layer_thumbnail(image: &image::RgbaImage, w: u32, h: u32) -> image::RgbaImage
             for sx in 0..SAMPLES {
                 let px = (((x * SAMPLES + sx) as u64 * iw as u64) / (tw * SAMPLES) as u64) as u32;
                 let py = (((y * SAMPLES + sy) as u64 * ih as u64) / (th * SAMPLES) as u64) as u32;
-                let p = image.get_pixel(px.min(iw - 1), py.min(ih - 1)).0;
+                let p = layer.local_pixel(px.min(iw - 1), py.min(ih - 1));
                 let a = p[3] as u32;
                 for c in 0..3 {
                     sum[c] += p[c] as u32 * a;

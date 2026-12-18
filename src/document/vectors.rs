@@ -41,9 +41,22 @@ impl Layer {
     /// Makes it show a shape rendered beforehand (see [`render_shape`]).
     pub fn set_rendered(&mut self, r: RenderedShape) {
         self.offset = r.offset;
-        self.image = Arc::new(r.image);
+        self.pixels = r.pixels;
         self.rev = next_rev();
         self.shape = Some(Box::new(r.shape));
+    }
+
+    /// A shape of one color read from a file: when its pixels are that
+    /// color (as rendered), only their coverage is kept (the same pixels).
+    pub(super) fn keep_cover(&mut self) {
+        let Some(color) = self.shape.as_ref().and_then(|s| s.single_color()) else {
+            return;
+        };
+        if let Pixels::Image(i) = &self.pixels
+            && let Some(c) = Cover::from_rgba(i, color)
+        {
+            self.pixels = Pixels::Cover(Arc::new(c), Default::default());
+        }
     }
 
     /// Whether its image holds all of its shape, at a place where it would
@@ -54,7 +67,7 @@ impl Layer {
         };
         let (x, y) = (self.offset.0 + full.x + d.0, self.offset.1 + full.y + d.1);
         let moved = PixelRect { x, y, ..full };
-        (full.w, full.h) == self.image.dimensions()
+        (full.w, full.h) == self.size()
             && intersect(moved, limit) == Some(moved)
     }
     /// Its shape mapped by `a` (canvas coordinates, the layer having been
@@ -77,8 +90,9 @@ pub struct RenderedShape {
     /// In the layer's coordinates.
     pub shape: Shape,
     pub offset: (i64, i64),
-    pub image: RgbaImage,
+    pixels: Pixels,
 }
+
 
 /// `shape` (in the coordinates of a layer at `origin`) rendered over what
 /// it covers within `limit` (canvas coordinates): never beyond it, the
@@ -86,11 +100,19 @@ pub struct RenderedShape {
 pub fn render_shape(mut shape: Shape, origin: (i64, i64), limit: PixelRect) -> RenderedShape {
     let area = shape_area(&shape, origin, limit);
     shape.translate(pt(-area.x as f32, -area.y as f32));
-    let image = shape.render(PixelRect { x: 0, y: 0, ..area });
+    let window = PixelRect { x: 0, y: 0, ..area };
+    // A shape of one color keeps only its coverage.
+    let pixels = match shape.single_color() {
+        Some(color) => Pixels::Cover(
+            Arc::new(Cover::from_gray(&shape.coverage(window), color)),
+            Default::default(),
+        ),
+        None => Pixels::Image(Arc::new(shape.render(window))),
+    };
     RenderedShape {
         shape,
         offset: (origin.0 + area.x, origin.1 + area.y),
-        image,
+        pixels,
     }
 }
 
@@ -189,7 +211,7 @@ impl Document {
                 continue;
             };
             let area = shape_area(shape, l.offset, limit);
-            if (area.x, area.y) == (0, 0) && (area.w, area.h) == l.image.dimensions() {
+            if (area.x, area.y) == (0, 0) && (area.w, area.h) == l.size() {
                 continue;
             }
             let shape = shape.clone();

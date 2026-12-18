@@ -84,7 +84,7 @@ impl AtelierApp {
         let Some(target) = doc.target_layer() else {
             return;
         };
-        if image.dimensions() != target.image().dimensions() {
+        if image.dimensions() != target.size() {
             return;
         }
         let offset = target.offset;

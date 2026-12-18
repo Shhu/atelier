@@ -568,7 +568,7 @@ fn kept_spare(left: compose::LevelCache, level: u32) -> Option<compose::LevelCac
 fn layer_pixels(layers: &[Layer]) -> u64 {
     layers
         .iter()
-        .map(|l| u64::from(l.image().width()) * u64::from(l.image().height()))
+        .map(|l| u64::from(l.size().0) * u64::from(l.size().1))
         .sum()
 }
 
@@ -680,6 +680,26 @@ impl compose::Sources for Stoppable<'_> {
             self.passed += 1;
         }
         self.cache.gray(key, version, image, at)
+    }
+
+    fn cover(
+        &mut self,
+        key: compose::SourceKey,
+        version: u64,
+        cover: &Arc<compose::Cover>,
+        at: (i64, i64),
+    ) -> compose::CoverSrc {
+        if self.stopped() {
+            return compose::CoverSrc {
+                cover: Arc::new(compose::Cover::from_fn(1, 1, [0; 3], |_, _| 0)),
+                at: (0, 0),
+            };
+        }
+        #[cfg(test)]
+        {
+            self.passed += 1;
+        }
+        self.cache.cover(key, version, cover, at)
     }
 
     fn gray_reduced(

@@ -1557,7 +1557,7 @@ impl AtelierApp {
         // (seconds at 24 megapixels), a text kept as such the plain way.
         let large = !moved_only && targets.len() == 1 && {
             let l = &doc.layers[targets[0]];
-            let (w, h) = l.image().dimensions();
+            let (w, h) = l.size();
             l.text.is_none() && !l.is_group() && u64::from(w) * u64::from(h) >= ASYNC_PIXELS
         };
         let alone = targets.len() == 1 && !quick;

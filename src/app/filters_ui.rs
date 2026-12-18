@@ -988,7 +988,7 @@ impl AtelierApp {
         if doc.put_processed_active(adjustment.title(), image) {
             let layer = doc.active_layer();
             let (id, rev) = (layer.id, layer.rev());
-            let (at, size) = (layer.offset, layer.image().dimensions());
+            let (at, size) = (layer.offset, layer.size());
             doc.mark_fade();
             if as_is {
                 self.seed_reduction(id, rev, at, size, &reduced);
@@ -1184,7 +1184,7 @@ impl AtelierApp {
         let (layer_id, layer_rev) = (layer.id, layer.rev());
         let size = target
             .as_ref()
-            .map_or(layer.image().dimensions(), |t| t.image.dimensions());
+            .map_or(layer.size(), |t| t.image.dimensions());
         let fingerprint = hash_of(format!("{:?}", dialog.filter));
         let layout = DialogLayout::of(ctx, dialog.settings_height);
         if let Some(target) = &target {

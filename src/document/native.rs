@@ -1003,7 +1003,7 @@ pub(super) fn write(
         return Err(FileError::NestedTooDeep(MAX_NESTING));
     }
     for layer in layers.iter() {
-        let (w, h) = layer.image().dimensions();
+        let (w, h) = layer.size();
         check_layer(layer, w, h)?;
         if let Some(m) = &layer.mask {
             check_layer(layer, m.image().width(), m.image().height())?;
@@ -1013,11 +1013,13 @@ pub(super) fn write(
     // the other cores while this one flattens.
     enum Pixels<'a> {
         Color(&'a RgbaImage),
+        // Made into an image only while encoded.
+        Cover(&'a crate::compose::Cover),
         Gray(&'a GrayImage),
     }
     let images: Vec<Pixels> = layers
         .iter()
-        .map(|l| Pixels::Color(l.image()))
+        .map(|l| l.cover().map_or_else(|| Pixels::Color(l.image()), |c| Pixels::Cover(c)))
         .chain(
             layers
                 .iter()
@@ -1030,6 +1032,7 @@ pub(super) fn write(
         &images,
         |image| match image {
             Pixels::Color(i) => (i.width() > 0 && i.height() > 0).then(|| encode_png(i)),
+            Pixels::Cover(c) => (c.width() > 0 && c.height() > 0).then(|| encode_png(&c.to_rgba())),
             Pixels::Gray(i) => (i.width() > 0 && i.height() > 0).then(|| encode_gray(i)),
         },
         || encode_png(&thumbnail(&doc.flatten())),
@@ -1571,8 +1574,8 @@ fn layer_entry(layer: &super::Layer, image: Option<String>) -> LayerEntry {
         name: layer.name.clone(),
         kind,
         image,
-        width: layer.image().width(),
-        height: layer.image().height(),
+        width: layer.size().0,
+        height: layer.size().1,
         x: layer.offset.0,
         y: layer.offset.1,
         visible: layer.visible,
@@ -1936,6 +1939,7 @@ fn read_archive(
         layer.effects = fx;
         layer.text = entry.text.map(|t| text_data(t, layer.image()));
         layer.shape = entry.shape.map(|s| Box::new(vectors::shape_of(&s)));
+        layer.keep_cover();
         if let Some(e) = entry.smart.filter(|_| layer.has_pixels()) {
             let s = smart::smart_of(e, zip, &mut contents, layer.offset, folder, &mut claims)?;
             layer.smart = Some(Box::new(s));

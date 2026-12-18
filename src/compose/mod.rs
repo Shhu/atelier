@@ -5,6 +5,7 @@
 
 pub mod blend;
 mod build;
+pub mod cover;
 pub mod gradient;
 pub mod levels;
 pub mod pattern;
@@ -15,13 +16,14 @@ use std::ops::Range;
 use image::{Luma, Rgba, RgbaImage};
 
 pub use blend::BlendMode;
+pub use cover::Cover;
 use blend::{Px, atop, blend_color, dissolve, over};
 pub use build::{
     Dirty, Options, Placed, PlacedMask, Preview, Sig, debug_hash, dirty_area, plan, signatures,
     source_versions,
 };
 use gradient::Ramp;
-pub use levels::{FullSize, Hint, LevelCache, Sampled, SourceKey, Sources, Src};
+pub use levels::{CoverSrc, FullSize, Hint, LevelCache, Sampled, SourceKey, Sources, Src};
 
 use crate::document::PixelRect;
 use crate::pixel_ops::Adjustment;
@@ -83,6 +85,8 @@ pub struct LayerNode {
 
 pub enum Content {
     Pixels(Src<Rgba<u8>>),
+    /// A shape of one color: its coverage.
+    Cover(CoverSrc),
     Solid([f32; 3]),
     Gradient(Box<Ramp>),
     Pattern(Box<pattern::Sampler>),
@@ -296,6 +300,24 @@ fn overlap<P: image::Pixel<Subpixel = u8>>(buf: &Buf, src: &Src<P>) -> Option<[u
     ])
 }
 
+/// The part of `buf` covered by `src` (see [`overlap`]).
+fn cover_overlap(buf: &Buf, src: &CoverSrc) -> Option<[usize; 4]> {
+    let (w, h) = src.cover.dimensions();
+    let r = PixelRect {
+        x: src.at.0,
+        y: src.at.1,
+        w,
+        h,
+    };
+    let i = crate::document::intersect(r, buf.rect)?;
+    Some([
+        (i.x - buf.rect.x) as usize,
+        (i.y - buf.rect.y) as usize,
+        (i.right() - buf.rect.x) as usize,
+        (i.bottom() - buf.rect.y) as usize,
+    ])
+}
+
 /// Color and opacity of a content pixel (opacity 0 outside an image).
 #[inline]
 fn content_at(content: &Content, ctx: &Ctx, x: i64, y: i64) -> ([f32; 3], f32) {
@@ -311,6 +333,17 @@ fn content_at(content: &Content, ctx: &Ctx, x: i64, y: i64) -> ([f32; 3], f32) {
             (
                 [p[0], p[1], p[2]].map(|v| v as f32 / 255.0),
                 p[3] as f32 / 255.0,
+            )
+        }
+        Content::Cover(src) => {
+            let (lx, ly) = (x - src.at.0, y - src.at.1);
+            let c = &src.cover;
+            if lx < 0 || ly < 0 || lx as u32 >= c.width() || ly as u32 >= c.height() {
+                return ([0.0; 3], 0.0);
+            }
+            (
+                c.color.map(|v| v as f32 / 255.0),
+                c.get(lx as u32, ly as u32) as f32 / 255.0,
             )
         }
         Content::Solid(c) => (*c, 1.0),
@@ -382,10 +415,17 @@ fn draw_layer(n: &LayerNode, ctx: &Ctx, buf: &mut Buf, clip: bool) {
             Some(r) => r,
             None => return,
         },
+        Content::Cover(src) => match cover_overlap(buf, src) {
+            Some(r) => r,
+            None => return,
+        },
         _ => [0, 0, w, rect.h as usize],
     };
     if n.interior.is_empty() && n.clipped.is_empty() {
         let k = n.opacity * n.fill;
+        if let Content::Cover(src) = &n.content {
+            return draw_cover(n, src, [x0, y0, x1, y1], k, buf, clip);
+        }
         for y in y0..y1 {
             let cy = rect.y + y as i64;
             for x in x0..x1 {
@@ -420,6 +460,38 @@ fn draw_layer(n: &LayerNode, ctx: &Ctx, buf: &mut Buf, clip: bool) {
         draw_layer(c, ctx, &mut layer, true);
     }
     composite_onto(buf, &layer, n.opacity, None, n.blend, clip);
+}
+
+/// A shape of one color (`k`: its opacity), over `buf`'s area `x0..x1`,
+/// `y0..y1`, its tiles row by row: nothing to do where it is empty.
+fn draw_cover(n: &LayerNode, src: &CoverSrc, [x0, y0, x1, y1]: [usize; 4], k: f32, buf: &mut Buf, clip: bool) {
+    let (w, rect) = (buf.rect.w as usize, buf.rect);
+    let color = src.cover.color.map(|v| v as f32 / 255.0);
+    let (ox, oy) = (rect.x - src.at.0, rect.y - src.at.1);
+    let (cx0, cx1) = ((x0 as i64 + ox) as u32, (x1 as i64 + ox) as u32);
+    for y in y0..y1 {
+        let cy = rect.y + y as i64;
+        let line = &mut buf.px[y * w..(y + 1) * w];
+        src.cover.row((y as i64 + oy) as u32, cx0, cx1, |sx, len, span| {
+            let bx = (sx as i64 - ox) as usize;
+            let mut one = |i: usize, a: f32| {
+                let cx = rect.x + i as i64;
+                let m = n.mask.as_ref().map_or(1.0, |m| m.at(cx, cy));
+                put(&mut line[i], color, a * m * k, n.blend, clip, cx, cy);
+            };
+            match span {
+                cover::Span::Empty => {}
+                cover::Span::Full => (bx..bx + len as usize).for_each(|i| one(i, 1.0)),
+                cover::Span::Pixels(v) => {
+                    for (i, &a) in (bx..).zip(v) {
+                        if a > 0 {
+                            one(i, a as f32 / 255.0);
+                        }
+                    }
+                }
+            }
+        });
+    }
 }
 
 /// What is drawn within a shape (per pixel of `layer`), from the bottom up.

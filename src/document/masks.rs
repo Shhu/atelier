@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex};
 use image::{GrayImage, Luma, RgbaImage};
 
 use super::smart::{target_mask, target_mask_mut};
-use super::{Document, Layer, LayerKind, PixelRect, intersect, next_rev};
+use super::{Document, Layer, LayerKind, PixelRect, Pixels, intersect, next_rev};
 use crate::i18n::t;
 use crate::mask_ops::par_rows;
 use crate::pixel_ops::blur;
@@ -1158,7 +1158,7 @@ impl Document {
         let mut image = RgbaImage::new(u.w, u.h);
         image::imageops::replace(&mut image, layer.image(), rect.x - u.x, rect.y - u.y);
         Some(Layer {
-            image: Arc::new(image),
+            pixels: Pixels::Image(Arc::new(image)),
             rev: next_rev(),
             offset: (u.x, u.y),
             ..stand_in_shell(layer)
@@ -1182,10 +1182,10 @@ impl Document {
         );
         let (image, rev, offset) = self.cached(key, false, || {
             let made = stand_in(layer, area, filter);
-            (made.image, made.rev, made.offset)
+            (made.shared_image(), made.rev, made.offset)
         });
         Layer {
-            image,
+            pixels: Pixels::Image(image),
             rev,
             offset,
             ..stand_in_shell(layer)
@@ -1341,7 +1341,7 @@ fn stand_in_over(layer: &Layer, r: PixelRect, filter: bool) -> Layer {
     });
     let image = RgbaImage::from_raw(r.w, r.h, raw).expect("size");
     Layer {
-        image: Arc::new(image),
+        pixels: Pixels::Image(Arc::new(image)),
         rev: next_rev(),
         offset: (r.x, r.y),
         ..stand_in_shell(layer)
@@ -1418,7 +1418,7 @@ fn write_back_into(
     if (p.w, p.h) != mask.image.dimensions() || (p.x, p.y) != (x, y) {
         // Resized or moved stand-in (whole-image operations): replaced.
         let image = GrayImage::from_fn(p.w, p.h, |px, py| {
-            Luma([gray(proxy.image.get_pixel(px, py).0)])
+            Luma([gray(proxy.image().get_pixel(px, py).0)])
         });
         mask.replace(image, (p.x, p.y), offset);
         area = None;
@@ -1426,7 +1426,7 @@ fn write_back_into(
         // Only where the stand-in differs: nothing changes (no new
         // revision) when nothing was painted.
         let (pw, mw) = (p.w as usize, mask.image.width() as usize);
-        let (src, own) = (proxy.image.as_raw(), mask.image.as_raw());
+        let (src, own) = (proxy.image().as_raw(), mask.image.as_raw());
         let (x0, x1) = ((r.x - p.x) as usize, (r.right() - p.x) as usize);
         // Per row: the columns that changed.
         let scan = |part: std::ops::Range<usize>| -> Vec<Option<(usize, usize)>> {
@@ -1782,18 +1782,18 @@ mod tests {
         assert!(doc.add_mask(NewMask::HideAll, None));
         let a = doc.target_layer().unwrap().into_owned();
         let b = doc.target_layer().unwrap().into_owned();
-        assert!(Arc::ptr_eq(&a.image, &b.image));
+        assert!(Arc::ptr_eq(&a.shared_image(), &b.shared_image()));
         assert_eq!(a.rev, b.rev);
-        assert_eq!(a.image.get_pixel(5, 5).0, [0, 0, 0, 255]);
+        assert_eq!(a.image().get_pixel(5, 5).0, [0, 0, 0, 255]);
         assert!(doc.begin_paint());
         doc.active_layer_mut()
             .pixels_mut()
             .put_pixel(5, 5, Rgba([255, 255, 255, 255]));
         doc.end_paint();
         let c = doc.target_layer().unwrap().into_owned();
-        assert!(!Arc::ptr_eq(&a.image, &c.image));
+        assert!(!Arc::ptr_eq(&a.shared_image(), &c.shared_image()));
         assert_ne!(a.rev, c.rev);
-        assert_eq!(c.image.get_pixel(5, 5).0, [255, 255, 255, 255]);
+        assert_eq!(c.image().get_pixel(5, 5).0, [255, 255, 255, 255]);
     }
 
     /// The quick mask's stand-in too (a filter dialog in Quick Mask Mode
@@ -1805,10 +1805,10 @@ mod tests {
         doc.enter_quick_mask("Quick Mask".into());
         let a = doc.target_layer().unwrap().into_owned();
         let b = doc.target_layer().unwrap().into_owned();
-        assert!(Arc::ptr_eq(&a.image, &b.image));
+        assert!(Arc::ptr_eq(&a.shared_image(), &b.shared_image()));
         assert_eq!(a.rev, b.rev);
         assert_eq!(doc.target_rev(), doc.quick_mask_key());
-        assert_eq!(a.image.get_pixel(5, 5).0, [255, 255, 255, 255]);
+        assert_eq!(a.image().get_pixel(5, 5).0, [255, 255, 255, 255]);
         assert!(doc.begin_paint());
         assert!(doc.stand_in.borrow().is_none(), "let go while painted");
         doc.active_layer_mut()
@@ -1816,9 +1816,9 @@ mod tests {
             .put_pixel(5, 5, Rgba([0, 0, 0, 255]));
         doc.end_paint();
         let c = doc.target_layer().unwrap().into_owned();
-        assert!(!Arc::ptr_eq(&a.image, &c.image));
+        assert!(!Arc::ptr_eq(&a.shared_image(), &c.shared_image()));
         assert_ne!(a.rev, c.rev);
-        assert_eq!(c.image.get_pixel(5, 5).0, [0, 0, 0, 255]);
+        assert_eq!(c.image().get_pixel(5, 5).0, [0, 0, 0, 255]);
         doc.leave_quick_mask("Quick Mask".into());
         assert!(doc.stand_in.borrow().is_none(), "let go on leaving");
         // A layer mask's, let go once untargeted.

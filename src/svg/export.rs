@@ -752,10 +752,10 @@ impl Writer<'_> {
                     Some(el) => vec![el],
                     None => {
                         self.notes.text.push(name);
-                        self.image(layer.image(), layer.offset).into_iter().collect()
+                        self.image(&layer.flat_image(), layer.offset).into_iter().collect()
                     }
                 },
-                (None, None) => self.image(layer.image(), layer.offset).into_iter().collect(),
+                (None, None) => self.image(&layer.flat_image(), layer.offset).into_iter().collect(),
             },
         };
         if els.is_empty() {
@@ -960,7 +960,7 @@ impl Writer<'_> {
                 fill: Paint::None,
                 ..shape.clone()
             };
-            let (w, h) = layer.image().dimensions();
+            let (w, h) = layer.size();
             let image = alone.render(crate::document::PixelRect { x: 0, y: 0, w, h });
             self.notes.stroke_gradients.push(layer.name.clone());
             els.extend(self.image(&image, layer.offset));

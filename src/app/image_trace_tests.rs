@@ -277,6 +277,36 @@ fn trace_makes_the_layers_off_the_ui_thread() {
     assert_eq!(composite.get_pixel(110, 50).0, [0, 0, 0, 255]);
 }
 
+/// Traced in colors, a picture makes layers spanning the canvas, each
+/// keeping only the coverage of what its color covers: shown, in the
+/// Layers panel too, no image is kept for them.
+#[test]
+fn traced_layers_keep_only_what_their_colors_cover() {
+    let waves = RgbaImage::from_fn(1200, 900, |x, y| {
+        let (fx, fy) = (x as f32 / 1200.0, y as f32 / 900.0);
+        let c = |a: f32| (128.0 + 120.0 * a) as u8;
+        Rgba([c((fx * 9.0).sin()), c((fy * 7.0).cos()), c(((fx + fy) * 5.0).sin()), 255])
+    });
+    let mut h = app(waves, false);
+    h.state_mut().run(Action::ImageTrace);
+    h.run_steps(1);
+    {
+        let w = h.state_mut().image_trace.window.as_mut().unwrap();
+        w.settings.mode = crate::vector::image_trace::Mode::Color;
+        w.settings.colors = 16;
+        w.preset = None;
+    }
+    settle(&mut h, traced_shown);
+    h.key_press(egui::Key::Enter);
+    settle(&mut h, |a| !a.image_trace.busy() && a.image_trace.window.is_none());
+    h.run_steps(5);
+    let shapes: Vec<&Layer> = doc(&h).layers.iter().filter(|l| l.shape.is_some()).collect();
+    assert!(shapes.len() >= 10, "{} layers", shapes.len());
+    let images: usize = shapes.iter().map(|l| l.size().0 as usize * l.size().1 as usize * 4).sum();
+    let kept: usize = shapes.iter().map(|l| l.pixel_bytes()).sum();
+    assert!(kept * 6 <= images, "{kept} bytes for {images} of images");
+}
+
 /// Layers that would need more memory than is free aren't made: the
 /// window comes back, for other settings.
 #[test]

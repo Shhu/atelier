@@ -126,7 +126,7 @@ impl Document {
         let canvas = self.full_rect();
         let after = self.target_layer()?;
         let origin = after.offset;
-        let (w, h) = after.image().dimensions();
+        let (w, h) = after.size();
         let area = match (covered, selection) {
             (Covered::Selection, None) => FadeArea::All,
             (Covered::Selection, Some(s)) => {
@@ -170,7 +170,7 @@ impl Document {
     /// it can't (a mask's frame, a box too large).
     fn frame_for_fade(&mut self, size: (u32, u32), from: (i64, i64)) -> Option<()> {
         let after = self.target_layer()?;
-        let (frame, origin) = (after.image().dimensions(), after.offset);
+        let (frame, origin) = (after.size(), after.offset);
         if framed_at(size, from, frame, origin).is_some() {
             return Some(());
         }
@@ -208,7 +208,7 @@ impl Document {
         }
         let fits = self
             .target_layer()
-            .is_some_and(|l| l.image().dimensions() == image.dimensions());
+            .is_some_and(|l| l.size() == image.dimensions());
         if !fits {
             return false;
         }

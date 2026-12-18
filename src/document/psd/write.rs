@@ -20,9 +20,13 @@ const MAX_CHANNELS: usize = 56;
 /// What a record's channels are made of, to compress on the other cores:
 /// the pixels over their visible box (canvas coordinates) with their
 /// layer's position, and the mask.
+/// A layer's pixels: a shape's cover is made into an image only while its
+/// channels are made.
+type Source = Result<Arc<RgbaImage>, Arc<crate::compose::Cover>>;
+
 struct Pixels {
     rect: PixelRect,
-    image: Option<(Arc<RgbaImage>, (i64, i64))>,
+    image: Option<(Source, (i64, i64))>,
     /// The mask's image and its origin in the canvas.
     mask: Option<(GrayImage, (i64, i64))>,
 }
@@ -119,7 +123,10 @@ pub(super) fn document(
             });
             Pixels {
                 rect: fit(rect),
-                image: layer.map(|l| (l.shared_image(), l.offset)),
+                image: layer.map(|l| {
+                    let pixels = l.cover().map_or_else(|| Ok(l.shared_image()), |c| Err(Arc::clone(c)));
+                    (pixels, l.offset)
+                }),
                 mask,
             }
         })
@@ -634,9 +641,16 @@ fn channels_of(p: &Pixels, cmyk: Option<&Conversion>, big: bool) -> Vec<(i16, Ve
     let rle = |plane: &[u8], w, h| rle(plane, w, h, big);
     let r = p.rect;
     let (w, h) = (r.w as usize, r.h as usize);
-    let mut channels: Vec<(i16, Vec<u8>)> = match (&p.image, cmyk) {
+    let image = p.image.as_ref().map(|(pixels, offset)| {
+        let image = match pixels {
+            Ok(i) => std::borrow::Cow::Borrowed(&**i),
+            Err(c) => std::borrow::Cow::Owned(c.to_rgba()),
+        };
+        (image, offset)
+    });
+    let mut channels: Vec<(i16, Vec<u8>)> = match (&image, cmyk) {
         (Some((image, offset)), Some(cmyk)) if w * h > 0 => {
-            let planes: Vec<Vec<u8>> = (0..4).map(|c| plane(image, *offset, r, c)).collect();
+            let planes: Vec<Vec<u8>> = (0..4).map(|c| plane(image, **offset, r, c)).collect();
             let rgb: Vec<u8> = (0..w * h)
                 .flat_map(|i| [planes[0][i], planes[1][i], planes[2][i]])
                 .collect();
@@ -655,9 +669,9 @@ fn channels_of(p: &Pixels, cmyk: Option<&Conversion>, big: bool) -> Vec<(i16, Ve
             };
             ids.iter()
                 .map(|&(id, c)| {
-                    let data = match &p.image {
+                    let data = match &image {
                         Some((image, offset)) if w * h > 0 => {
-                            rle(&plane(image, *offset, r, c), w, h)
+                            rle(&plane(image, **offset, r, c), w, h)
                         }
                         _ => empty_channel(),
                     };

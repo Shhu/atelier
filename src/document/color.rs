@@ -205,8 +205,13 @@ fn convert_layer(layer: &mut Layer, c: &Prepared) {
         s.recolor(&mut |l| convert_layer(l, c), c.profile());
         let limit = layer.rect();
         layer.render_smart(limit);
-    } else if layer.image.width() * layer.image.height() > 0 {
-        c.pixels(Arc::make_mut(&mut layer.image));
+    } else if let Some(cover) = layer.cover() {
+        let mut cover = (**cover).clone();
+        cover.color = c.color(cover.color);
+        layer.set_cover(Arc::new(cover));
+        layer.rev = next_rev();
+    } else if layer.size().0 * layer.size().1 > 0 {
+        c.pixels(Arc::make_mut(layer.image_mut()));
         layer.rev = next_rev();
     }
     let rgb = |v: &mut [u8; 3]| *v = c.color(*v);

@@ -547,7 +547,7 @@ impl AtelierApp {
                 LayerKind::Pixels => 0,
             };
             kinds[kind] += 1;
-            layer_bytes += layer.image().as_raw().len();
+            layer_bytes += layer.pixel_bytes();
         }
         let (names, done) = doc.history();
         DocInfo {

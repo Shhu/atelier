@@ -542,8 +542,8 @@ impl AtelierApp {
         let Some(doc) = &self.doc else { return };
         let layer = doc.active_layer();
         let traceable = matches!(layer.kind, LayerKind::Pixels)
-            && layer.image().width() > 0
-            && layer.image().height() > 0;
+            && layer.size().0 > 0
+            && layer.size().1 > 0;
         if !traceable {
             self.status_cannot(t!("trc-status-no-pixels"));
             return;

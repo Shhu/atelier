@@ -746,7 +746,7 @@ impl AtelierApp {
         };
         let layer = doc.active_layer_mut();
         let margin = (self.brush_size * 0.25).ceil().max(4.0) as u32;
-        let window = grow(r, margin, layer.image().dimensions());
+        let window = grow(r, margin, layer.size());
         // A large brush: healed at the end only (seconds per frame
         // otherwise).
         if u64::from(window.w) * u64::from(window.h) > HEAL_LIVE {
@@ -775,7 +775,7 @@ impl AtelierApp {
                     return Some(stroke);
                 };
                 let layer = doc.active_layer_mut();
-                let size = layer.image().dimensions();
+                let size = layer.size();
                 let window = grow(b, 2, size);
                 if u64::from(window.w) * u64::from(window.h) > HEAL_ASYNC && stroke.painted() {
                     self.heal_later(stroke, window, seen);
@@ -809,7 +809,7 @@ impl AtelierApp {
             return;
         };
         let layer = doc.active_layer();
-        let size = layer.image().dimensions();
+        let size = layer.size();
         let margin = b.w.max(b.h).min(reach).max(16);
         let region = grow(b, margin, size);
         let visible = sample_all && !doc.mask_targeted();
@@ -1449,7 +1449,7 @@ impl AtelierApp {
                 h: y1 - y0,
             },
             1,
-            layer.image().dimensions(),
+            layer.size(),
         );
         let base = layer.shared_image();
         // A large patch: healed on another thread (seconds otherwise).
@@ -1555,7 +1555,7 @@ impl AtelierApp {
             at.x.floor() as i64 - layer.offset.0,
             at.y.floor() as i64 - layer.offset.1,
         );
-        let (w, h) = layer.image().dimensions();
+        let (w, h) = layer.size();
         let radius = (w.min(h) / 20).clamp(16, 400);
         let inside = x >= 0 && y >= 0 && x < w as i64 && y < h as i64;
         let changed = inside

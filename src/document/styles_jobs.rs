@@ -121,7 +121,7 @@ impl Layer {
         if !self.has_pixels() || !self.effects.rendered() {
             return None;
         }
-        let (w, h) = self.image.dimensions();
+        let (w, h) = self.size();
         if work(w, h, &self.effects) <= AT_ONCE {
             return self.styles(held);
         }
@@ -138,15 +138,18 @@ impl Layer {
             return Some(self.placed_styles(c));
         }
         let prepare = || {
-            let (image, mask, offset) = (
-                self.shared_image(),
+            let (pixels, mask, offset) = (
+                self.pixels.clone(),
                 self.active_mask().cloned(),
                 self.offset,
             );
             move |fx: &Effects| {
+                // A shape's cover is made into an image here, not on the
+                // UI thread.
+                let image = pixels.image();
                 let shape = match mask {
-                    Some(m) => Arc::new(m.apply_to(&image, offset)),
-                    None => image,
+                    Some(m) => std::borrow::Cow::Owned(m.apply_to(image, offset)),
+                    None => std::borrow::Cow::Borrowed(&**image),
                 };
                 render_styles(&shape, fx)
             }

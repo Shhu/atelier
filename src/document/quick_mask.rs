@@ -189,7 +189,7 @@ impl Document {
         let real = self.real_active();
         Layer {
             kind: LayerKind::Pixels,
-            image,
+            pixels: super::Pixels::Image(image),
             rev,
             bounds: std::cell::Cell::new(None),
             styles_cache: std::cell::RefCell::new(None),
@@ -220,7 +220,7 @@ impl Document {
         let Some(mask) = &mut self.quick_mask else {
             return;
         };
-        let src = proxy.image.as_raw();
+        let src = proxy.image().as_raw();
         // Where it changed, when only in an area (see `quick_mask_delta`).
         let mut changed_area = None;
         if p != canvas || mask.dimensions() != (canvas.w, canvas.h) {

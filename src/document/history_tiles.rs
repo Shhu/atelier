@@ -10,7 +10,7 @@ use std::sync::Arc;
 use image::RgbaImage;
 use rayon::prelude::*;
 
-use super::{Document, Layer, State};
+use super::{Document, Layer, Pixels, State};
 
 /// Side of a tile, in pixels. The tiles are aligned on a grid of the
 /// canvas, so a layer whose frame changes (enlarged to be painted, cut to
@@ -164,8 +164,25 @@ fn pack(
 }
 
 /// An empty image, standing for the pixels of a packed layer.
-fn no_pixels() -> Arc<RgbaImage> {
-    Arc::new(RgbaImage::new(0, 0))
+fn no_pixels() -> Pixels {
+    Pixels::Image(Arc::new(RgbaImage::new(0, 0)))
+}
+
+/// The image of a layer the history could pack: a shape's cover stays
+/// shared whole between the states.
+fn image_of(l: &Layer) -> Option<&Arc<RgbaImage>> {
+    match &l.pixels {
+        Pixels::Image(i) if i.as_raw().len() >= PACK_MIN_BYTES => Some(i),
+        _ => None,
+    }
+}
+
+/// Identifies the pixels of a layer (shared or not with another state).
+fn pixels_id(l: &Layer) -> usize {
+    match &l.pixels {
+        Pixels::Image(i) => Arc::as_ptr(i) as usize,
+        Pixels::Cover(c, _) => Arc::as_ptr(c) as usize,
+    }
 }
 
 /// What a state holds of each layer (by id): the revision of its pixels,
@@ -205,26 +222,24 @@ impl State {
     ) {
         self.packed.resize(self.layers.len(), None);
         for (layer, slot) in self.layers.iter_mut().zip(&mut self.packed) {
-            if slot.is_some() || layer.image.as_raw().len() < PACK_MIN_BYTES {
+            let Some(image) = image_of(layer).filter(|_| slot.is_none()) else {
                 continue;
-            }
+            };
             let n = near.get(&layer.id);
             if !which(layer, n.map(|(rev, p)| (*rev, p.is_some()))) {
                 continue;
             }
             let prev = n.and_then(|(_, p)| p.as_ref());
             let packed = match prev {
-                Some((p, _)) if p.rev == layer.rev && p.size == layer.image.dimensions() => {
-                    Arc::clone(p)
-                }
+                Some((p, _)) if p.rev == layer.rev && p.size == image.dimensions() => Arc::clone(p),
                 _ => Arc::new(pack(
-                    &layer.image,
+                    image,
                     layer.offset,
                     layer.rev,
                     prev.map(|(p, o)| (&**p, *o)),
                 )),
             };
-            layer.image = no_pixels();
+            layer.pixels = no_pixels();
             *slot = Some(packed);
         }
     }
@@ -235,15 +250,21 @@ impl State {
         if self.packed.iter().all(Option::is_none) {
             return;
         }
-        let revs: HashMap<u64, &Arc<RgbaImage>> = live.iter().map(|l| (l.rev, &l.image)).collect();
+        let revs: HashMap<u64, &Arc<RgbaImage>> = live
+            .iter()
+            .filter_map(|l| match &l.pixels {
+                Pixels::Image(i) => Some((l.rev, i)),
+                Pixels::Cover(..) => None,
+            })
+            .collect();
         for (layer, slot) in self.layers.iter_mut().zip(&mut self.packed) {
             let Some(p) = slot.take() else {
                 continue;
             };
-            layer.image = match revs.get(&p.rev) {
+            layer.pixels = Pixels::Image(match revs.get(&p.rev) {
                 Some(&image) if image.dimensions() == p.size => Arc::clone(image),
                 _ => Arc::new(p.unpack()),
-            };
+            });
         }
         self.packed.clear();
     }
@@ -254,24 +275,18 @@ impl Document {
     /// current state (their layer was edited since), each sharing its
     /// tiles with a neighbouring step's.
     pub(super) fn pack_unshared(&mut self) {
-        let mut live: HashMap<u64, usize> = self
-            .layers
-            .iter()
-            .map(|l| (l.id, Arc::as_ptr(&l.image) as usize))
-            .collect();
+        let mut live: HashMap<u64, usize> = self.layers.iter().map(|l| (l.id, pixels_id(l))).collect();
         if let Some(real) = &self.swapped {
-            live.insert(real.id, Arc::as_ptr(&real.image) as usize);
+            live.insert(real.id, pixels_id(real));
         }
-        let unshared = |l: &Layer, _: Option<(u64, bool)>| {
-            live.get(&l.id) != Some(&(Arc::as_ptr(&l.image) as usize))
-        };
+        let unshared = |l: &Layer, _: Option<(u64, bool)>| live.get(&l.id) != Some(&pixels_id(l));
         let steps = self.undo.make_contiguous();
         // From the newest: a step finds its newer neighbour packed.
         for k in (0..steps.len()).rev() {
             let alone = |s: &State| {
                 s.layers.iter().enumerate().any(|(i, l)| {
                     s.packed.get(i).is_none_or(Option::is_none)
-                        && l.image.as_raw().len() >= PACK_MIN_BYTES
+                        && image_of(l).is_some()
                         && unshared(l, None)
                 })
             };

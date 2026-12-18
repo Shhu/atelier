@@ -410,7 +410,7 @@ impl AtelierApp {
                             let (ox, oy) = layer.offset;
                             count_layer(
                                 &mut counts,
-                                layer.image(),
+                                &layer.flat_image(),
                                 (ox, oy),
                                 canvas,
                                 selected.as_ref(),

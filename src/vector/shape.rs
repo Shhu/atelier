@@ -4,7 +4,7 @@
 //! polygon or star, line with arrowheads, custom shapes), editable
 //! afterwards.
 
-use image::RgbaImage;
+use image::{GrayImage, RgbaImage};
 
 use super::geom::{Anchor, Bounds, Path, Pt, SubPath, pt};
 use super::raster::{self, Cap, Join, StrokeStyle};
@@ -406,6 +406,44 @@ impl Shape {
         Some(stroke.map_or(fill, |s| fill.union(s)).expand(1.0))
     }
 
+    /// The color it is drawn in, when it is drawn in only one (a fill
+    /// without a stroke, or a stroke without a fill, of a color): its
+    /// pixels are then that color with the opacity [`Self::coverage`] gives.
+    pub fn single_color(&self) -> Option<[u8; 3]> {
+        match (&self.fill, self.stroke.drawn(), &self.stroke.paint) {
+            (Paint::Color(c), false, _) => Some(*c),
+            (Paint::None, true, Paint::Color(c)) => Some(*c),
+            _ => None,
+        }
+    }
+
+    /// The opacity of its pixels over `window`: the alpha of what
+    /// [`Self::render`] gives.
+    pub fn coverage(&self, window: PixelRect) -> GrayImage {
+        let Some(_) = self.path.bounds() else {
+            return GrayImage::new(window.w, window.h);
+        };
+        let stroke = self.stroke.drawn();
+        let need_fill = !self.fill.is_none() || (stroke && self.stroke.align != Align::Center);
+        let fill = need_fill.then(|| raster::fill_coverage(&self.path, window));
+        if !stroke {
+            return fill.unwrap_or_else(|| GrayImage::new(window.w, window.h));
+        }
+        let mut lines = raster::stroke_coverage(&self.path, &self.stroke.style(), window);
+        if let (Some(f), false) = (&fill, self.stroke.align == Align::Center) {
+            let inside = self.stroke.align == Align::Inside;
+            par_rows(lines.as_mut(), window.w as usize, |y0, band| {
+                let k = y0 * window.w as usize;
+                for (i, v) in band.iter_mut().enumerate() {
+                    let f = f.as_raw()[k + i] as f32 / 255.0;
+                    let s = *v as f32 / 255.0 * if inside { f } else { 1.0 - f };
+                    *v = (s.clamp(0.0, 1.0) * 255.0).round() as u8;
+                }
+            });
+        }
+        lines
+    }
+
     /// Its pixels over `window` (in its coordinates): the fill, the stroke
     /// over it, anti-aliased.
     pub fn render(&self, window: PixelRect) -> RgbaImage {
@@ -617,6 +655,40 @@ mod tests {
 
     fn filled(live: Live) -> Shape {
         Shape::live(live, Paint::Color([255, 0, 0]), ShapeStroke::default())
+    }
+
+    /// A shape drawn in one color renders that color with its coverage as
+    /// opacity, to the byte: the layer can keep only the coverage.
+    #[test]
+    fn a_shape_of_one_color_renders_its_coverage() {
+        let window = PixelRect { x: -3, y: 2, w: 70, h: 60 };
+        let mut star = Live::new(ShapeKind::Polygon, Bounds::of(pt(0.0, 0.0), pt(60.0, 55.0)));
+        (star.sides, star.star) = (7, 0.45);
+        let color = Paint::Color([200, 30, 90]);
+        let stroke = |align, dash| ShapeStroke {
+            paint: color.clone(),
+            width: 4.5,
+            align,
+            dash,
+            ..ShapeStroke::default()
+        };
+        let shapes = [
+            Shape::live(star, color.clone(), ShapeStroke::default()),
+            Shape::live(star, Paint::None, stroke(Align::Center, None)),
+            Shape::live(star, Paint::None, stroke(Align::Inside, Some([2.0, 1.0]))),
+            Shape::live(star, Paint::None, stroke(Align::Outside, None)),
+        ];
+        for s in &shapes {
+            assert_eq!(s.single_color(), Some([200, 30, 90]));
+            let (image, coverage) = (s.render(window), s.coverage(window));
+            assert!(coverage.pixels().any(|p| p.0[0] > 0 && p.0[0] < 255));
+            for (p, c) in image.pixels().zip(coverage.pixels()) {
+                let want = if c.0[0] > 0 { [200, 30, 90, c.0[0]] } else { [0; 4] };
+                assert_eq!(p.0, want, "{:?}", s.stroke.align);
+            }
+        }
+        let both = Shape::live(star, color.clone(), stroke(Align::Center, None));
+        assert_eq!(both.single_color(), None);
     }
 
     #[test]

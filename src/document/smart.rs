@@ -121,7 +121,7 @@ impl Contents {
                 && a.offset == b.offset
                 && a.opacity == b.opacity
                 && a.blend == b.blend
-                && (std::ptr::eq(a.image(), b.image()) || a.image() == b.image())
+                && a.same_pixels(b)
         };
         Arc::ptr_eq(&self.flat, &other.flat)
             || (self.canvas == other.canvas
@@ -842,7 +842,7 @@ impl Layer {
             m.replace(image, origin, r.origin);
         }
         self.offset = r.origin;
-        self.image = r.image;
+        self.set_image(r.image);
         self.rev = next_rev();
     }
 
@@ -916,7 +916,7 @@ impl Layer {
         let sample = MaskSample::of(m, offset);
         let (base, filtered) = (Arc::clone(base), Arc::clone(filtered));
         remix(
-            Arc::make_mut(&mut self.image),
+            Arc::make_mut(self.image_mut()),
             &base,
             &filtered,
             offset,
@@ -2646,6 +2646,6 @@ mod tests {
         let l = doc.active_layer();
         let (base, filtered) = l.smart.as_deref().unwrap().cache.as_ref().expect("rendered");
         assert!(Arc::ptr_eq(base, filtered));
-        assert!(Arc::ptr_eq(&l.image, filtered));
+        assert!(Arc::ptr_eq(&l.shared_image(), filtered));
     }
 }

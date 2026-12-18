@@ -2318,10 +2318,10 @@ impl AtelierApp {
     fn select_layer_pixels(&mut self, i: usize, modifiers: Modifiers) {
         let Some(doc) = &self.doc else { return };
         let layer = &doc.layers[i];
-        let alpha =
-            image::GrayImage::from_fn(layer.image().width(), layer.image().height(), |x, y| {
-                image::Luma([layer.image().get_pixel(x, y).0[3]])
-            });
+        let image = layer.flat_image();
+        let alpha = image::GrayImage::from_fn(image.width(), image.height(), |x, y| {
+            image::Luma([image.get_pixel(x, y).0[3]])
+        });
         let found =
             Selection::from_mask(&alpha, layer.offset).and_then(|s| s.within(doc.full_rect()));
         if found.is_none() {
