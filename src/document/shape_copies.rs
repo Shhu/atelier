@@ -20,6 +20,7 @@ impl Document {
     }
 
     /// Layer `i` shows `shape` (canvas coordinates).
+    #[cfg(test)]
     pub fn put_shape(&mut self, i: usize, mut shape: Shape) {
         let (x, y) = self.layers[i].offset;
         shape.translate(pt(-x as f32, -y as f32));
@@ -29,6 +30,7 @@ impl Document {
     /// A copy of layer `src` (its settings, styles and mask) named `name`,
     /// showing `shape` (canvas coordinates), put at index `at` (in the
     /// group of `src`); its index.
+    #[cfg(test)]
     pub fn insert_shape_copy(
         &mut self,
         src: usize,
@@ -62,8 +64,8 @@ impl Document {
         at..at + n
     }
 
-    /// Layer `i` shows a shape rendered beforehand for it (see
-    /// [`Self::put_shape`]).
+    /// Layer `i` shows a shape rendered beforehand for it (in its place:
+    /// see [`vectors::render_shape`]).
     pub fn put_rendered(&mut self, i: usize, r: RenderedShape) {
         self.layers[i].anchor_styles();
         self.layers[i].set_rendered(r);
