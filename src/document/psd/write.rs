@@ -140,7 +140,7 @@ pub(super) fn document(
         }
     }
     let (channels_data, ()) = par_map(&pixels, |p| channels_of(p, cmyk, big), || ());
-    let records: Vec<Record> = contents
+    let mut records: Vec<Record> = contents
         .iter()
         .zip(&pixels)
         .zip(channels_data)
@@ -185,9 +185,10 @@ pub(super) fn document(
             for rec in &records {
                 info.bytes(&rec.head);
             }
-            for rec in &records {
-                for (_, data) in &rec.channels {
-                    info.bytes(data);
+            // Each channel's data gone once in the file.
+            for rec in &mut records {
+                for (_, data) in &mut rec.channels {
+                    info.bytes(&std::mem::take(data));
                 }
             }
         });
@@ -871,24 +872,50 @@ fn merged(
             })
             .collect()
     };
-    let mut planes: Vec<Vec<u8>> = (0..3).map(matted).collect();
-    if let Some(cmyk) = cmyk {
-        let rgb: Vec<u8> = (0..w * h)
-            .flat_map(|i| [planes[0][i], planes[1][i], planes[2][i]])
-            .collect();
-        planes = cmyk_planes(&rgb, cmyk).into();
-    }
-    if transparent {
-        planes.push(flat.pixels().map(|p| p.0[3]).collect());
-    }
-    planes.extend(channels.iter().map(|c| fit(&c.mask, w, h)));
-    let (packed, ()) = par_map(&planes, |p| rle(p, w, h, big), || ());
+    let packed = match cmyk {
+        // Converted all at once.
+        Some(cmyk) => {
+            let planes: Vec<Vec<u8>> = (0..3).map(matted).collect();
+            let rgb: Vec<u8> = (0..w * h)
+                .flat_map(|i| [planes[0][i], planes[1][i], planes[2][i]])
+                .collect();
+            drop(planes);
+            let mut planes: Vec<Vec<u8>> = cmyk_planes(&rgb, cmyk).into();
+            drop(rgb);
+            if transparent {
+                planes.push(flat.pixels().map(|p| p.0[3]).collect());
+            }
+            planes.extend(channels.iter().map(|c| fit(&c.mask, w, h)));
+            par_map(&planes, |p| rle(p, w, h, big), || ()).0
+        }
+        // Each channel a row at a time: no plane of the canvas made.
+        None => {
+            let colors = 3 + usize::from(transparent);
+            let ids: Vec<usize> = (0..colors + channels.len()).collect();
+            let packed = |&c: &usize| match c {
+                0..3 => rle_rows(w, h, big, |y, row| {
+                    let line = &flat.as_raw()[y * w * 4..][..w * 4];
+                    for (v, p) in row.iter_mut().zip(line.chunks_exact(4)) {
+                        let a = p[3] as u32;
+                        *v = ((p[c] as u32 * a + 255 * (255 - a) + 127) / 255) as u8;
+                    }
+                }),
+                3 if transparent => rle_rows(w, h, big, |y, row| {
+                    let line = &flat.as_raw()[y * w * 4..][..w * 4];
+                    row.iter_mut().zip(line.chunks_exact(4)).for_each(|(v, p)| *v = p[3]);
+                }),
+                _ => rle(&fit(&channels[c - colors].mask, w, h), w, h, big),
+            };
+            par_map(&ids, packed, || ()).0
+        }
+    };
     let counts = 2 + if big { 4 } else { 2 } * h;
     out.u16(1);
     for p in &packed {
         out.bytes(&p[2..counts]);
     }
-    for p in &packed {
+    // Each gone once in the file.
+    for p in packed {
         out.bytes(&p[counts..]);
     }
 }
@@ -905,4 +932,54 @@ fn fit(mask: &GrayImage, w: usize, h: usize) -> Vec<u8> {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use image::{GrayImage, Luma, Rgba};
+
+    /// The merged image made a row at a time (before: all its planes made
+    /// at once, then packed, then copied) writes the same bytes.
+    #[test]
+    fn the_merged_image_by_rows_is_the_same() {
+        let (w, h) = (37usize, 23usize);
+        let flat = RgbaImage::from_fn(w as u32, h as u32, |x, y| {
+            Rgba([(x * 7) as u8, (y * 11) as u8, (x * y) as u8, ((x + y) * 9) as u8])
+        });
+        let mask = GrayImage::from_fn(20, 30, |x, y| Luma([(x * 3 + y) as u8]));
+        let channels = [crate::document::Channel {
+            name: "A".into(),
+            mask: Arc::new(mask.clone()),
+        }];
+        for (transparent, big) in [(true, false), (false, false), (true, true)] {
+            let mut out = Writer::default();
+            merged(&mut out, &flat, transparent, &channels, None, big);
+            // The planes, as they were made.
+            let matted = |c: usize| -> Vec<u8> {
+                flat.pixels()
+                    .map(|p| {
+                        let a = p.0[3] as u32;
+                        ((p.0[c] as u32 * a + 255 * (255 - a) + 127) / 255) as u8
+                    })
+                    .collect()
+            };
+            let mut planes: Vec<Vec<u8>> = (0..3).map(matted).collect();
+            if transparent {
+                planes.push(flat.pixels().map(|p| p.0[3]).collect());
+            }
+            planes.push(fit(&mask, w, h));
+            let packed: Vec<Vec<u8>> = planes.iter().map(|p| rle(p, w, h, big)).collect();
+            let counts = 2 + if big { 4 } else { 2 } * h;
+            let mut want = Writer::default();
+            want.u16(1);
+            for p in &packed {
+                want.bytes(&p[2..counts]);
+            }
+            for p in &packed {
+                want.bytes(&p[counts..]);
+            }
+            assert_eq!(out.data, want.data, "transparent {transparent}, big {big}");
+        }
+    }
 }
