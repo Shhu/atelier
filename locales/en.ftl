@@ -3941,3 +3941,33 @@ fix18-jobs-document-changed = { $name }: the document changed meanwhile, nothing
 
 ## Vector operations: a result refused as too complex (its outlines would take too many points).
 vop-status-too-complex = { $what }: the result would be too complex to compute.
+
+
+## Transform Each without Copy: the shapes changed in place ($what: the command's name)
+vop-status-transformed = { $what }: { $count ->
+    [one] { $count } shape transformed
+   *[other] { $count } shapes transformed
+}
+
+## Diagnostics: jobs run aside, as named in the window
+diag-op-vector = Vector operation
+diag-op-svg-preview = SVG rasterizing: preview
+diag-op-pdf-preview = PDF import: preview
+diag-op-recovery = Recovery of unsaved work
+diag-op-update-check = Update check
+diag-op-update = Update download
+
+## Files refused: nested too deeply or too many operations; compressed
+## contents that would decode to more than can be read
+file-error-too-complex = the file is too complex to be read (elements nested too deeply, or too many operations)
+file-error-too-large-unpacked = the file is too large once decompressed
+
+## Between the thousands of a count: a comma in English, a narrow no-break space in French
+number-group-separator = ,
+
+## Status bar: a file's export or placing cancelled (as "was not opened")
+file-status-export-cancelled = "{ $name }" was not exported.
+file-status-place-cancelled = "{ $name }" was not placed.
+
+## Layer menu: the submenu of the new layers, groups and artboards
+menu-layer-new-submenu = New
