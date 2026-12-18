@@ -4,6 +4,7 @@
 //! the selected layers themselves ([`LayerClip`]).
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use image::{GrayImage, RgbaImage};
 
@@ -109,6 +110,16 @@ impl LayerClip {
     /// Box of their pixels where they were copied from.
     pub fn bounds(&self) -> Option<PixelRect> {
         self.bounds
+    }
+
+    /// The bytes of pixels only it holds (their document closed, or
+    /// changed since): what it adds to the memory used.
+    pub fn held_bytes(&self) -> usize {
+        let held = |l: &&Layer| match &l.pixels {
+            super::Pixels::Image(i) => Arc::strong_count(i) == 1,
+            super::Pixels::Cover(c, _) => Arc::strong_count(c) == 1,
+        };
+        self.layers.iter().filter(held).map(Layer::pixel_bytes).sum()
     }
 }
 
