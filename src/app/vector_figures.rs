@@ -600,15 +600,17 @@ impl AtelierApp {
                 (ctrl, t!("shp-hint-decay")),
                 (shift, t!("paint-hint-45")),
             ],
+            // The modifiers first: the status bar drops the last hints
+            // that don't fit.
             Tool::Shape(ShapeTool::Arc) => vec![
                 draw,
                 exact,
+                (shift, t!("shp-hint-equal")),
+                (alt, t!("hint-from-center")),
                 (up_down, t!("shp-hint-slope")),
                 (keys::key(Key::X), t!("shp-hint-concave")),
                 (keys::key(Key::C), t!("shp-hint-closed")),
                 (keys::key(Key::F), t!("shp-hint-flip")),
-                (shift, t!("shp-hint-equal")),
-                (alt, t!("hint-from-center")),
             ],
             Tool::Shape(ShapeTool::RectGrid | ShapeTool::PolarGrid) => {
                 let polar = self.tool == Tool::Shape(ShapeTool::PolarGrid);
@@ -618,19 +620,25 @@ impl AtelierApp {
                     (t!("shp-hint-rows"), t!("shp-hint-columns"))
                 };
                 let (skew1, skew2) = if polar {
-                    (pair(Key::X, Key::C), pair(Key::F, Key::V))
+                    (
+                        (pair(Key::X, Key::C), t!("shp-hint-skew-circles")),
+                        (pair(Key::F, Key::V), t!("shp-hint-skew-radial-lines")),
+                    )
                 } else {
-                    (pair(Key::F, Key::V), pair(Key::X, Key::C))
+                    (
+                        (pair(Key::F, Key::V), t!("shp-hint-skew-rows")),
+                        (pair(Key::X, Key::C), t!("shp-hint-skew-columns")),
+                    )
                 };
                 vec![
                     draw,
                     exact,
-                    (up_down, first),
-                    (left_right, second),
-                    (skew1, t!("shp-hint-skew-first")),
-                    (skew2, t!("shp-hint-skew-second")),
                     (shift, t!("vector-hint-square")),
                     (alt, t!("hint-from-center")),
+                    (up_down, first),
+                    (left_right, second),
+                    skew1,
+                    skew2,
                 ]
             }
             Tool::Pen(super::vector_tools::PenTool::Scissors) => {

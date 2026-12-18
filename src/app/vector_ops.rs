@@ -829,7 +829,7 @@ fn repeat_body(ui: &mut egui::Ui, r: &mut RepeatSettings) {
             );
         }
         RepeatKind::Mirror => {
-            let (v, h) = (t!("xform-vertical"), t!("xform-horizontal"));
+            let (v, h) = (t!("shp-vertical-axis"), t!("shp-horizontal-axis"));
             ui.horizontal(|ui| {
                 ui_kit::field_label(ui, &t!("vop-axis"));
                 ui_kit::segmented(ui, &mut r.vertical, &[(true, &v, ""), (false, &h, "")]);

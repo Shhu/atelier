@@ -2569,8 +2569,8 @@ diag-kind-text = { $count ->
    *[other] { $count } type layers
 }
 diag-kind-shape = { $count ->
-    [one] { $count } shape
-   *[other] { $count } shapes
+    [one] { $count } shape made
+   *[other] { $count } shapes made
 }
 diag-kind-smart = { $count ->
     [one] { $count } smart object
@@ -3672,8 +3672,6 @@ shp-hint-rows = more / fewer rows
 shp-hint-columns = more / fewer columns
 shp-hint-concentric = more / fewer circles
 shp-hint-radial = more / fewer radial lines
-shp-hint-skew-first = skew the rows or circles
-shp-hint-skew-second = skew the columns or radial lines
 shp-hint-scissors = cut the path
 shp-hint-knife = cut through
 shp-hint-knife-straight = straight cut
@@ -3701,7 +3699,7 @@ shp-status-average-nothing = Select at least two anchor points to average.
 shp-status-corners-nothing = Select corner points with Direct Selection first.
 shp-status-scissors-miss = Click on a path to cut it.
 shp-status-scissors-end = The end of an open path can't be cut.
-shp-status-knife-nothing = The cut went through no closed path.
+shp-status-knife-nothing = The cut didn't cross any closed path.
 
 
 ## Rasterize SVG: opening an SVG file
@@ -3760,7 +3758,7 @@ vop-hist-blend = Make Blend
 ## Vector operations: dialog fields
 vop-offset = Offset
 vop-joins = Joins
-vop-miter-limit = Miter limit
+vop-miter-limit = Miter Limit
 vop-scale = Scale
 vop-move = Move
 vop-rotate = Rotate
@@ -3770,16 +3768,16 @@ vop-scale-strokes = Scale Strokes
 vop-reflect-x = Reflect X
 vop-reflect-y = Reflect Y
 vop-random = Random
-vop-reference = Reference point
+vop-reference = Reference Point
 ## Button between Cancel and OK: the transformation applied to copies
 vop-copy = Copy
-vop-instances = Number of instances
+vop-instances = Number of Instances
 vop-radius = Radius
 vop-reverse-overlap = Reverse Overlap
 vop-columns = Columns
 vop-rows = Rows
-vop-spacing-h = Horizontal spacing
-vop-spacing-v = Vertical spacing
+vop-spacing-h = Horizontal Spacing
+vop-spacing-v = Vertical Spacing
 vop-axis = Axis
 ## Mirror repeat: distance between the shapes and their reflection
 vop-gap = Spacing
@@ -3802,12 +3800,12 @@ vop-status-two-shapes = Select at least two shape layers to blend.
 vop-status-no-stroke = None of the selected shapes has a stroke.
 vop-status-nothing = { $what }: nothing to make with these settings.
 vop-status-done = { $what }: { $count ->
-    [one] { $count } shape
-   *[other] { $count } shapes
+    [one] { $count } shape made
+   *[other] { $count } shapes made
 }
 vop-status-blend = { $count ->
-    [one] Blend made: { $count } step.
-   *[other] Blend made: { $count } steps.
+    [one] Blend made: { $count } step
+   *[other] Blend made: { $count } steps
 }
 
 ## Image Trace (Layer menu)
@@ -3841,7 +3839,7 @@ trc-method = Method
 trc-method-abutting = Abutting
 trc-method-overlapping = Overlapping
 trc-ignore-white = Ignore White
-trc-group = Group the layers
+trc-group = Group the Layers
 trc-info = Paths: { $paths }   Colors: { $colors }   Anchors: { $anchors }
 trc-tracing = Tracing…
 trc-reduced = The image is traced at { $width } × { $height } pixels.
@@ -3882,4 +3880,4 @@ trc-path-align-ascender = Ascender
 trc-path-align-descender = Descender
 trc-path-align-center = Center
 trc-path-status-typing = Type your text on the path; drag its brackets to move it along, the middle one across the path to flip it
-trc-path-status-none = The active layer isn't a text on a path.
+trc-path-status-none = The active layer isn't type on a path.
