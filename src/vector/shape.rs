@@ -406,6 +406,21 @@ impl Shape {
         Some(stroke.map_or(fill, |s| fill.union(s)).expand(1.0))
     }
 
+    /// Box of what it shows, [`Self::extent`] without the parts of its
+    /// path that fill nothing (taken away, or outside what they are
+    /// intersected with: geom m1); its stroke shows along all of them.
+    pub fn shown_extent(&self) -> Option<Bounds> {
+        let fill = self.path.filled_bounds();
+        let stroke = (self.stroke.drawn() && self.stroke.align != Align::Inside)
+            .then(|| raster::stroke_bounds(&self.path, &self.stroke.style()))
+            .flatten();
+        let shown = match (fill, stroke) {
+            (Some(f), Some(s)) => f.union(s),
+            (f, s) => f.or(s)?,
+        };
+        Some(shown.expand(1.0))
+    }
+
     /// The color it is drawn in, when it is drawn in only one (a fill
     /// without a stroke, or a stroke without a fill, of a color): its
     /// pixels are then that color with the opacity [`Self::coverage`] gives.

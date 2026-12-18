@@ -362,6 +362,27 @@ impl Path {
             .reduce(Bounds::union)
     }
 
+    /// Box of the area it fills (at most): its components combined, each
+    /// by its operation (the bottom one as the base), those that only take
+    /// away left out, those it is intersected with cutting the box.
+    pub fn filled_bounds(&self) -> Option<Bounds> {
+        let mut acc: Option<Bounds> = None;
+        let parts = self.subpaths.iter().filter(|s| s.anchors.len() >= 2);
+        for (k, s) in parts.enumerate() {
+            let Some(b) = s.bounds() else { continue };
+            let op = if k == 0 { PathOp::Combine } else { s.op };
+            acc = match op {
+                PathOp::Combine | PathOp::Exclude => Some(acc.map_or(b, |a| a.union(b))),
+                PathOp::Subtract => acc,
+                PathOp::Intersect => acc.filter(|a| a.intersects(&b)).map(|a| Bounds {
+                    min: pt(a.min.x.max(b.min.x), a.min.y.max(b.min.y)),
+                    max: pt(a.max.x.min(b.max.x), a.max.y.min(b.max.y)),
+                }),
+            };
+        }
+        acc
+    }
+
     pub fn map(&mut self, f: impl Fn(Pt) -> Pt) {
         self.subpaths.iter_mut().for_each(|s| s.map(&f));
     }

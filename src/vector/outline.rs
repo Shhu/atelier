@@ -49,6 +49,8 @@ const MAX_POINTS: usize = 200_000;
 const HEAVY_POINTS: usize = 50_000;
 /// Farthest the outlines are simplified to stay within [`MAX_POINTS`] (px).
 const SIMPLIFY_MAX: f64 = 0.5;
+/// Parts of less area than this are dropped from the results (px²).
+const MIN_AREA: f64 = 0.01;
 /// Most dashes outlined (more: the stroke outlined solid).
 const MAX_DASHES: f64 = 100_000.0;
 /// Most points a stroke's outline may take before its union (more: the
@@ -92,12 +94,13 @@ fn usable(q: Pt) -> bool {
 
 /// Where the work on `path` is done from: the center of its anchors (in
 /// whole pixels), so that the polygons and fitted curves keep their
-/// precision far from the origin.
+/// precision far from the origin, and are made however far it is (geom
+/// N7: nothing was made past [`FAR`]).
 fn local_origin(path: &Path) -> Pt {
     let mut b: Option<[f32; 4]> = None;
     for a in path.subpaths.iter().flat_map(|s| &s.anchors) {
         let q = a.p;
-        if usable(q) {
+        if q.x.is_finite() && q.y.is_finite() {
             b = Some(b.map_or([q.x, q.y, q.x, q.y], |b| {
                 [b[0].min(q.x), b[1].min(q.y), b[2].max(q.x), b[3].max(q.y)]
             }));
@@ -357,13 +360,89 @@ fn area_within(path: &Path, eps: f64, stop: &AtomicBool) -> Result<Areas, Stoppe
     Ok(flush(acc, &mut run)?.shapes)
 }
 
-fn line_join(join: Join, miter_limit: f32, radius: f64) -> LineJoin<f64> {
+/// The joins `i_overlay` makes for `join`: miters are beveled there and
+/// their tips added apart (see [`miter_tips`]); its own miters become long
+/// clipped ones past the limit, where the drawn stroke bevels (geom M2).
+fn line_join(join: Join, radius: f64) -> LineJoin<f64> {
     match join {
-        // The miter is cut where it would reach `miter_limit` half widths:
-        // at turns sharper than 2 asin(1 / limit).
-        Join::Miter => LineJoin::Miter(2.0 * (1.0 / miter_limit.max(1.0) as f64).asin()),
         Join::Round => LineJoin::Round(round_step(radius)),
-        Join::Bevel => LineJoin::Bevel,
+        Join::Miter | Join::Bevel => LineJoin::Bevel,
+    }
+}
+
+/// The tips miter joins add to bevel ones along `points` (`closed`: a
+/// ring), `r` px aside: at each corner whose outer side is `side` (1: the
+/// left of the travel, -1: its right; 0: whichever it is), as long as the
+/// miter reaches at most `limit` times `r` (beyond, the corner stays
+/// beveled, as drawn). Each a triangle (counterclockwise): the two
+/// beveled points and the tip.
+fn miter_tips(points: &[P], closed: bool, r: f64, limit: f64, side: f64, out: &mut Areas) {
+    let n = points.len();
+    if n < 3 || r.is_nan() || r <= 0.0 {
+        return;
+    }
+    let unit = |a: P, b: P| {
+        let (x, y) = (b[0] - a[0], b[1] - a[1]);
+        let l = x.hypot(y);
+        (l > 1e-12).then(|| [x / l, y / l])
+    };
+    let corners = if closed { 0..n } else { 1..n - 1 };
+    for i in corners {
+        let v = points[i];
+        let (a, b) = (points[(i + n - 1) % n], points[(i + 1) % n]);
+        let (Some(u1), Some(u2)) = (unit(a, v), unit(v, b)) else {
+            continue;
+        };
+        let turn = u1[0] * u2[1] - u1[1] * u2[0];
+        // The outer side: away from the turn.
+        let s = if side == 0.0 { -turn.signum() } else { side };
+        if s * turn >= 0.0 {
+            continue;
+        }
+        let (n1, n2) = ([-u1[1] * s, u1[0] * s], [-u2[1] * s, u2[0] * s]);
+        let cos = n1[0] * n2[0] + n1[1] * n2[1];
+        // Reach of the miter, in `r`: 1 / cos(half the normals' angle).
+        let reach = (2.0 / (1.0 + cos).max(1e-12)).sqrt();
+        // Within the limit, and beyond the bevel by more than the fit's
+        // tolerance (the corners of flattened curves stay beveled: closer
+        // to the curve's offset anyway).
+        if reach > limit || r * (reach - 1.0 / reach) < f64::from(FIT) / 2.0 {
+            continue;
+        }
+        let k = r / (1.0 + cos);
+        let p1 = [v[0] + n1[0] * r, v[1] + n1[1] * r];
+        let p2 = [v[0] + n2[0] * r, v[1] + n2[1] * r];
+        let tip = [v[0] + (n1[0] + n2[0]) * k, v[1] + (n1[1] + n2[1]) * k];
+        let mut tri = vec![p1, tip, p2];
+        if signed_area(&tri) < 0.0 {
+            tri.reverse();
+        }
+        out.push(vec![tri]);
+    }
+}
+
+/// Miter tips (neighbors together) as sets of a chunk's points each, to
+/// merge with the rest.
+fn tip_sets(mut tips: Areas) -> Vec<Set> {
+    let mut sets = Vec::new();
+    while !tips.is_empty() {
+        let rest = tips.split_off(tips.len().min(CHUNK_POINTS / 3));
+        sets.push(Set::of(union(std::mem::replace(&mut tips, rest))));
+    }
+    sets
+}
+
+/// The miter tips of the contours of `shape` (an outer one and its holes)
+/// offset by `d`: outward when growing (added), inward when shrinking
+/// (taken away).
+fn contour_tips(shape: &[Vec<P>], d: f64, limit: f64, out: &mut Areas) {
+    for (k, c) in shape.iter().enumerate() {
+        let a = signed_area(c);
+        // The area is on the left of an outer contour going around
+        // positively, on the right of such a hole.
+        let inside_left = (k == 0) == (a > 0.0);
+        let outward = if inside_left { -1.0 } else { 1.0 };
+        miter_tips(c, true, d.abs(), limit, if d > 0.0 { outward } else { -outward }, out);
     }
 }
 
@@ -447,7 +526,9 @@ fn offset_local(
     stop: &AtomicBool,
 ) -> Result<Path, Stopped> {
     let d = f64::from(offset);
-    let lj = line_join(join, miter_limit, d);
+    let lj = line_join(join, d);
+    let limit = f64::from(miter_limit.max(1.0));
+    let mitered = join == Join::Miter;
     let closed = Path {
         subpaths: path.subpaths.iter().filter(|s| s.closed).cloned().collect(),
     };
@@ -464,7 +545,22 @@ fn offset_local(
             if k % 64 == 0 {
                 go_on(stop)?;
             }
-            sets.push(Set::of(vec![shape].outline(&style)));
+            let mut tips = Vec::new();
+            if mitered {
+                contour_tips(&shape, d, limit, &mut tips);
+            }
+            let mut grown = vec![shape].outline(&style);
+            let set = if tips.is_empty() {
+                Set::of(grown)
+            } else if d < 0.0 {
+                // Shrunk: the tips are where the beveled corners went too
+                // far in.
+                Set::of(grown).minus(&Set::of(tips))
+            } else {
+                grown.extend(tips);
+                Set::of(union(grown))
+            };
+            sets.push(set);
         }
         parts = if offset < 0.0 {
             sets.into_iter().flat_map(|s| s.shapes).collect()
@@ -480,7 +576,14 @@ fn offset_local(
         .collect();
     if !lines.is_empty() && offset != 0.0 {
         let style = IStroke::new(2.0 * d.abs()).line_join(lj);
+        let mut tips = Vec::new();
+        if mitered {
+            for l in &lines {
+                miter_tips(l, false, d.abs(), limit, 0.0, &mut tips);
+            }
+        }
         let mut sets = strokes(lines, &style, false, stop)?;
+        sets.extend(tip_sets(tips));
         sets.push(Set::of(parts));
         parts = merged(sets, stop)?.shapes;
     }
@@ -622,6 +725,18 @@ fn stroke_area_within(path: &Path, style: &StrokeStyle, stop: &AtomicBool) -> Re
         go_on(stop)?;
     }
     let radius = f64::from(style.width) / 2.0;
+    let mut tips = Vec::new();
+    if style.join == Join::Miter {
+        // As drawn: zeno bevels the corners sharper than a right angle
+        // too (their miters reach past √2 half widths), whatever the limit.
+        let limit = f64::from(MITER_LIMIT).min(std::f64::consts::SQRT_2 + 1e-9);
+        for r in &rings {
+            miter_tips(r, true, radius, limit, 0.0, &mut tips);
+        }
+        for l in &lines {
+            miter_tips(l, false, radius, limit, 0.0, &mut tips);
+        }
+    }
     // The points the strokes take: both sides, and the caps.
     let cap_points = match style.cap {
         Cap::Round => (std::f64::consts::PI / round_step(radius)).ceil() as usize + 1,
@@ -629,16 +744,129 @@ fn stroke_area_within(path: &Path, style: &StrokeStyle, stop: &AtomicBool) -> Re
     };
     let points: usize = rings.iter().map(|r| 2 * r.len()).sum::<usize>()
         + lines.iter().map(|l| 2 * (l.len() + cap_points)).sum::<usize>();
+    let points = points + 3 * tips.len();
     if points > MAX_STROKE_POINTS {
         return Err(Stopped::TooComplex);
     }
     let style = IStroke::new(f64::from(style.width))
-        .line_join(line_join(style.join, MITER_LIMIT, radius))
+        .line_join(line_join(style.join, radius))
         .start_cap(line_cap(style.cap, radius))
         .end_cap(line_cap(style.cap, radius));
     let mut sets = strokes(rings, &style, true, stop)?;
     sets.extend(strokes(lines, &style, false, stop)?);
+    sets.extend(tip_sets(tips));
     Ok(merged(sets, stop)?.shapes)
+}
+
+/// Memory the overlays take for each component of an outline (bytes,
+/// measured).
+const COMPONENT_BYTES: f64 = 1024.0;
+/// And for each of its points (bytes, measured).
+const POINT_BYTES: f64 = 100.0;
+/// And for each point, by how many are within reach of it, to the power
+/// 1.5 (bytes, measured): the denser the outline for the offset or the
+/// width, the more its offset segments cross each other.
+const NEAR_BYTES: f64 = 15.0;
+/// Memory each point of a stroke's dashes takes (bytes, measured).
+const DASH_POINT_BYTES: f64 = 256.0;
+/// Most memory a point takes, however dense the outline (bytes, measured).
+const DENSE_POINT_BYTES: f64 = 16_384.0;
+
+/// About how many points each component of `path` takes in the overlays
+/// (flattened as [`polyline`] does, then simplified as [`polylines`]
+/// does, `coarse` past [`HEAVY_POINTS`]), with its length (px, along its
+/// chords, at most around its box: a jagged outline is as dense as it
+/// looks).
+fn flat_points(path: &Path, coarse: f64) -> Vec<(f64, f64)> {
+    let mut parts: Vec<(f64, f64)> = path
+        .subpaths
+        .iter()
+        .filter(|s| s.anchors.len() >= 2)
+        .map(|s| {
+            let (mut points, mut length) = (0.0f64, 0.0f64);
+            let around = s.bounds().map_or(0.0, |b| 2.0 * f64::from(b.width() + b.height()));
+            for [p0, c1, c2, p3] in s.segments() {
+                let chord = f64::from(p0.dist(p3));
+                if !chord.is_finite() {
+                    continue;
+                }
+                length += chord;
+                let dd = f64::from((p0 - c1 * 2.0 + c2).len().max((c1 - c2 * 2.0 + p3).len()));
+                points += if c1 == p0 && c2 == p3 {
+                    1.0
+                } else {
+                    (0.75 * dd / f64::from(FLATTEN)).sqrt().clamp(1.0, 1000.0)
+                };
+            }
+            (points, if around.is_finite() { length.min(around) } else { length })
+        })
+        .collect();
+    let total: f64 = parts.iter().map(|p| p.0).sum();
+    // Simplified: steps √(eps / FLATTEN) longer; a component keeps three.
+    let eps = if total * (f64::from(FLATTEN) / SIMPLIFY).sqrt() > HEAVY_POINTS as f64 {
+        coarse.clamp(SIMPLIFY, SIMPLIFY_MAX)
+    } else {
+        SIMPLIFY
+    };
+    let mut k = (f64::from(FLATTEN) / eps).sqrt();
+    let kept = total * k;
+    if kept > MAX_POINTS as f64 {
+        k *= (MAX_POINTS as f64 / kept).max((f64::from(FLATTEN) / SIMPLIFY_MAX).sqrt() / k);
+    }
+    for p in &mut parts {
+        p.0 = (p.0 * k).max(3.0);
+    }
+    parts
+}
+
+/// The memory (bytes, about) the overlays take for outlines of `path`
+/// reaching `reach` px across (see [`flat_points`]): each point, and the
+/// points of the same component within that reach of each (geom M3:
+/// counting anchors alone was 5-9 times too little on dense outlines).
+fn overlay_bytes(path: &Path, reach: f64, coarse: f64) -> f64 {
+    flat_points(path, coarse)
+        .into_iter()
+        .map(|(n, length)| {
+            let near = (reach * n / length.max(1e-3)).clamp(1.0, n);
+            COMPONENT_BYTES + n * (POINT_BYTES + NEAR_BYTES * near.powf(1.5)).min(DENSE_POINT_BYTES)
+        })
+        .sum()
+}
+
+/// About the memory Offset Path takes for `path` by `offset` (bytes).
+pub fn offset_bytes(path: &Path, offset: f32) -> u64 {
+    let d = f64::from(offset.abs());
+    overlay_bytes(path, 2.0 * d, d / 50.0) as u64
+}
+
+/// About the memory Outline Stroke takes for `shape` (bytes): its
+/// outlines, its dashes and caps, its area when the stroke is inside or
+/// outside.
+pub fn stroke_bytes(shape: &Shape) -> u64 {
+    if !shape.stroke.drawn() {
+        return 0;
+    }
+    let style = shape.stroke.style();
+    let width = f64::from(style.width.max(0.0));
+    // Both sides of each outline, each segment stroked on its own then
+    // merged (measured: four times an outline).
+    let eps = stroke_eps(&style);
+    let mut bytes = 4.0 * overlay_bytes(&shape.path, width, eps);
+    if shape.stroke.align != Align::Center {
+        bytes += overlay_bytes(&shape.path, 0.0, eps);
+    }
+    if let Some([d, g]) = style.dash.map(|d| d.map(f64::from))
+        && d + g > 0.01
+    {
+        let length: f64 = flat_points(&shape.path, eps).iter().map(|p| p.1).sum();
+        let caps = match style.cap {
+            Cap::Round => (std::f64::consts::PI / round_step(width / 2.0)).ceil() + 1.0,
+            _ => 2.0,
+        };
+        let dashes = (length / (d + g)).min(MAX_DASHES);
+        bytes += dashes * 2.0 * (2.0 + caps) * DASH_POINT_BYTES;
+    }
+    bytes as u64
 }
 
 /// Outline Stroke: the stroke of `shape` as drawn (inside, centered on or
@@ -679,8 +907,9 @@ pub fn outline_stroke_within(shape: &Shape, stop: &AtomicBool) -> Result<Path, S
 /// Areas as a path: each outer contour added, its holes subtracted; the
 /// largest first, so that an island in another's hole comes after it.
 fn areas_to_path_within(mut parts: Areas, stop: &AtomicBool) -> Result<Path, Stopped> {
-    parts.retain(|s| s.first().is_some_and(|c| c.len() >= 3));
     let size = |s: &Vec<Vec<P>>| signed_area(&s[0]).abs();
+    // Near a collapse, slivers of no area are left (geom m4).
+    parts.retain(|s| s.first().is_some_and(|c| c.len() >= 3) && size(s) >= MIN_AREA);
     parts.sort_by(|a, b| size(b).total_cmp(&size(a)));
     let mut subpaths = Vec::new();
     for (n, shape) in parts.into_iter().enumerate() {
@@ -690,7 +919,12 @@ fn areas_to_path_within(mut parts: Areas, stop: &AtomicBool) -> Result<Path, Sto
         for (k, c) in shape.iter().enumerate() {
             let points: Vec<Pt> = c.iter().map(|p| pt(p[0] as f32, p[1] as f32)).collect();
             let mut s = fit(&points, true, FIT);
-            if s.anchors.len() < 2 {
+            // Fitted to fewer than three points: open, nothing to fill (its
+            // holes with it).
+            if !s.closed || s.anchors.len() < 2 {
+                if k == 0 {
+                    break;
+                }
                 continue;
             }
             s.op = if k == 0 {
@@ -1536,12 +1770,15 @@ mod tests {
     #[test]
     fn far_from_the_origin_an_offset_keeps_its_precision() {
         // geom N7: 194 anchors and 1.7 px off at 5e6 px.
-        for at in [0.0f32, 1.0e6, 5.0e6] {
+        // Past 1e7 px, made too (it was empty), within what f32 keeps there
+        // (2 px steps, measured in f32 too).
+        for at in [0.0f32, 1.0e6, 5.0e6, 2.0e7] {
             let c = at + 50.0;
             let p = circle(pt(c, c), 50.0);
             let o = offset_path(&p, 5.0, Join::Round, 4.0);
             let s = &o.subpaths[0];
-            assert!(s.anchors.len() <= 12, "{at}: {} anchors", s.anchors.len());
+            let (most, off) = if at > 1.0e7 { (24, 4.0) } else { (12, 0.6) };
+            assert!(s.anchors.len() <= most, "{at}: {} anchors", s.anchors.len());
             let mut worst = 0.0f64;
             for seg in s.segments() {
                 for k in 0..=8 {
@@ -1550,7 +1787,115 @@ mod tests {
                     worst = worst.max((r - 55.0).abs());
                 }
             }
-            assert!(worst < 0.6, "{at}: {worst} px off");
+            assert!(worst < off, "{at}: {worst} px off");
+        }
+    }
+
+    #[test]
+    fn miters_past_their_limit_are_beveled_as_drawn() {
+        // geom M2: a corner sharper than the miter limit became a long
+        // clipped miter (x = 339.5) where the drawn stroke bevels.
+        let sliver = Path {
+            subpaths: vec![SubPath::polygon([pt(100.0, 100.0), pt(300.0, 100.0), pt(100.0, 120.0)])],
+        };
+        let stroke = |path: Path, join: Join| Shape {
+            path,
+            fill: Paint::None,
+            stroke: ShapeStroke {
+                paint: Paint::Color([0, 0, 0]),
+                width: 20.0,
+                align: Align::Center,
+                join,
+                ..Default::default()
+            },
+            live: None,
+        };
+        let s = stroke(sliver.clone(), Join::Miter);
+        let right = outline_stroke(&s).bounds().expect("an outline").max.x;
+        assert!(right < 302.0, "outline reaches {right}");
+        assert!(wrong_pixels(&s, 400) <= 4, "{} px wrong", wrong_pixels(&s, 400));
+        for join in [Join::Miter, Join::Bevel] {
+            let o = offset_path(&sliver, 10.0, join, 4.0);
+            let right = o.bounds().expect("grown").max.x;
+            assert!(right < 302.0, "{join:?}: offset reaches {right}");
+        }
+        // Within the limit, corners stay mitered: a square's stroke and
+        // offset, a right-angled notch shrunk.
+        let sq = square(50.0, 50.0, 150.0, 150.0);
+        let s = stroke(sq.clone(), Join::Miter);
+        let b = outline_stroke(&s).bounds().expect("an outline");
+        assert!(close(b.min.x as f64, 40.0, 0.1) && close(b.max.y as f64, 160.0, 0.1), "{b:?}");
+        assert!(wrong_pixels(&s, 200) <= 4, "{} px wrong", wrong_pixels(&s, 200));
+        let notched = Path {
+            subpaths: vec![SubPath::polygon([
+                pt(0.0, 0.0),
+                pt(100.0, 0.0),
+                pt(100.0, 100.0),
+                pt(50.0, 100.0),
+                pt(50.0, 50.0),
+                pt(0.0, 50.0),
+            ])],
+        };
+        // 7500 px², shrunk by 10: (80 × 30) + (30 × 50) with the miter, less
+        // the bevel's corner otherwise.
+        let m = path_area(&offset_path(&notched, -10.0, Join::Miter, 4.0));
+        let b = path_area(&offset_path(&notched, -10.0, Join::Bevel, 4.0));
+        assert!(close(m, 80.0 * 30.0 + 30.0 * 50.0, 1.0), "miter {m}");
+        assert!(close(b - m, 50.0, 1.0), "bevel {b}");
+    }
+
+    #[test]
+    fn an_offset_near_collapse_leaves_no_open_slivers() {
+        // geom m4: 1000 squares of 3 px shrunk by 1.48 gave 1000 open parts
+        // of 2 anchors.
+        let p = squares(1000, 3.0);
+        for d in [-1.4f32, -1.45, -1.48, -1.49, -1.5] {
+            let o = offset_path(&p, d, Join::Miter, 4.0);
+            assert!(o.subpaths.iter().all(|s| s.closed && s.anchors.len() >= 3), "{d}");
+        }
+        assert_eq!(offset_path(&p, -1.4, Join::Miter, 4.0).subpaths.len(), 1000);
+    }
+
+    #[test]
+    fn the_memory_of_dense_outlines_is_planned() {
+        // geom M3: planned by anchors (97 MB), a jagged 50k-anchor outline
+        // took 447-1040 MB offset, 878 MB outlined (4 px).
+        let n = 50_000;
+        let mut r = rng(12345);
+        let jagged: Vec<Anchor> = (0..n)
+            .map(|i| {
+                let a = i as f32 / n as f32 * std::f32::consts::TAU;
+                let rad = 800.0 + 40.0 * (a * 37.0).sin() + r() * 4.0 - 2.0;
+                let p = pt(1000.0 + a.cos() * rad, 1000.0 + a.sin() * rad);
+                Anchor::smooth(p, p + pt(-a.sin(), a.cos()) * 0.3)
+            })
+            .collect();
+        let path = Path {
+            subpaths: vec![SubPath::new(jagged, true)],
+        };
+        const MB: u64 = 1 << 20;
+        for (d, peak) in [(10.0, 513), (-10.0, 447), (4.0, 1040), (0.5, 216)] {
+            let planned = offset_bytes(&path, d);
+            assert!(planned >= peak * MB, "{d}: {} MB", planned / MB);
+        }
+        let stroked = |path: Path, width: f32| Shape {
+            path,
+            fill: Paint::None,
+            stroke: ShapeStroke {
+                paint: Paint::Color([0, 0, 0]),
+                width,
+                ..Default::default()
+            },
+            live: None,
+        };
+        assert!(stroke_bytes(&stroked(path.clone(), 4.0)) >= 878 * MB);
+        assert!(stroke_bytes(&stroked(path, 1.0)) >= 521 * MB);
+        // Many small parts (110 000 squares: 111-305 MB) stay near what
+        // they take, so that they are computed side by side.
+        let many = squares(110_000, 3.0);
+        for d in [10.0, 0.5] {
+            let planned = offset_bytes(&many, d) / MB;
+            assert!((111..=600).contains(&planned), "{d}: {planned} MB");
         }
     }
 }

@@ -101,16 +101,66 @@ fn crossing(a0: Pt, a1: Pt, b0: Pt, b1: Pt) -> Option<(f32, f32)> {
     ((0.0..1.0).contains(&t) && (0.0..1.0).contains(&u)).then_some((t, u))
 }
 
+/// The box of points (min x, min y, max x, max y).
+fn box_of(pts: &[Pt]) -> [f32; 4] {
+    pts.iter().fold([f32::MAX, f32::MAX, f32::MIN, f32::MIN], |b, p| {
+        [b[0].min(p.x), b[1].min(p.y), b[2].max(p.x), b[3].max(p.y)]
+    })
+}
+
+fn overlap(a: &[f32; 4], b: &[f32; 4]) -> bool {
+    a[0] <= b[2] && b[0] <= a[2] && a[1] <= b[3] && b[1] <= a[3]
+}
+
+/// The parameter in `t0..t1` where segment `c` crosses the line through
+/// `k0` and `k1` (the points of `c` at `t0` and `t1` on either side of
+/// it): the chord's fraction is not the curve's parameter (geom M1).
+fn crossing_t(c: &Cubic, (t0, t1): (f32, f32), k0: Pt, k1: Pt, guess: f32) -> f32 {
+    let d = k1 - k0;
+    let side = |t: f32| {
+        let q = cubic_at(c, t) - k0;
+        d.x * q.y - d.y * q.x
+    };
+    let (mut lo, mut hi) = (t0, t1);
+    let below = side(lo) < 0.0;
+    if (side(hi) < 0.0) == below {
+        return guess;
+    }
+    for _ in 0..24 {
+        let mid = 0.5 * (lo + hi);
+        if (side(mid) < 0.0) == below {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    0.5 * (lo + hi)
+}
+
 fn crossings(s: &SubPath, knife: &[Pt], tolerance: f32) -> Vec<Crossing> {
     let mut out = Vec::new();
+    // Only the segments and the knife's strokes whose boxes meet (geom m2:
+    // traced paths have thousands of segments).
+    let strokes: Vec<[f32; 4]> = knife.windows(2).map(box_of).collect();
+    let all = box_of(knife);
     for (k, seg) in s.segments().enumerate() {
+        let b = box_of(&seg);
+        if !overlap(&b, &all) {
+            continue;
+        }
+        let near: Vec<usize> = (0..strokes.len()).filter(|&j| overlap(&strokes[j], &b)).collect();
+        if near.is_empty() {
+            continue;
+        }
         let pts = flatten_t(&seg, tolerance);
         for w in pts.windows(2) {
             let ((t0, a0), (t1, a1)) = (w[0], w[1]);
-            for (j, kw) in knife.windows(2).enumerate() {
-                if let Some((t, u)) = crossing(a0, a1, kw[0], kw[1]) {
+            for &j in &near {
+                let (k0, k1) = (knife[j], knife[j + 1]);
+                if let Some((t, u)) = crossing(a0, a1, k0, k1) {
+                    let t = crossing_t(&seg, (t0, t1), k0, k1, t0 + (t1 - t0) * t);
                     out.push(Crossing {
-                        at: k as f32 + t0 + (t1 - t0) * t,
+                        at: k as f32 + t,
                         knife: j as f32 + u,
                     });
                 }
@@ -417,5 +467,39 @@ mod tests {
                     .all(|s| s.anchors.iter().all(|a| a.p.x.is_finite()))
             );
         }
+    }
+
+    #[test]
+    fn the_knife_cuts_straight_sides_where_it_crosses_them() {
+        // geom M1: a straight side's parameter is not its chord's fraction:
+        // a rectangle cut at x = 100 split at x = 28.
+        let rect = Path {
+            subpaths: vec![SubPath::polygon([
+                pt(0.0, 0.0),
+                pt(1000.0, 0.0),
+                pt(1000.0, 100.0),
+                pt(0.0, 100.0),
+            ])],
+        };
+        for x in [100.0f32, 200.0, 500.0, 800.0] {
+            let cut = knife(&rect, &[pt(x, -10.0), pt(x, 110.0)], 0.1).unwrap();
+            assert_eq!(cut.subpaths.len(), 2);
+            let mut areas: Vec<f32> = cut.subpaths.iter().map(area).collect();
+            areas.sort_by(f32::total_cmp);
+            let want = 100.0 * x.min(1000.0 - x);
+            assert!((areas[0] - want).abs() < 1.0, "{x}: {areas:?}");
+            for s in &cut.subpaths {
+                for a in &s.anchors {
+                    assert!(a.p.x.abs() < 0.01 || (a.p.x - x).abs() < 0.01 || (a.p.x - 1000.0).abs() < 0.01, "{x}: {:?}", a.p);
+                }
+            }
+        }
+        // A curve: on the knife too.
+        let c = Path {
+            subpaths: vec![circle()],
+        };
+        let cut = knife(&c, &[pt(37.0, 0.0), pt(37.0, 100.0)], 0.5).unwrap();
+        let ends = cut.subpaths.iter().flat_map(|s| &s.anchors).filter(|a| (a.p.x - 37.0).abs() < 0.01).count();
+        assert_eq!(ends, 4);
     }
 }

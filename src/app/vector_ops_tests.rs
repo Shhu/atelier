@@ -503,8 +503,71 @@ fn ok_with_other_settings_waits_for_the_preview_under_way() {
     h.state_mut().vop.dialog = Some(Dialog::Offset(o));
     h.key_press(Key::Enter);
     h.run_steps(1);
-    let second = h.state().vop_job().expect("applying");
+    assert!(h.state().vop.applying());
+    // Started once the preview has ended.
+    let mut second = None;
+    for _ in 0..5000 {
+        second = h.state().vop_job();
+        if second.is_some() {
+            break;
+        }
+        h.step();
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    let second = second.expect("applying");
     settle(&mut h);
     assert!(!second().1, "computed alongside the preview");
     assert!(first().0 && second().0);
+}
+
+#[test]
+fn ok_during_a_many_layer_preview_lands() {
+    // code M1 (qa19): OK while the preview of other settings ran on many
+    // layers hung until Cancel: the new computation waited on the pool,
+    // inside the parallel loop of the one it waited for.
+    for _ in 0..3 {
+        let mut h = app();
+        let subpaths: Vec<_> = (0..3000)
+            .map(|k| {
+                let (x, y) = ((k % 60) as f32 * 3.0, (k / 60) as f32 * 2.0);
+                crate::vector::SubPath::polygon([pt(x, y), pt(x + 1.0, y), pt(x + 1.0, y + 1.0), pt(x, y + 1.0)])
+            })
+            .collect();
+        let d = h.state_mut().doc.as_mut().unwrap();
+        let mut s = (**d.layers[1].shape.as_ref().unwrap()).clone();
+        (s.path, s.live) = (crate::vector::Path { subpaths }, None);
+        d.set_shape(1, s.clone());
+        d.layers.truncate(2);
+        for _ in 0..30 {
+            d.add_shape_layer("Many".into(), "Many", s.clone());
+        }
+        let ids: Vec<u64> = d.layers.iter().filter(|l| l.shape.is_some()).map(|l| l.id).collect();
+        assert_eq!(ids.len(), 31);
+        h.state_mut().layer_set = ids;
+        h.run_steps(2);
+        h.state_mut().run(Action::VectorOps(Command::OffsetPath));
+        h.run_steps(1);
+        let first = h.state().vop_job().expect("a preview under way");
+        // OK once the preview is within its parallel loops.
+        std::thread::sleep(std::time::Duration::from_millis(30));
+        let Some(Dialog::Offset(mut o)) = h.state().vop.dialog else {
+            panic!("the dialog")
+        };
+        o.offset = 3.0;
+        h.state_mut().vop.dialog = Some(Dialog::Offset(o));
+        h.key_press(Key::Enter);
+        h.run_steps(1);
+        assert!(h.state().vop.applying(), "applying");
+        // A hang is for good: a minute is far beyond the normal time.
+        let start = std::time::Instant::now();
+        while !h.state().vop_settled() && start.elapsed().as_secs() < 60 {
+            h.step();
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(h.state().vop_settled(), "OK never landed");
+        h.run_steps(2);
+        assert!(first().0);
+        // A grown copy below each of the 31 layers.
+        assert_eq!(doc(&h).layers.len(), 1 + 2 * 31);
+    }
 }

@@ -17,7 +17,7 @@ use crate::document::{RenderedShape, render_shape};
 use crate::vector::copies::{
     self, Each, Spacing, blend, blend_steps, each_map, grid_maps, mapped, mirror_map, radial_maps,
 };
-use crate::vector::outline::{Stopped, offset_path_within, outline_stroke_within};
+use crate::vector::outline::{self, Stopped, offset_path_within, outline_stroke_within};
 use crate::vector::{Join, Paint, Shape, ShapeStroke};
 
 /// Transform Each, Illustrator's: Alt+Shift+Ctrl+D.
@@ -35,14 +35,9 @@ pub(super) const SHORTCUT_MAKE_BLEND: KeyboardShortcut =
 const MAX_COPIES: usize = 2000;
 /// A preview is computed once its settings have stayed this long (s).
 const SETTLE: f64 = 0.1;
-/// Memory the outlines of a shape may take for each of its anchors while
-/// they are computed (bytes; at most [`PLAN_POINTS`] of them).
-const PLAN_BYTES: u64 = 2048;
-/// Most anchors counted for a shape's outlines (their overlays are
-/// simplified to about this many points).
-const PLAN_POINTS: u64 = 200_000;
-/// Share of the progress (per mille) the outlines take before rendering.
-const PLAN_SHARE: u32 = 600;
+/// Share of the progress (per mille) the outlines take before rendering
+/// (about their share of the time: heavy F5).
+const PLAN_SHARE: u32 = 900;
 
 /// The commands.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -147,26 +142,44 @@ pub(super) struct VectorOps {
     /// The settings in the dialog, and since when (s).
     settled: Option<(Dialog, f64)>,
     running: Option<Running>,
+    /// The work of the last computation stopped, until it has ended.
+    ending: Option<Arc<AtomicBool>>,
+    /// A computation to start once that one has ended (never two at
+    /// once: geom N6), and since when (s). Waited for here, never on the
+    /// pool: a task waiting there could run inside the parallel loop of
+    /// the one it waits for (code M1, a deadlock).
+    pending: Option<(Task, bool, f64)>,
     seed: u64,
 }
 
 impl VectorOps {
     /// A dialog, or a command being computed, keeps the keyboard.
     pub(super) fn busy(&self) -> bool {
-        self.dialog.is_some() || self.running.is_some()
+        self.dialog.is_some() || self.running.is_some() || self.pending.is_some()
     }
 
     /// A command being applied for good (the window's close waits for
     /// it).
     pub(super) fn applying(&self) -> bool {
-        self.running.as_ref().is_some_and(|r| r.commit)
+        self.running.as_ref().is_some_and(|r| r.commit) || self.pending.is_some_and(|p| p.1)
     }
 
-    /// Stops the computation under way (it ends on its own).
+    /// Stops the computation under way (it ends on its own), and forgets
+    /// the one waiting for it.
     fn stop(&mut self) {
+        self.pending = None;
         if let Some(r) = self.running.take() {
             r.task.cancel();
+            self.ending = Some(r.ended);
         }
+    }
+
+    /// The work of the computation stopped last is still going on.
+    fn still_ending(&mut self) -> bool {
+        if self.ending.as_ref().is_some_and(|e| e.load(Ordering::Acquire)) {
+            self.ending = None;
+        }
+        self.ending.is_some()
     }
 }
 
@@ -205,6 +218,8 @@ impl Default for VectorOps {
             tried: None,
             settled: None,
             running: None,
+            ending: None,
+            pending: None,
             seed: 1,
         }
     }
@@ -379,10 +394,41 @@ impl<T> Made<T> {
     }
 }
 
-/// The memory the outlines of `shape` may take while computed (bytes).
-fn plan_bytes(shape: &Shape) -> u64 {
+/// The memory the outlines of `shape` may take while computed for `d`
+/// (`None`: Outline Stroke; bytes): by their points and how close they are
+/// for the offset or the width (geom M3).
+fn plan_bytes(shape: &Shape, d: Option<Dialog>) -> u64 {
+    match d {
+        None => outline::stroke_bytes(shape),
+        Some(Dialog::Offset(s)) => outline::offset_bytes(&shape.path, s.offset),
+        _ => 0,
+    }
+}
+
+/// Memory the rasterizer takes for each pixel along an outline it fills
+/// (bytes: its cells, their vector grown by doubling).
+const EDGE_BYTES: f64 = 32.0;
+
+/// The memory rendering `shape` takes besides its coverage (bytes): the
+/// rasterizer's cells along its outlines, both sides of its stroke (heavy
+/// F5: thousands of components rendered at once went past the budget).
+fn edge_bytes(shape: &Shape) -> u64 {
+    let length: f64 = shape
+        .path
+        .subpaths
+        .iter()
+        .flat_map(|s| s.segments())
+        .map(|[p0, c1, c2, p3]| f64::from(p0.dist(c1) + c1.dist(c2) + c2.dist(p3)))
+        .filter(|l| l.is_finite())
+        .sum();
+    let sides = 1.0 + if shape.stroke.drawn() { 2.0 } else { 0.0 };
+    (length * sides * EDGE_BYTES).min(u64::MAX as f64 / 4.0) as u64
+}
+
+/// The memory a copy of `shape` takes (bytes): its anchors.
+fn path_bytes(shape: &Shape) -> u64 {
     let anchors: usize = shape.path.subpaths.iter().map(|s| s.anchors.len()).sum();
-    (anchors as u64).min(PLAN_POINTS) * PLAN_BYTES
+    (anchors * std::mem::size_of::<crate::vector::Anchor>()) as u64
 }
 
 /// `weights` cut into runs of neighbors weighing at most `cap` together
@@ -408,11 +454,12 @@ fn batches(weights: &[u64], cap: u64) -> Vec<std::ops::Range<usize>> {
 /// once the job is cancelled.
 fn each_source<T: Send>(
     sources: &[Source],
+    d: Option<Dialog>,
     budget: u64,
     job: &Job,
     f: impl Fn(&Source) -> Result<Option<T>, Stopped> + Sync,
 ) -> Result<Vec<T>, Refusal> {
-    let weights: Vec<u64> = sources.iter().map(|s| plan_bytes(&s.shape)).collect();
+    let weights: Vec<u64> = sources.iter().map(|s| plan_bytes(&s.shape, d)).collect();
     let total = weights.iter().map(|w| w + 1).sum::<u64>().max(1);
     let done = std::sync::atomic::AtomicU64::new(0);
     let mut out = Vec::with_capacity(sources.len());
@@ -448,7 +495,7 @@ fn plan(
 ) -> Result<Made<Piece>, Refusal> {
     let made = match d {
         None => {
-            let outlined = each_source(sources, budget, job, |src| {
+            let outlined = each_source(sources, None, budget, job, |src| {
                 let path = outline_stroke_within(&src.shape, &job.cancel)?;
                 if path.is_empty() {
                     return Ok(None);
@@ -486,7 +533,7 @@ fn plan(
             made
         }
         Some(Dialog::Offset(s)) => {
-            let grown = each_source(sources, budget, job, |src| {
+            let grown = each_source(sources, d, budget, job, |src| {
                 let path = offset_path_within(&src.shape.path, s.offset, s.join, s.miter, &job.cancel)?;
                 let shape = Shape {
                     path,
@@ -554,10 +601,13 @@ fn plan(
             if total > MAX_COPIES {
                 return Err(Refusal::TooMany(total));
             }
-            let items = maps
-                .iter()
-                .flat_map(|m| sources.iter().map(|s| Piece::new(mapped(&s.shape, m, true))))
-                .collect();
+            let mut items = Vec::with_capacity(total);
+            for m in &maps {
+                for s in sources {
+                    job.cancelled()?;
+                    items.push(Piece::new(mapped(&s.shape, m, true)));
+                }
+            }
             Made {
                 kind: Kind::Repeat { reverse: r.reverse },
                 items,
@@ -610,11 +660,15 @@ fn make(
     job: &Job,
 ) -> Result<Made<RenderedShape>, Refusal> {
     let Made { kind, items } = plan(sources, key.0, key.1, budget / 4, job)?;
-    // What the layers keep (covers for the shapes of one color), and what
-    // each needs while it is rendered.
+    // What the layers keep (covers for the shapes of one color, and the
+    // shapes themselves: heavy F5), and what each needs while it is
+    // rendered.
     let sizes: Vec<(u64, u64)> = items
         .iter()
-        .map(|p| crate::document::shape_bytes(&p.shape, p.origin, limit))
+        .map(|p| {
+            let (kept, making) = crate::document::shape_bytes(&p.shape, p.origin, limit);
+            (kept + path_bytes(&p.shape), making + edge_bytes(&p.shape))
+        })
         .collect();
     let kept: u64 = sizes.iter().map(|s| s.0).sum();
     let making = sizes.iter().map(|s| s.1).max().unwrap_or(0);
@@ -798,6 +852,7 @@ impl AtelierApp {
     pub(super) fn vop_settled(&self) -> bool {
         let v = &self.vop;
         v.running.is_none()
+            && v.pending.is_none()
             && v.dialog.is_none_or(|d| {
                 !v.preview
                     || matches!(d, Dialog::Blend(_))
@@ -991,11 +1046,21 @@ impl AtelierApp {
     /// Computes a command on another thread: previewed, or applied for
     /// good (`commit`) once done.
     fn vop_start(&mut self, key: Task, commit: bool) {
-        let Some(doc) = &self.doc else { return };
+        if self.doc.is_none() {
+            return;
+        }
         // The one under way is cancelled; this one starts once it has
-        // ended (never two at once: geom N6).
-        let previous = self.vop.running.as_ref().map(|r| Arc::clone(&r.ended));
+        // ended (never two at once: geom N6), from poll_vop.
         self.vop.stop();
+        if self.vop.still_ending() {
+            let now = self.ctx.input(|i| i.time);
+            self.vop.pending = Some((key, commit, now));
+            self.ctx.request_repaint_after(std::time::Duration::from_millis(5));
+            return;
+        }
+        let Some(doc) = &self.doc else { return };
+        #[cfg(test)]
+        let previous = self.vop.ending.clone();
         let job = Job::default();
         let flags = (Arc::clone(&job.cancel), Some(Arc::clone(&job.progress)));
         let ended = Arc::clone(&job.ended);
@@ -1005,12 +1070,6 @@ impl AtelierApp {
         // On the background pool: the frame never waits for its shapes.
         let work = move || {
             let _ended = Ended(Arc::clone(&job.ended));
-            while let Some(p) = &previous
-                && !p.load(Ordering::Acquire)
-                && !job.cancel.load(Ordering::Relaxed)
-            {
-                std::thread::sleep(std::time::Duration::from_millis(5));
-            }
             #[cfg(test)]
             if previous.as_ref().is_some_and(|p| !p.load(Ordering::Acquire)) {
                 job.overlapped.store(true, Ordering::Relaxed);
@@ -1033,6 +1092,24 @@ impl AtelierApp {
     /// The computation under way: its result previewed or applied, its
     /// progress shown while applying (cancellable).
     fn poll_vop(&mut self, ctx: &egui::Context) {
+        if let Some((key, commit, since)) = self.vop.pending {
+            if !self.vop.still_ending() {
+                self.vop.pending = None;
+                self.vop_start(key, commit);
+            } else if commit {
+                // Applying: the progress and Cancel shown meanwhile.
+                let name = command_name(key.0);
+                if filters_ui::cancellable_indicator(ctx, "vop_busy", &name, since, Some(0.0)) {
+                    self.vop.stop();
+                    self.status.set(t!("retouch-status-cancelled", name = name.as_str()));
+                }
+                ctx.request_repaint_after(std::time::Duration::from_millis(5));
+                return;
+            } else {
+                ctx.request_repaint_after(std::time::Duration::from_millis(5));
+                return;
+            }
+        }
         let Some(r) = &self.vop.running else {
             return;
         };
@@ -1280,9 +1357,10 @@ impl AtelierApp {
             }
             self.drop_vop_preview();
             let key = (Some(d), copy);
-            match &mut self.vop.running {
-                // Under way: applied once done.
-                Some(r) if r.key == key => r.commit = true,
+            match (&mut self.vop.running, &mut self.vop.pending) {
+                // Under way, or about to be: applied once done.
+                (Some(r), _) if r.key == key => r.commit = true,
+                (_, Some(p)) if p.0 == key => p.1 = true,
                 _ => self.vop_start(key, true),
             }
             return;
@@ -1303,10 +1381,12 @@ impl AtelierApp {
         }
         // Other settings: the computation under way stops; the next starts
         // once it has, and the settings have stayed a moment.
-        match &self.vop.running {
-            Some(r) if r.key.0 == Some(d) => {}
-            Some(r) => r.task.cancel(),
-            None => {
+        match (&self.vop.running, &self.vop.pending) {
+            (Some(r), _) if r.key.0 == Some(d) => {}
+            (_, Some(p)) if p.0.0 == Some(d) => {}
+            (Some(r), _) => r.task.cancel(),
+            (None, Some(_)) => self.vop.pending = None,
+            (None, None) => {
                 let since = self.vop.settled.map_or(now, |(_, t)| t);
                 if now - since >= SETTLE {
                     self.vop_start((Some(d), false), false);
@@ -1856,6 +1936,69 @@ mod tests {
     }
 
     #[test]
+    fn cut_shapes_align_by_what_they_show() {
+        use crate::document::AlignOp;
+        use crate::vector::{PathOp, SubPath};
+        // geom m1: a part taken away far beyond the limit counted in the
+        // box: aligned left, the square left the limit (nothing shown).
+        let square = |x0: f32, x1: f32, op: PathOp| {
+            let mut s = SubPath::polygon([pt(x0, 10.0), pt(x1, 10.0), pt(x1, 30.0), pt(x0, 30.0)]);
+            s.op = op;
+            s
+        };
+        let mut doc = Document::new(RgbaImage::from_pixel(100, 100, Rgba([255; 4])), None);
+        let shape = Shape {
+            path: crate::vector::Path {
+                subpaths: vec![square(10.0, 30.0, PathOp::Combine), square(-500.0, -480.0, PathOp::Subtract)],
+            },
+            fill: Paint::Color([200, 0, 0]),
+            stroke: ShapeStroke::default(),
+            live: None,
+        };
+        doc.add_shape_layer("A".into(), "A", shape);
+        let b = doc.element_bounds(1).expect("a box");
+        assert_eq!((b.x, b.w), (10, 20));
+        assert!(doc.align(&[1], AlignOp::Left, None));
+        let c = doc.layers[1].content_bounds().expect("shown");
+        assert_eq!((c.x, c.w), (0, 20));
+        // Intersected with a part beyond the limit: nothing shows, nothing
+        // to align.
+        let filled = crate::vector::Path {
+            subpaths: vec![square(10.0, 30.0, PathOp::Combine), square(-500.0, -480.0, PathOp::Intersect)],
+        };
+        assert!(filled.filled_bounds().is_none());
+    }
+
+    #[test]
+    fn copies_count_their_paths_and_the_cells_of_their_outlines() {
+        // heavy F5: a Mirror went 43 % past its budget (the copies' paths
+        // and the rasterizer's cells along thousands of outlines).
+        let mut doc = Document::new(RgbaImage::from_pixel(400, 400, Rgba([255; 4])), None);
+        let subpaths = (0..10_000)
+            .map(|k| {
+                let (x, y) = ((k % 100) as f32 * 2.0, (k / 100) as f32 * 2.0);
+                crate::vector::SubPath::polygon([pt(x, y), pt(x + 1.0, y), pt(x + 1.0, y + 1.0), pt(x, y + 1.0)])
+            })
+            .collect();
+        let mut s = rect(0.0, 0.0, 1.0, 1.0);
+        (s.path, s.live, s.stroke.paint) = (crate::vector::Path { subpaths }, None, Paint::None);
+        doc.add_shape_layer("S".into(), "S", s);
+        let sources = sources_of(&doc, &[doc.layers[1].id]);
+        let mirror = RepeatSettings {
+            kind: RepeatKind::Mirror,
+            ..VectorOps::default().repeat
+        };
+        let task = (Some(Dialog::Repeat(mirror)), false);
+        let made = make(&sources, task, doc.shape_limit(), u64::MAX, &Job::default());
+        let copy = &made.expect("a copy").items[0].shape;
+        // 40 000 px of outline, 40 000 anchors: about 2.4 MB more than the
+        // 200 × 200 px coverage.
+        assert!(edge_bytes(copy) >= 40_000 * 32 && path_bytes(copy) >= 40_000 * 28);
+        let made = make(&sources, task, doc.shape_limit(), 2_000_000, &Job::default());
+        assert!(matches!(made, Err(Refusal::TooLarge(_))));
+    }
+
+    #[test]
     fn layers_of_one_color_are_budgeted_as_covers() {
         // geom N4, code N5: each counted as RGBA (18 times too much).
         let mut doc = Document::new(RgbaImage::from_pixel(800, 800, Rgba([255; 4])), None);
@@ -1899,11 +2042,11 @@ mod tests {
             }
         };
         let sources: Vec<Source> = (0..8).map(|k| heavy(k as f32 * 200.0)).collect();
-        let each = plan_bytes(&sources[0].shape);
+        let each = plan_bytes(&sources[0].shape, None);
         let (now, most) = (std::sync::atomic::AtomicU64::new(0), std::sync::atomic::AtomicU64::new(0));
         let job = Job::default();
         let seen = std::sync::Mutex::new(Vec::new());
-        let out = each_source(&sources, 2 * each, &job, |src| {
+        let out = each_source(&sources, None, 2 * each, &job, |src| {
             let n = now.fetch_add(each, Ordering::SeqCst) + each;
             most.fetch_max(n, Ordering::SeqCst);
             std::thread::sleep(std::time::Duration::from_millis(20));
