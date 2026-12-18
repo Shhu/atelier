@@ -31,6 +31,7 @@ mod export_as;
 mod file_dialog;
 mod files;
 mod filters_ui;
+mod jobs;
 mod gradient_editor;
 mod histogram_panel;
 mod history_panel;
@@ -82,6 +83,8 @@ mod quick_mask_tests;
 mod memory14_tests;
 #[cfg(test)]
 mod memory16_tests;
+#[cfg(test)]
+mod paint18_tests;
 mod render;
 #[cfg(test)]
 mod render_tests;
@@ -161,6 +164,8 @@ mod image_trace_ui;
 mod type_path;
 #[cfg(test)]
 mod stroke_gradient_tests;
+#[cfg(test)]
+mod cover18_tests;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -178,7 +183,7 @@ use crate::document::{
     AlignOp, BlendMode, Document, Fill, Layer, LayerKind, MergeError, NewMask, PixelRect,
     Placement, Selection, intersect,
 };
-use crate::elements::group_pixels;
+use crate::elements::group_shown;
 use crate::filters::FilterKind;
 use crate::handles::{self, Handle, RectDrag, handle_positions, hit_test, round_rect};
 use crate::i18n::{self, Lang, t, tm};
@@ -1045,6 +1050,8 @@ pub struct AtelierApp {
     focus_at_end: Option<egui::Id>,
     /// Where the last copy came from (Paste in Place).
     last_copy: Option<files::CopiedFrom>,
+    /// The layers last copied without a selection, for any tab.
+    layer_clip: Option<crate::document::LayerClip>,
     /// A Shift+Ctrl cut came without its key (see `shift_ctrl_cut`).
     cut_key: bool,
     /// Paint bucket tolerance (0..1).
@@ -1157,6 +1164,11 @@ pub struct AtelierApp {
     open_anyway: Option<files::OpenAnyway>,
     /// A document being read off the UI thread (past a moment).
     opening: Option<files::Opening>,
+    /// The document being saved.
+    saving: Option<files::Saving>,
+    /// Files to open or place once the one being read is (each read in
+    /// turn).
+    reads_queued: std::collections::VecDeque<Then>,
     /// "Discard hidden layers?" before Flatten Image.
     flatten_confirm: bool,
     /// Command palette (Ctrl+K).
@@ -1764,6 +1776,7 @@ impl AtelierApp {
             session_saved: None,
             focus_at_end: None,
             last_copy: None,
+            layer_clip: None,
             cut_key: false,
             hardness: 0.8,
             opacity: 1.0,
@@ -1800,6 +1813,8 @@ impl AtelierApp {
             psd_ask: None,
             open_anyway: None,
             opening: None,
+            saving: None,
+            reads_queued: Default::default(),
             flatten_confirm: false,
             palette: Default::default(),
             recent: crate::recent::Recent::load(),
@@ -2606,16 +2621,18 @@ impl AtelierApp {
             true => app.refuse_if_target_locked(),
             false => app.refuse_if_locked(),
         };
-        if action.modifies_active() && refused(self) {
+        // Cut without a selection takes the layers away, as Delete does.
+        let pixels = !(matches!(action, Action::Cut) && self.copies_layers());
+        if pixels && action.modifies_active() && refused(self) {
             return;
         }
-        if action.modifies_active() && self.locks_refuse(action) {
+        if pixels && action.modifies_active() && self.locks_refuse(action) {
             return;
         }
-        if action.paints_active() && self.refuse_hidden_layer() {
+        if pixels && action.paints_active() && self.refuse_hidden_layer() {
             return;
         }
-        if action.rasterizes_active() && self.rasterize_first(action) {
+        if pixels && action.rasterizes_active() && self.rasterize_first(action) {
             return;
         }
         if action.commits_pending() {
@@ -2658,9 +2675,13 @@ impl AtelierApp {
                     self.reset_pending();
                 }
             }
+            Action::Copy if self.copies_layers() => {
+                self.copy_layers();
+            }
             Action::Copy => {
                 self.copy_to_clipboard();
             }
+            Action::Cut if self.copies_layers() => self.cut_layers(),
             Action::Cut => {
                 // Part of the Cut: not recorded on its own.
                 if self.selection.is_some() && self.copy_to_clipboard() {
@@ -3231,6 +3252,7 @@ impl AtelierApp {
             || self.confirm.is_some()
             || self.open_anyway.is_some()
             || self.opening.is_some()
+            || self.saving.is_some()
             || self.recovery.asking()
             || self.psd_ask.is_some()
             || self.flatten_confirm
@@ -4674,6 +4696,7 @@ impl AtelierApp {
         self.psd_ask_window(&ctx);
         self.open_anyway_window(&ctx);
         self.opening_window(&ctx);
+        self.saving_window(&ctx);
         self.flatten_confirm_window(&ctx);
         self.rasterize_confirm_window(&ctx);
         self.crop_confirm_window(&ctx);
@@ -5164,3 +5187,6 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod clip18_tests;

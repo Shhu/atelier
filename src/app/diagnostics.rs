@@ -2048,8 +2048,9 @@ mod tests {
         assert!(!report.contains(" 1 warnings") && !report.contains(" 1 errors"));
     }
 
-    /// Every job the app runs aside (named with `diag::job` in the sources) is
-    /// named in French in the window, not by its English name.
+    /// Every job the app runs aside (named with `diag::job` or given to a
+    /// `jobs::Task` in the sources) is named in French in the window, not
+    /// by its English name.
     #[test]
     fn every_job_is_named_in_the_language() {
         let mut jobs = Vec::new();
@@ -2064,6 +2065,14 @@ mod tests {
                     for part in text.split("diag::job(\"").skip(1) {
                         if let Some(end) = part.find('"') {
                             jobs.push(part[..end].to_owned());
+                        }
+                    }
+                    // And those given to `jobs::Task` (its own tests aside).
+                    if path.file_name().is_some_and(|n| n != "jobs.rs") {
+                        for part in text.split("\", jobs::Runner::").collect::<Vec<_>>().iter().rev().skip(1) {
+                            if let Some(start) = part.rfind('"') {
+                                jobs.push(part[start + 1..].to_owned());
+                            }
                         }
                     }
                 }

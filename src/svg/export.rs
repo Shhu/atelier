@@ -186,13 +186,24 @@ fn fills(
         job.progress.store(n * 1000 / total.max(1), Ordering::Relaxed);
         Some((i, fill))
     };
-    let threads = std::thread::available_parallelism().map_or(1, usize::from).min(AREA_THREADS);
-    match rayon::ThreadPoolBuilder::new().num_threads(threads).build() {
-        Ok(pool) if shapes.len() > 1 => {
-            pool.install(|| shapes.into_par_iter().filter_map(one).collect())
-        }
-        _ => shapes.into_iter().filter_map(one).collect(),
+    // At most AREA_THREADS lanes, each taking the next shape, on the pool
+    // this runs on (the app's background pool): no thread started.
+    let lanes = rayon::current_num_threads().min(AREA_THREADS).min(shapes.len());
+    if lanes <= 1 {
+        return shapes.into_iter().filter_map(&one).collect();
     }
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    (0..lanes)
+        .into_par_iter()
+        .flat_map_iter(|_| {
+            std::iter::from_fn(|| {
+                let i = next.fetch_add(1, Ordering::Relaxed);
+                Some(*shapes.get(i)?)
+            })
+            .filter_map(&one)
+            .collect::<Vec<_>>()
+        })
+        .collect()
 }
 
 /// `doc` as SVG, followed by `job`: `None` if cancelled.

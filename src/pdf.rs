@@ -157,7 +157,13 @@ impl PdfFile {
                 return Err(FileError::Empty);
             }
             let decoded = streams::decoded_size(pdf.objects()).ok_or(FileError::TooLargeUnpacked)?;
-            budget.take_bytes(decoded)?;
+            // A page's streams joined (once more, a stream listed twice
+            // counting twice).
+            let joined = (pdf.pages().iter())
+                .map(|p| streams::contents_size(p.raw()))
+                .try_fold(0, |most, n| Some(n?.max(most)))
+                .ok_or(FileError::TooLargeUnpacked)?;
+            budget.take_bytes(decoded.saturating_add(joined))?;
             Ok(Self {
                 data: Arc::clone(&data),
                 pages,
@@ -399,8 +405,9 @@ impl Source {
     }
 
     /// How a rendering through `map` over `w` × `h` pixels is cut: the
-    /// largest tiles whose shapes' cost fits in `room` bytes (see
-    /// [`census`]), refused past [`census::MAX_WORK`].
+    /// largest tiles whose shapes' cost fits in `room` bytes and whose
+    /// function shadings are short (see [`census`]), refused past
+    /// [`census::MAX_WORK`] or [`census::MAX_SHADING`].
     fn tiling(
         &self,
         map: Affine,
@@ -411,10 +418,24 @@ impl Source {
         let pdf = Pdf::new(Arc::clone(&self.data)).map_err(|_| Halt::Failed)?;
         let page = pdf.pages().get(self.page).ok_or(Halt::Failed)?;
         let census = census::Census::of(page, map, (w, h), cancel)?;
-        let sizes = TILES.map(|s| (s, s));
+        // Decoded by the census, again by every tile.
+        let content = page.page_stream().map_or(0, |c| c.len() as u64);
+        // Function shadings: each tile short enough for a cancel to be
+        // seen soon, all of them within a bound.
+        let (most, total) = census.shaded(census::CELL);
+        let ops = if total > 0.0 { streams::function_ops(pdf.objects()) as f64 } else { 0.0 };
+        if most * ops > census::MAX_TILE_SHADING || total * ops > census::MAX_SHADING {
+            return Err(Halt::TooComplex);
+        }
+        let sizes: Vec<(u32, u32)> = TILES
+            .into_iter()
+            .filter(|&s| s == census::CELL || census.shaded(s).0 * ops <= census::MAX_TILE_SHADING)
+            .map(|s| (s, s))
+            .collect();
         let tiling = Tiling::fitting(&sizes, room, |s, _| {
-            // The pixmap, the image made of it, the renderer's own.
-            census.tile_cost(s) + u64::from(s) * u64::from(s) * 12
+            // The pixmap, the image made of it, the renderer's own, the
+            // page's content decoded.
+            census.tile_cost(s) + u64::from(s) * u64::from(s) * 12 + content
         })?;
         let tiles = u64::from(w.div_ceil(tiling.w)) * u64::from(h.div_ceil(tiling.h));
         if census.calls.saturating_mul(tiles) > census::MAX_WORK {

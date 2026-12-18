@@ -428,10 +428,21 @@ impl AtelierApp {
                     StrokeMode::Blur | StrokeMode::Sharpen | StrokeMode::Smudge { .. }
                 );
             let step = self.tool.name();
+            // The retouching tools and Sample All Layers work over the
+            // canvas: the layer grows to it at once; the others grow it
+            // where they go.
+            let at_once = sample_all
+                || self.tool.clones()
+                || matches!(self.tool, Tool::HealingBrush | Tool::SpotHealing);
             let Some(doc) = &mut self.doc else { return };
             doc.checkpoint(step);
-            // The layer grows to the canvas, or its targeted mask stands in for it.
-            if !doc.begin_paint() {
+            // The layer grows, or its targeted mask stands in for it.
+            let ready = if at_once {
+                doc.begin_paint()
+            } else {
+                doc.begin_stroke()
+            };
+            if !ready {
                 doc.discard_step();
                 self.status_cannot(self.nothing_to_paint());
                 return;
@@ -587,6 +598,25 @@ impl AtelierApp {
         let (Some(stroke), Some(doc)) = (&mut self.stroke, &mut self.doc) else {
             return;
         };
+        // The layer grows first where the brush goes.
+        let offset = doc.active_layer().offset;
+        let (lx, ly) = (at.x - offset.0 as f32, at.y - offset.1 as f32);
+        let [x0, y0, x1, y1] = stroke.reach(lx, ly);
+        let (x0, y0) = (x0.floor() as i64, y0.floor() as i64);
+        let want = PixelRect {
+            x: offset.0 + x0,
+            y: offset.1 + y0,
+            w: (x1.ceil() as i64 - x0).max(1) as u32,
+            h: (y1.ceil() as i64 - y0).max(1) as u32,
+        };
+        if let Some(by) = doc.grow_to_paint(want) {
+            let canvas = doc.full_rect();
+            let layer = doc.active_layer();
+            let clip = self.selection.as_ref().map(|sel| {
+                sel.clip(layer, canvas).unwrap_or([0; 4].into())
+            });
+            stroke.grow(by, layer.size(), clip);
+        }
         let layer = doc.active_layer_mut();
         let offset = layer.offset;
         let (lx, ly) = (at.x - offset.0 as f32, at.y - offset.1 as f32);

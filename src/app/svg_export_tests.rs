@@ -162,19 +162,29 @@ fn the_export_runs_aside_and_can_be_cancelled() {
     files::SAVE_DIALOG.with_borrow_mut(|d| d.answer = Some(file.clone()));
     h.state_mut().run(Action::ExportSvg);
     h.run_steps(2);
+    // The export held while the frames go on: Esc lands before it ends.
+    let hold = Arc::new(std::sync::Mutex::new(()));
+    jobs::TEST_HOLD.set(Some(Arc::clone(&hold)));
+    let guard = hold.lock().unwrap();
     h.key_press(Key::Enter);
+    jobs::TEST_HOLD.set(None);
     h.run_steps(1);
     assert!(h.state().svg_export.running.is_some(), "made aside");
     assert!(h.state().modal_open(), "the keyboard kept");
+    for _ in 0..30 {
+        h.step();
+    }
     h.key_press(Key::Escape);
     h.run_steps(1);
-    assert!(h.state().svg_export.running.is_none());
+    drop(guard);
+    // Said once the thread has stopped, from what it gives back: it
+    // stopped without writing (else it would say exported).
+    finish(&mut h);
     let name = files::file_name(&file);
     assert_eq!(h.state().status, t!("file-status-export-cancelled", name = name.as_str()));
-    // The thread stops without writing.
-    std::thread::sleep(std::time::Duration::from_millis(500));
-    h.run_steps(2);
     assert!(!file.exists());
+    let left: Vec<_> = std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.file_name()).collect();
+    assert!(left.is_empty(), "no temporary left: {left:?}");
     // Again, to the end (the slow layer hidden: left out).
     let doc = h.state_mut().doc.as_mut().unwrap();
     doc.layers.last_mut().unwrap().visible = false;
@@ -202,4 +212,48 @@ fn capture_svg_options() {
     h.run_steps(5);
     let out = std::env::var("ATELIER_CAPTURE").unwrap_or_else(|_| "svg-options.png".into());
     h.render().expect("a renderer").save(out).expect("written");
+}
+
+/// A cancel before the files are put in place: none is, none of their
+/// temporaries is left (the export's last step, data m4).
+#[test]
+fn a_cancel_while_writing_writes_nothing() {
+    let dir = crate::testing::test_dir("svg-export-write-cancel");
+    let files: Vec<(PathBuf, &[u8])> = vec![(dir.join("a-1.png"), b"png"), (dir.join("a.svg"), b"svg")];
+    let cancel = std::sync::atomic::AtomicBool::new(true);
+    assert!(!super::write_all_or_none(&files, &cancel).unwrap());
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
+    cancel.store(false, std::sync::atomic::Ordering::Relaxed);
+    assert!(super::write_all_or_none(&files, &cancel).unwrap());
+    assert_eq!(std::fs::read(dir.join("a.svg")).unwrap(), b"svg");
+    assert_eq!(std::fs::read(dir.join("a-1.png")).unwrap(), b"png");
+}
+
+/// The window's close waits for an export being written (as for
+/// Artboards to Files), then goes on.
+#[test]
+fn closing_waits_for_an_svg_export() {
+    let dir = crate::testing::test_dir("svg-export-close");
+    let file = dir.join("big.svg");
+    let mut h = app(Some(document()));
+    h.state_mut().doc.as_mut().unwrap().mark_saved();
+    files::SAVE_DIALOG.with_borrow_mut(|d| d.answer = Some(file.clone()));
+    h.state_mut().run(Action::ExportSvg);
+    h.run_steps(2);
+    let hold = Arc::new(std::sync::Mutex::new(()));
+    jobs::TEST_HOLD.set(Some(Arc::clone(&hold)));
+    let guard = hold.lock().unwrap();
+    h.key_press(Key::Enter);
+    jobs::TEST_HOLD.set(None);
+    h.run_steps(1);
+    assert!(h.state().svg_export.running.is_some());
+    h.input_mut().viewports.entry(egui::ViewportId::ROOT).or_default().events.push(egui::ViewportEvent::Close);
+    h.step();
+    let commands = (h.output().viewport_output.get(&egui::ViewportId::ROOT))
+        .map(|v| v.commands.clone())
+        .unwrap_or_default();
+    assert!(commands.contains(&egui::ViewportCommand::CancelClose), "{commands:?}");
+    drop(guard);
+    finish(&mut h);
+    assert!(file.exists(), "written before the window closes");
 }

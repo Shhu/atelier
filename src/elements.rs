@@ -1,7 +1,5 @@
 //! Finding the "elements" of an image: groups of nearby visible pixels.
 
-use image::RgbaImage;
-
 /// Result of the grouping.
 pub struct Groups {
     /// For each pixel: 0 if transparent, else the group number (starting at 1).
@@ -11,13 +9,11 @@ pub struct Groups {
     pub boxes: Vec<[u32; 4]>,
 }
 
-/// Groups the visible pixels (alpha > 0): two pixels are in the same group
-/// if they are linked by a chain of visible pixels separated by at most `gap`
-/// transparent pixels (0 = they must touch, diagonals included).
-pub fn group_pixels(image: &RgbaImage, gap: u32) -> Groups {
-    let (w, h) = (image.width() as usize, image.height() as usize);
-    let mask: Vec<bool> = image.pixels().map(|p| p.0[3] > 0).collect();
-
+/// Groups the visible pixels of a `w` × `h` image (`mask`, row by row:
+/// alpha > 0): two pixels are in the same group if they are linked by a
+/// chain of visible pixels separated by at most `gap` transparent pixels
+/// (0 = they must touch, diagonals included).
+pub fn group_shown(mask: Vec<bool>, w: usize, h: usize, gap: u32) -> Groups {
     // Grow each pixel by ⌈gap/2⌉: two pixels separated by `gap` empty
     // pixels then touch, and the connected components of this grown mask
     // define the groups.
@@ -102,7 +98,12 @@ fn dilate(mask: &[bool], w: usize, h: usize, r: usize) -> Vec<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use image::Rgba;
+    use image::{Rgba, RgbaImage};
+
+    fn group_pixels(image: &RgbaImage, gap: u32) -> Groups {
+        let mask: Vec<bool> = image.pixels().map(|p| p.0[3] > 0).collect();
+        group_shown(mask, image.width() as usize, image.height() as usize, gap)
+    }
 
     fn image_with(w: u32, h: u32, pixels: &[(u32, u32)]) -> RgbaImage {
         let mut img = RgbaImage::new(w, h);

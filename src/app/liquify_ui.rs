@@ -343,8 +343,8 @@ struct Workspace {
     lut: Option<Arc<crate::cms::Lut>>,
     /// The result, the original (Preview off), the other layers, the
     /// freeze mask (a texel per node).
-    preview: Option<TextureHandle>,
-    original: Option<TextureHandle>,
+    preview: Option<Bands>,
+    original: Option<Bands>,
     backdrop: Option<TextureHandle>,
     mask: Option<TextureHandle>,
     /// Texels of the preview, and nodes of the mask, to draw again.
@@ -477,16 +477,15 @@ impl Workspace {
             let size = [(r[2] - r[0]) as usize, (r[3] - r[1]) as usize];
             ColorImage::from_rgba_premultiplied(size, &rgba)
         };
-        match (&mut self.preview, self.dirty.take()) {
-            (None, _) => {
-                let image = render([0, 0, tw, th]);
-                self.preview = Some(ctx.load_texture("liquify", image, PREVIEW_OPTIONS));
-            }
-            (Some(texture), Some(r)) if r[0] < r[2] && r[1] < r[3] => {
-                let pos = [r[0] as usize, r[1] as usize];
-                texture.set_partial(pos, render(r), PREVIEW_OPTIONS);
-            }
-            _ => {}
+        let preview = self.preview.get_or_insert_with(|| Bands::new((tw, th)));
+        if let Some(r) = self.dirty.take()
+            && r[0] < r[2]
+            && r[1] < r[3]
+        {
+            preview.update(r, render);
+        }
+        if !preview.fill(ctx, "liquify", render) {
+            ctx.request_repaint();
         }
         let (cols, rows) = self.editor.mesh.nodes();
         let freeze = self.editor.freeze();
@@ -509,12 +508,20 @@ impl Workspace {
             }
             _ => {}
         }
-        if !self.preview_on && self.original.is_none() {
-            let size = [tw as usize, th as usize];
-            let mut original = self.reduced.as_raw().clone();
-            color_ui::show_through(self.lut.as_deref(), &mut original, false);
-            let image = ColorImage::from_rgba_unmultiplied(size, &original);
-            self.original = Some(ctx.load_texture("liquify-original", image, PREVIEW_OPTIONS));
+        if !self.preview_on {
+            let reduced = &self.reduced;
+            let lut = self.lut.as_deref();
+            let original = |[x0, y0, x1, y1]: [u32; 4]| {
+                let part = image::imageops::crop_imm(&**reduced, x0, y0, x1 - x0, y1 - y0);
+                let mut part = part.to_image().into_raw();
+                color_ui::show_through(lut, &mut part, false);
+                let size = [(x1 - x0) as usize, (y1 - y0) as usize];
+                ColorImage::from_rgba_unmultiplied(size, &part)
+            };
+            let bands = self.original.get_or_insert_with(|| Bands::new((tw, th)));
+            if !bands.fill(ctx, "liquify-original", original) {
+                ctx.request_repaint();
+            }
         }
     }
 
@@ -538,6 +545,96 @@ impl Workspace {
         let rel = anchor - center - self.pan;
         self.pan += rel - rel * (zoom / self.zoom);
         self.zoom = zoom;
+    }
+}
+
+/// Pixels of a band of a preview (see [`Bands`]), about.
+const BAND_PIXELS: u32 = 1 << 20;
+
+/// Pixels of preview made and sent to the GPU per frame at most (a band
+/// at least): a large layer's preview over a few frames, not one long one.
+const UPLOAD_PIXELS: u64 = 1 << 20;
+
+/// A preview as bands of rows, a texture each, made a few per frame (see
+/// [`UPLOAD_PIXELS`]). Each holds a row more on each side, so the
+/// smoothing joins them as one image.
+struct Bands {
+    size: (u32, u32),
+    rows: u32,
+    textures: Vec<Option<TextureHandle>>,
+}
+
+impl Bands {
+    fn new(size: (u32, u32)) -> Self {
+        let rows = (BAND_PIXELS / size.0.max(1)).clamp(1, size.1.max(1));
+        Self {
+            size,
+            rows,
+            textures: vec![None; size.1.div_ceil(rows) as usize],
+        }
+    }
+
+    /// Rows of band `i`, and those its texture holds.
+    fn band(&self, i: usize) -> ([u32; 2], [u32; 2]) {
+        let (top, h) = (i as u32 * self.rows, self.size.1);
+        let bottom = (top + self.rows).min(h);
+        ([top, bottom], [top.saturating_sub(1), (bottom + 1).min(h)])
+    }
+
+    /// Makes the bands still missing, within the frame's share; whether
+    /// all are there.
+    fn fill(
+        &mut self,
+        ctx: &egui::Context,
+        name: &str,
+        render: impl Fn([u32; 4]) -> ColorImage,
+    ) -> bool {
+        let mut left = UPLOAD_PIXELS;
+        for i in 0..self.textures.len() {
+            if self.textures[i].is_some() {
+                continue;
+            }
+            if left == 0 {
+                return false;
+            }
+            let (_, [y0, y1]) = self.band(i);
+            let image = render([0, y0, self.size.0, y1]);
+            left = left.saturating_sub(u64::from(self.size.0) * u64::from(y1 - y0));
+            let texture = ctx.load_texture(format!("{name}-{i}"), image, PREVIEW_OPTIONS);
+            self.textures[i] = Some(texture);
+        }
+        true
+    }
+
+    /// Area `[x0, y0, x1, y1]` drawn again, in the bands already made.
+    fn update(&mut self, [x0, y0, x1, y1]: [u32; 4], render: impl Fn([u32; 4]) -> ColorImage) {
+        for i in 0..self.textures.len() {
+            let (_, [t0, t1]) = self.band(i);
+            let (a, b) = (y0.max(t0), y1.min(t1));
+            if let Some(texture) = &mut self.textures[i]
+                && a < b
+            {
+                let pos = [x0 as usize, (a - t0) as usize];
+                texture.set_partial(pos, render([x0, a, x1, b]), PREVIEW_OPTIONS);
+            }
+        }
+    }
+
+    /// Draws the bands made over `rect`, the whole preview.
+    fn draw(&self, painter: &egui::Painter, rect: Rect, tint: Color32) {
+        let h = self.size.1.max(1) as f32;
+        let y = |row: u32| rect.top() + rect.height() * row as f32 / h;
+        for (i, texture) in self.textures.iter().enumerate() {
+            let Some(texture) = texture else { continue };
+            let ([top, bottom], [t0, t1]) = self.band(i);
+            let n = (t1 - t0) as f32;
+            let uv = Rect::from_min_max(
+                pos2(0.0, (top - t0) as f32 / n),
+                pos2(1.0, (bottom - t0) as f32 / n),
+            );
+            let part = Rect::from_x_y_ranges(rect.x_range(), y(top)..=y(bottom));
+            painter.image(texture.id(), part, uv, tint);
+        }
     }
 }
 
@@ -1113,6 +1210,9 @@ fn canvas(ui: &mut egui::Ui, ws: &mut Workspace, settings: &Settings, size: Vec2
             Color32::WHITE.gamma_multiply(alpha),
         );
     };
+    let draw_bands = |bands: &Bands, alpha: f32| {
+        bands.draw(&painter, texels, Color32::WHITE.gamma_multiply(alpha));
+    };
     let layer_alpha = match (backdrop, settings.backdrop_mode) {
         (Some(b), BackdropMode::Behind) => {
             draw(b, opacity);
@@ -1130,7 +1230,7 @@ fn canvas(ui: &mut egui::Ui, ws: &mut Workspace, settings: &Settings, size: Vec2
         ws.original.as_ref()
     };
     if let Some(layer) = layer {
-        draw(layer, layer_alpha);
+        draw_bands(layer, layer_alpha);
     }
     if let Some(b) = backdrop
         && settings.backdrop_mode == BackdropMode::InFront
@@ -1692,6 +1792,35 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
         panic!("Liquify not applied");
+    }
+
+    /// A large layer's preview is made and sent to the GPU over a few
+    /// frames, not all in the one that opens the workspace (30 MB for
+    /// 24 MP), and shows whole once there.
+    #[test]
+    fn a_large_preview_comes_over_a_few_frames() {
+        let mut h = Harness::builder()
+            .with_size([1400.0, 900.0])
+            .build_eframe(|cc| {
+                let mut app = AtelierApp::new(cc, None);
+                let image = RgbaImage::from_pixel(4000, 3000, image::Rgba([90, 120, 30, 255]));
+                app.doc = Some(Document::new(image, None));
+                app
+            });
+        h.run_steps(2);
+        h.state_mut().run(Action::Liquify);
+        h.run_steps(1);
+        let made = |h: &Harness<'static, AtelierApp>| {
+            let bands = workspace(h).preview.as_ref().expect("preview begun");
+            let made = bands.textures.iter().filter(|t| t.is_some()).count();
+            (made, bands.textures.len())
+        };
+        let (first, all) = made(&h);
+        assert!(first >= 1 && first < all, "{first} of {all} bands at once");
+        let pixels = u64::from(workspace(&h).preview.as_ref().unwrap().rows) * 2000;
+        assert!(first as u64 * pixels <= UPLOAD_PIXELS + pixels);
+        h.run_steps(4);
+        assert_eq!(made(&h), (all, all));
     }
 
     #[test]

@@ -421,13 +421,16 @@ struct MaskData {
     vector_feather: Option<f64>,
 }
 
-/// The pixel mask the user made: its channel, box, default value, and
-/// whether it is off.
+/// The pixel mask the user made: its channel, box, default value,
+/// whether it is off, and whether it is unlinked from the layer (flag bit
+/// 0, "position relative to layer", which Photoshop sets on unlinked
+/// masks).
 struct UserMask {
     channel: i16,
     rect: [i32; 4],
     default: u8,
     disabled: bool,
+    unlinked: bool,
 }
 
 impl MaskData {
@@ -442,6 +445,7 @@ impl MaskData {
                 rect,
                 default,
                 disabled: disabled || flags & 2 != 0,
+                unlinked: flags & 1 != 0,
             }),
             None if vector && self.flags & 8 != 0 => None,
             None => Some(UserMask {
@@ -449,6 +453,7 @@ impl MaskData {
                 rect: self.rect,
                 default: self.default,
                 disabled,
+                unlinked: self.flags & 1 != 0,
             }),
         }
     }
@@ -837,6 +842,8 @@ fn to_rgba(
 /// The decoded image and mask of a record.
 struct Decoded {
     image: RgbaImage,
+    /// The image's cover, when it is of one color (the image then empty).
+    cover: Option<crate::compose::Cover>,
     /// Pixel mask: (image, origin) in the canvas.
     mask: Option<(GrayImage, (i64, i64))>,
 }
@@ -860,7 +867,14 @@ fn decode_record(rec: &Record, h: &Header, palette: &[u8]) -> Result<Decoded> {
     let pixels = colors.iter().chain(&alpha).any(|p| !p.is_empty());
     let (w, ht) = if pixels { (w, ht) } else { (0, 0) };
     let refs: Vec<&[u8]> = colors.iter().map(Vec::as_slice).collect();
-    let image = to_rgba(h, (w, ht), &refs, alpha.as_deref(), palette);
+    let mut image = to_rgba(h, (w, ht), &refs, alpha.as_deref(), palette);
+    drop(refs);
+    drop((colors, alpha));
+    // Pixels of one color (a shape's) keep only their coverage, losslessly.
+    let cover = (w * ht > 0).then(|| crate::compose::Cover::of_one_color(&image)).flatten();
+    if cover.is_some() {
+        image = RgbaImage::new(0, 0);
+    }
     let mask = match rec.user_mask() {
         Some(m) => {
             let (mw, mh) = size(m.rect);
@@ -872,7 +886,7 @@ fn decode_record(rec: &Record, h: &Header, palette: &[u8]) -> Result<Decoded> {
         }
         None => None,
     };
-    Ok(Decoded { image, mask })
+    Ok(Decoded { image, cover, mask })
 }
 
 /// What had to be simplified, by kind, with the layers concerned.
@@ -1190,13 +1204,18 @@ pub(super) fn document_within(data: &[u8], mut budget: Budget) -> Result<Importe
     let f = parse(data)?;
     let h = &f.header;
     check_size(h.width, h.height)?;
-    // A layer decodes as its planes (one at the file's depth at a time,
-    // each kept in 8 bits) and its RGBA image: about 2 × its pixels.
+    // A layer is kept as its RGBA image (at most). While it decodes, its
+    // planes take more (one at the file's depth at a time, each kept in 8
+    // bits; gone before its cover is made), on as many layers at once as
+    // there are cores.
     let depth = u64::from(h.depth).div_ceil(8).max(1);
+    let mut decoding: Vec<u64> = Vec::with_capacity(f.records.len());
     for rec in &f.records {
         let (w, ht) = size(rec.rect);
         let planes = rec.channels.iter().filter(|(id, _)| *id >= -1).count() as u64;
-        budget.take(w, ht, 4 + planes + depth)?;
+        budget.take(w, ht, 4)?;
+        let area = u64::from(w) * u64::from(ht);
+        decoding.push(area.saturating_mul(planes + depth));
         if let Some(m) = &rec.mask {
             let (w, ht) = size(m.rect);
             budget.take(w, ht, 1)?;
@@ -1210,6 +1229,9 @@ pub(super) fn document_within(data: &[u8], mut budget: Budget) -> Result<Importe
             budget.take(h.width, h.height, 1)?;
         }
     }
+    let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
+    decoding.sort_unstable_by(|a, b| b.cmp(a));
+    budget.take_bytes(decoding.iter().take(cores).fold(0, |a, &b| a.saturating_add(b)))?;
     // The tiles some layer uses.
     let wanted = pattern_ids(&f.records);
     let mut patterns = super::pattern::Patterns::new();
@@ -1259,12 +1281,15 @@ pub(super) fn document_within(data: &[u8], mut budget: Budget) -> Result<Importe
             depth += 1;
             continue;
         }
-        let Decoded { image, mask } = decoded?;
+        let Decoded { image, cover, mask } = decoded?;
         let mut layer = doc.make_layer(
             rec.name.clone(),
             image,
             (rec.rect[1] as i64, rec.rect[0] as i64),
         );
+        if let Some(c) = cover {
+            layer.set_cover(Arc::new(c));
+        }
         layer.blend = blend_of(&rec.blend);
         if section == 1 || section == 2 {
             depth = depth.saturating_sub(1);
@@ -1387,6 +1412,9 @@ pub(super) fn document_within(data: &[u8], mut budget: Budget) -> Result<Importe
             .map(|(((image, origin), u), md)| {
                 let mut m = Mask::new(image, origin, u.default, layer.offset);
                 m.enabled = !u.disabled;
+                if u.unlinked {
+                    m.set_linked(false, layer.offset);
+                }
                 m.density = md.density.map_or(1.0, |d| d as f32 / 255.0);
                 m.feather = md.feather.map_or(0.0, |f| f.clamp(0.0, 1000.0) as f32);
                 m
@@ -1425,6 +1453,11 @@ pub(super) fn document_within(data: &[u8], mut budget: Budget) -> Result<Importe
         doc.layers.push(layer);
     }
     link_groups(&mut doc);
+    // Deeper layers go in the deepest group Atelier keeps.
+    let max = crate::document::MAX_GROUP_DEPTH;
+    if doc.layers.iter().any(|l| l.depth > max) {
+        notes.lines.push(t!("fix18-native-psd-note-deep-groups", max = max));
+    }
     doc.fix_depths();
     // Files give a group no frame: it starts at what it holds.
     doc.frame_groups();

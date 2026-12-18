@@ -3,7 +3,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use image::{GrayImage, RgbaImage, imageops::FilterType};
 
@@ -11,7 +11,7 @@ use crate::compose;
 pub use crate::compose::{BlendMode, Cover};
 use crate::compose::gradient::GradientFill;
 use crate::compose::styles::{Effects, Styles, render_styles};
-use crate::elements::group_pixels;
+use crate::elements::group_shown;
 use crate::guides::{self, Guide};
 use crate::i18n::t;
 use crate::mask_ops;
@@ -36,6 +36,8 @@ mod measures;
 mod memory16_tests;
 #[cfg(test)]
 mod cover16_tests;
+#[cfg(test)]
+mod cover18_tests;
 mod native;
 mod pdf_open;
 mod psd;
@@ -50,6 +52,7 @@ mod vectors;
 mod shape_copies;
 mod traced;
 pub use traced::{TracedLayer, traced_bytes, traced_layers};
+pub use clipboard::LayerClip;
 pub use crop::{CropOrder, MAX_RESOLUTION, WholeChange, WholeDone};
 pub use artboards::{
     ARTBOARD_GAP, Artboard, ArtboardBackground, ArtboardExport, ArtboardFiles, Side,
@@ -57,6 +60,7 @@ pub use artboards::{
 };
 pub use color::{ProofSetup, to_cmyk};
 pub use measures::{ColorSampler, MAX_SAMPLERS, Measure, inner_size};
+pub use layers::MAX_GROUP_DEPTH;
 pub use file_io::MemoryUse;
 pub(crate) use file_io::Budget;
 #[cfg(test)]
@@ -79,10 +83,12 @@ pub use psd::is_psd;
 pub use shared_composite::{forget_shared_composite, note_painted};
 #[cfg(test)]
 pub use shared_composite::{shared_composite_kept, shared_painted};
+#[cfg(test)]
+pub use smart::VECTOR_DRAWS;
 pub use smart::{
     Contents, ContentsUpdate, EmbeddedIn, Link, LinkFresh, LinkRead, LinkReport, SmartFilter,
     SmartFilterKind,
-    SmartObject, SmartRender,
+    SmartObject, SmartRender, PlacedLayer,
 };
 pub use styles_jobs::{
     styles_area_with, styles_of, styles_pending, styles_with, watch_styles_only,
@@ -130,6 +136,14 @@ thread_local! {
     /// to go past it without gigabytes.
     pub(crate) static TEST_HISTORY_BUDGET: std::cell::Cell<Option<usize>> =
         const { std::cell::Cell::new(None) };
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Tests: pixels read on this thread to find the content of layers
+    /// (see [`Layer::content_bounds`]).
+    pub(crate) static TEST_CONTENT_SCANNED: std::cell::Cell<u64> =
+        const { std::cell::Cell::new(0) };
 }
 
 /// What the undo history of a document may keep (see [`history_budgets`];
@@ -410,6 +424,53 @@ impl Layer {
             Pixels::Image(i) => Cow::Borrowed(&**i),
             Pixels::Cover(_, made) if made.get().is_some() => Cow::Borrowed(self.image()),
             Pixels::Cover(c, _) => Cow::Owned(c.to_rgba()),
+        }
+    }
+
+    /// Puts its pixels in `out`, their corner at `at` (as
+    /// `image::imageops::replace`): those of a cover without making its
+    /// image.
+    pub fn replace_into(&self, out: &mut RgbaImage, at: (i64, i64)) {
+        let Pixels::Cover(c, made) = &self.pixels else {
+            return image::imageops::replace(out, self.image(), at.0, at.1);
+        };
+        if let Some(i) = made.get() {
+            return image::imageops::replace(out, &**i, at.0, at.1);
+        }
+        let (w, h) = (i64::from(c.width()), i64::from(c.height()));
+        let (ow, oh) = (i64::from(out.width()), i64::from(out.height()));
+        let (x0, x1) = (at.0.max(0), (at.0 + w).min(ow));
+        let (y0, y1) = (at.1.max(0), (at.1 + h).min(oh));
+        if x0 >= x1 || y0 >= y1 {
+            return;
+        }
+        let row = ow as usize * 4;
+        use rayon::prelude::*;
+        out.par_chunks_exact_mut(row)
+            .skip(y0 as usize)
+            .take((y1 - y0) as usize)
+            .enumerate()
+            .for_each(|(i, line)| {
+                let px = &mut line[x0 as usize * 4..x1 as usize * 4];
+                c.rgba_row((y0 + i as i64 - at.1) as u32, (x0 - at.0) as u32, px);
+            });
+    }
+
+    /// Which of its pixels show (opacity above 0), row by row.
+    pub fn shown(&self) -> Vec<bool> {
+        let (w, h) = self.size();
+        match &self.pixels {
+            Pixels::Cover(c, _) => {
+                let mut out = vec![false; w as usize * h as usize];
+                use rayon::prelude::*;
+                out.par_chunks_exact_mut(w.max(1) as usize).enumerate().for_each(|(y, row)| {
+                    for (x, v) in row.iter_mut().enumerate() {
+                        *v = c.get(x as u32, y as u32) > 0;
+                    }
+                });
+                out
+            }
+            Pixels::Image(i) => i.pixels().map(|p| p.0[3] > 0).collect(),
         }
     }
 
@@ -732,7 +793,13 @@ impl Layer {
             Some((rev, b)) if rev == self.rev => b,
             _ => {
                 let b = match &self.pixels {
-                    Pixels::Image(i) => content_box(i),
+                    Pixels::Image(i) => {
+                        #[cfg(test)]
+                        TEST_CONTENT_SCANNED.with(|c| {
+                            c.set(c.get() + u64::from(i.width()) * u64::from(i.height()));
+                        });
+                        content_box(i)
+                    }
                     Pixels::Cover(c, _) => c.content_box(),
                 };
                 self.bounds.set(Some((self.rev, b)));
@@ -959,12 +1026,7 @@ pub fn intersect(a: PixelRect, b: PixelRect) -> Option<PixelRect> {
 /// if any, transparent elsewhere.
 fn pixels_within(layer: &Layer, r: PixelRect, selection: Option<&Selection>) -> RgbaImage {
     let mut out = RgbaImage::new(r.w, r.h);
-    image::imageops::replace(
-        &mut out,
-        layer.image(),
-        layer.offset.0 - r.x,
-        layer.offset.1 - r.y,
-    );
+    layer.replace_into(&mut out, (layer.offset.0 - r.x, layer.offset.1 - r.y));
     if let Some(s) = selection.filter(|s| s.inverted || s.mask.is_some()) {
         use rayon::prelude::*;
         let w = r.w as usize * 4;
@@ -1167,6 +1229,8 @@ pub struct Document {
     /// The redo list a step's recording dropped, with that step's number:
     /// given back if the step is discarded (it changed nothing).
     dropped_redo: Option<(u64, Vec<Step>)>,
+    /// The bytes of the history's tiles (see `history_tiles`).
+    tile_bytes: history_tiles::TileBytes,
     /// What Edit › Fade can fade (see [`fade`]).
     fade_mark: Option<fade::FadeMark>,
     /// Identifies the current state (see `State::id`), and the one saved.
@@ -1196,6 +1260,9 @@ pub struct Document {
     /// Pixels being painted under Lock Transparent Pixels: the layer and
     /// what it keeps its opacity from (see [`Self::begin_paint`]).
     alpha_guard: Option<(u64, Arc<RgbaImage>)>,
+    /// A brush stroke under way: the layer that grows where it paints, and
+    /// how far it may (see [`Self::begin_stroke`]).
+    growing: Option<(u64, PixelRect)>,
     /// The last RGBA stand-in of a targeted mask made (see
     /// `Document::target_layer`), for what it was made from.
     stand_in: std::cell::RefCell<Option<masks::StandIn>>,
@@ -1241,6 +1308,7 @@ impl Document {
             evicted: Vec::new(),
             forgotten: false,
             dropped_redo: None,
+            tile_bytes: Default::default(),
             fade_mark: None,
             state_id: 0,
             saved_id: Some(0),
@@ -1253,6 +1321,7 @@ impl Document {
             mask_target: None,
             swapped: None,
             alpha_guard: None,
+            growing: None,
             stand_in: Default::default(),
             filter_mask_target: false,
             embedded_in: None,
@@ -1344,27 +1413,57 @@ impl Document {
     /// The file at `path`, if any, is only replaced once the new one is
     /// completely written. Returns what a Photoshop document could not keep.
     pub fn save(&mut self, path: &Path) -> Result<Vec<String>, FileError> {
+        let notes = self.write_file(path, &AtomicBool::new(false))?;
+        self.saved_as(path, &notes, self.state_id);
+        Ok(notes)
+    }
+
+    /// [`Self::save`] on another thread: the document is taken along (its
+    /// pixels shared, not copied) and written to `path`, stopped when
+    /// `cancel` is set (the file at `path` then stays as it was). Once
+    /// it is written, [`Self::saved_as`] with the state of now.
+    pub fn save_later(
+        &self,
+        path: &Path,
+    ) -> impl FnOnce(&AtomicBool) -> Result<Vec<String>, FileError> + Send + 'static {
+        let copy = self.duplicate();
+        let path = path.to_path_buf();
+        move |cancel| copy.write_file(&path, cancel)
+    }
+
+    /// The document written to `path` (see [`Self::save`]).
+    fn write_file(&self, path: &Path, cancel: &AtomicBool) -> Result<Vec<String>, FileError> {
         let mut notes = Vec::new();
         if is_psd(path) {
-            file_io::write_atomic(path, |out| {
+            file_io::write_atomic_until(path, cancel, |out| {
                 notes = psd::write(self, out, psd::is_psb(path))?;
                 Ok(())
             })?;
         } else {
             let folder = path.parent();
-            file_io::write_atomic(path, |out| native::write(self, out, folder))?;
+            file_io::write_atomic_until(path, cancel, |out| native::write(self, out, folder))?;
         }
+        Ok(notes)
+    }
+
+    /// The document of state `state` (see [`Self::state_id`]) is written
+    /// to `path`, holding all but `notes`: that file becomes its own, and
+    /// that state the one saved.
+    pub fn saved_as(&mut self, path: &Path, notes: &[String], state: u64) {
         self.path = Some(path.to_path_buf());
-        if notes.is_empty() {
-            self.mark_saved();
-            self.file_notes.clear();
-        } else {
+        if !notes.is_empty() {
             // The file holds less than the document: still to be saved,
             // whatever undo and redo come back to.
             self.saved_id = None;
             self.modified = true;
+            return;
         }
-        Ok(notes)
+        self.file_notes.clear();
+        match state == self.state_id {
+            true => self.mark_saved(),
+            // Changed since: undo comes back to what was saved.
+            false => self.saved_id = Some(state),
+        }
     }
 
     /// Export As: the flattened image, or a Photoshop document with its
@@ -1437,6 +1536,7 @@ impl Document {
             evicted: Vec::new(),
             forgotten: false,
             dropped_redo: None,
+            tile_bytes: Default::default(),
             fade_mark: None,
             state_id: 0,
             saved_id: (!self.modified).then_some(0),
@@ -1449,6 +1549,7 @@ impl Document {
             mask_target: self.mask_target,
             swapped: self.swapped.clone(),
             alpha_guard: None,
+            growing: None,
             stand_in: Default::default(),
             filter_mask_target: self.filter_mask_target,
             // Never gives contents back to a smart object.
@@ -1591,11 +1692,28 @@ impl Document {
     /// Replaces the current state with `s` and returns the old one (without
     /// copy). A mask being edited is given its place back first: what it
     /// was painting is replaced too.
-    fn restore(&mut self, mut s: State) -> State {
+    fn restore(&mut self, s: State) -> State {
+        let (previous, packed) = self.exchange(s);
+        self.unpack_restored(packed, &previous);
+        previous
+    }
+
+    /// [`Self::restore`] for an undo or a redo, `s` coming from the history
+    /// and the state returned going to it: their pixels change places
+    /// rather than being copied (see [`Self::swap_pixels`]).
+    fn swap_state(&mut self, s: State) -> State {
+        let (mut previous, packed) = self.exchange(s);
+        self.swap_pixels(packed, &mut previous);
+        previous
+    }
+
+    /// [`Self::restore`] but for the pixels `s` keeps packed: given back
+    /// with the layers (by index) that lack them.
+    fn exchange(&mut self, mut s: State) -> (State, Vec<Option<Arc<history_tiles::Packed>>>) {
         if let Some(real) = self.swapped.take() {
             self.layers[self.active] = *real;
         }
-        s.unpack(&self.layers);
+        let packed = std::mem::take(&mut s.packed);
         // Folding a group is not a step: the groups stay as they are shown.
         let folds: Vec<(u64, bool)> = self
             .layers
@@ -1637,7 +1755,7 @@ impl Document {
         self.canvas = s.canvas;
         self.quick_mask_rev = next_rev();
         self.modified = self.saved_id != Some(self.state_id);
-        previous
+        (previous, packed)
     }
 
     /// Records the current state before a modification named `name` (the
@@ -1653,7 +1771,7 @@ impl Document {
             l.shed();
         }
         if let Some(prev) = self.undo.back() {
-            state.pack(&prev.state.near());
+            state.pack(&prev.state.near(), &self.tile_bytes);
         }
         self.seq += 1;
         self.undo.push_back(Step {
@@ -1699,23 +1817,31 @@ impl Document {
     /// channels, quick mask) counts once, however many states share it.
     /// The redo list a step dropped (kept in case it is discarded) counts too.
     pub fn history_bytes(&self) -> usize {
+        // The tiles only the history holds are counted as they come and go.
+        self.history_walk(false) + self.tile_bytes.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// [`Self::history_bytes`] going over every buffer (`tiles`: the
+    /// tiles' too).
+    fn history_walk(&self, tiles: bool) -> usize {
         let mut seen = std::collections::HashSet::new();
-        self.state_buffers(&mut seen, None);
+        self.state_buffers(&mut seen, None, tiles);
         let mut total = 0;
         let dropped = self.dropped_redo.iter().flat_map(|(_, steps)| steps);
         let evicted = self.evicted.iter().map(|(_, step, _)| step);
         for state in self.redo.iter().chain(&self.undo).chain(dropped).chain(evicted) {
-            total += self.state_buffers(&mut seen, Some(&state.state));
+            total += self.state_buffers(&mut seen, Some(&state.state), tiles);
         }
         total
     }
 
     /// Bytes of the buffers of `state` (the current one with `None`) not
-    /// yet `seen`.
+    /// yet `seen`; `tiles`: its tiles' too.
     fn state_buffers(
         &self,
         seen: &mut std::collections::HashSet<usize>,
         state: Option<&State>,
+        tiles: bool,
     ) -> usize {
         let mut buffers = Vec::new();
         let (layers, channels, quick_mask, selection) = match state {
@@ -1730,7 +1856,7 @@ impl Document {
         for l in layers {
             l.buffers(&mut buffers);
         }
-        for p in state.iter().flat_map(|s| s.packed.iter().flatten()) {
+        for p in state.iter().filter(|_| tiles).flat_map(|s| s.packed.iter().flatten()) {
             p.buffers(&mut buffers);
         }
         if state.is_none()
@@ -1752,22 +1878,26 @@ impl Document {
     /// [`Self::history_bytes`]). The last step is always kept. A dropped
     /// redo list goes first: it only comes back if a step changes nothing.
     pub fn trim_history(&mut self, budget: usize) {
-        if (self.dropped_redo.is_some() || !self.evicted.is_empty())
-            && self.history_bytes() > budget
-        {
+        if self.history_bytes() <= budget {
+            return;
+        }
+        if self.dropped_redo.is_some() || !self.evicted.is_empty() {
             self.dropped_redo = None;
             self.evicted.clear();
+            if self.history_bytes() <= budget {
+                return;
+            }
         }
         let mut seen = std::collections::HashSet::new();
-        self.state_buffers(&mut seen, None);
+        self.state_buffers(&mut seen, None, true);
         let mut total = 0;
         for step in &self.redo {
-            total += self.state_buffers(&mut seen, Some(&step.state));
+            total += self.state_buffers(&mut seen, Some(&step.state), true);
         }
         // From the most recent step back: the first one is always kept.
         let mut keep = 0;
         for step in self.undo.iter().rev() {
-            total += self.state_buffers(&mut seen, Some(&step.state));
+            total += self.state_buffers(&mut seen, Some(&step.state), true);
             if keep > 0 && total > budget {
                 break;
             }
@@ -1928,33 +2058,68 @@ impl Document {
     }
 
     pub fn undo(&mut self) -> bool {
-        let Some(prev) = self.undo.pop_back() else {
-            return false;
-        };
-        let near = prev.state.near();
-        let mut state = self.restore(prev.state);
-        state.pack(&near);
-        self.redo.push(Step { state, ..prev });
-        self.dropped_redo = None;
-        self.evicted.clear();
-        self.step += 1;
-        self.history_moved();
-        true
+        self.go_back(1)
     }
 
     pub fn redo(&mut self) -> bool {
-        let Some(next) = self.redo.pop() else {
+        self.go_forward(1)
+    }
+
+    /// Undoes `n` steps at once: only the state reached is restored, the
+    /// ones in between move to the redo list as they are.
+    fn go_back(&mut self, n: usize) -> bool {
+        let n = n.min(self.undo.len());
+        if n == 0 {
             return false;
-        };
-        let near = next.state.near();
-        let mut state = self.restore(next.state);
-        state.pack(&near);
-        self.undo.push_back(Step { state, ..next });
+        }
+        let steps: Vec<Step> = (0..n).filter_map(|_| self.undo.pop_back()).collect();
+        self.jump(steps, true);
+        true
+    }
+
+    /// Redoes `n` steps at once (see [`Self::go_back`]).
+    fn go_forward(&mut self, n: usize) -> bool {
+        let n = n.min(self.redo.len());
+        if n == 0 {
+            return false;
+        }
+        let steps: Vec<Step> = (0..n).filter_map(|_| self.redo.pop()).collect();
+        self.jump(steps, false);
+        true
+    }
+
+    /// Goes to the state of the last of `steps` (taken from one end of the
+    /// history, nearest first) and puts them at the other end (the redo
+    /// list when going `back`): each state moves to the step one further,
+    /// the state left to the first one. The states in between are in the
+    /// history while it changes (see [`Self::swap_pixels`]).
+    fn jump(&mut self, steps: Vec<Step>, back: bool) {
+        let at = if back { self.redo.len() } else { self.undo.len() };
+        let (mut states, mut labels): (Vec<State>, Vec<(String, u64)>) = steps
+            .into_iter()
+            .map(|s| (s.state, (s.name, s.seq)))
+            .unzip();
+        let target = states.pop().expect("one step at least");
+        let (name, seq) = labels.remove(0);
+        let between = states.into_iter().zip(labels);
+        let between = between.map(|(state, (name, seq))| Step { state, name, seq });
+        if back {
+            self.redo.extend(between);
+        } else {
+            self.undo.extend(between);
+        }
+        let state = self.swap_state(target);
+        let left = Step { state, name, seq };
+        if back {
+            self.redo.insert(at, left);
+        } else {
+            self.undo.insert(at, left);
+        }
         self.dropped_redo = None;
         self.evicted.clear();
         self.step += 1;
         self.history_moved();
-        true
+        self.trim_history(history_budget());
     }
 
     /// Names of the steps of the history, oldest first, and how many of
@@ -1975,14 +2140,12 @@ impl Document {
     /// Undoes or redoes steps until `done` of them are done (a click in the
     /// History panel). Returns whether the state changed.
     pub fn go_to_step(&mut self, done: usize) -> bool {
-        let mut moved = false;
-        while self.undo.len() > done && self.undo() {
-            moved = true;
+        let at = self.undo.len();
+        match done.cmp(&at) {
+            std::cmp::Ordering::Less => self.go_back(at - done),
+            std::cmp::Ordering::Greater => self.go_forward(done - at),
+            std::cmp::Ordering::Equal => false,
         }
-        while self.undo.len() < done && self.redo() {
-            moved = true;
-        }
-        moved
     }
 
     // ------------------------------------------------------------ selection
@@ -2187,12 +2350,13 @@ impl Document {
     }
 
     /// Splits the active layer into one layer per group of visible pixels
-    /// (see [`group_pixels`]). Each new layer is cropped to its content and
+    /// (see [`group_shown`]). Each new layer is cropped to its content and
     /// keeps its place. Returns the number of elements found; the layer is
     /// not modified if there is only one.
     pub fn split_active(&mut self, gap: u32) -> usize {
         let src = self.active_layer().clone();
-        let groups = group_pixels(src.image(), gap);
+        let (w, h) = src.size();
+        let groups = group_shown(src.shown(), w as usize, h as usize, gap);
         if groups.boxes.len() <= 1 {
             return groups.boxes.len();
         }
@@ -2394,7 +2558,8 @@ impl Document {
     ) -> Option<RgbaImage> {
         let layer = self.target_layer()?;
         let layer = &*layer;
-        let mut out = layer.image().clone();
+        // A cover's image is made for this only, not kept.
+        let mut out = layer.flat_image().into_owned();
         let Some(selection) = within else {
             op(&mut out);
             return Some(out);
@@ -2404,8 +2569,7 @@ impl Document {
         if x0 >= x1 || y0 >= y1 {
             return None;
         }
-        let mut part =
-            image::imageops::crop_imm(layer.image(), x0, y0, x1 - x0, y1 - y0).to_image();
+        let mut part = image::imageops::crop_imm(&out, x0, y0, x1 - x0, y1 - y0).to_image();
         op(&mut part);
         let (row, part_row) = (out.width() as usize * 4, (x1 - x0) as usize * 4);
         let rows = &mut out.as_mut()[y0 as usize * row..y1 as usize * row];
@@ -2462,13 +2626,14 @@ impl Document {
     /// no longer fits them.
     pub fn put_processed_active(&mut self, name: String, image: RgbaImage) -> bool {
         self.with_target(|doc| {
-            if doc.active_layer().image().dimensions() != image.dimensions() {
+            if doc.active_layer().size() != image.dimensions() {
                 return false;
             }
             doc.checkpoint(name);
             let kept = doc.alpha_to_keep();
             doc.active_layer_mut().replace_pixels(image);
             doc.keep_alpha_of(kept.as_ref(), None);
+            doc.fit_active();
             true
         })
         .unwrap_or(false)
@@ -2490,6 +2655,7 @@ impl Document {
             let kept = doc.alpha_to_keep();
             doc.active_layer_mut().replace_pixels(image);
             doc.keep_alpha_of(kept.as_ref(), None);
+            doc.fit_active();
             true
         })
         .unwrap_or(false)
@@ -2764,7 +2930,17 @@ impl Document {
         }
         self.checkpoint(t!("menu-edit-clear"));
         edit_pixels(self.active_layer_mut(), &clip, clear);
+        self.fit_active();
         true
+    }
+
+    /// After a change that may leave the active layer with empty margins
+    /// (Clear, Cut, a filter): its frame keeps to what it holds (see
+    /// [`Self::fit_to_content`]). A targeted mask keeps its own.
+    fn fit_active(&mut self) {
+        if self.swapped.is_none() && !self.mask_targeted() {
+            self.fit_to_content(self.active);
+        }
     }
 
     /// "Remove Background": `mask` (same size as the active layer's image)

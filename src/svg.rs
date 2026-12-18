@@ -33,8 +33,9 @@ pub const EXTENSIONS: &[&str] = &["svg", "svgz"];
 /// SVG's default: one pixel per SVG pixel.
 pub const DEFAULT_RESOLUTION: f64 = crate::pdf::POINTS;
 
-/// Largest file read, and largest SVG once a .svgz is inflated.
-const MAX_BYTES: u64 = 256 << 20;
+/// Largest file read, and largest SVG once a .svgz is inflated (the
+/// reading's budget bounds the memory: [`TREE_RATIO`] per byte).
+pub(crate) const MAX_BYTES: u64 = 1 << 30;
 
 /// Most XML nodes, and most elements once `<use>` copies and markers are
 /// made.
@@ -107,7 +108,7 @@ impl Source {
     pub(crate) fn read(path: &Path, budget: &mut Budget) -> Result<Self, FileError> {
         let size = std::fs::metadata(path)?.len();
         if size > MAX_BYTES {
-            return Err(FileError::Damaged);
+            return Err(FileError::FileTooLarge(MAX_BYTES));
         }
         budget.take_bytes(size.saturating_mul(TREE_RATIO))?;
         let data = std::fs::read(path)?;
@@ -120,7 +121,7 @@ impl Source {
     pub(crate) fn read_placed(path: &Path, budget: &mut Budget) -> Result<Self, FileError> {
         let size = std::fs::metadata(path)?.len();
         if size > MAX_BYTES {
-            return Err(FileError::Damaged);
+            return Err(FileError::FileTooLarge(MAX_BYTES));
         }
         budget.take_bytes(size.saturating_mul(TREE_RATIO))?;
         let data = std::fs::read(path)?;
@@ -292,7 +293,7 @@ fn parse(
         data
     };
     if data.len() as u64 > MAX_BYTES {
-        return Err(FileError::Damaged);
+        return Err(FileError::FileTooLarge(MAX_BYTES));
     }
     let text = std::str::from_utf8(data).map_err(|_| FileError::Damaged)?;
     let dir = dir.map(Path::to_path_buf);
@@ -374,7 +375,7 @@ fn inflate(data: &[u8], budget: &mut Budget) -> Result<Vec<u8>, FileError> {
         .read_to_end(&mut out)
         .map_err(|_| FileError::Damaged)?;
     if out.len() as u64 > MAX_BYTES {
-        return Err(FileError::Damaged);
+        return Err(FileError::FileTooLarge(MAX_BYTES));
     }
     budget.take_bytes((out.len() as u64).saturating_mul(TREE_RATIO))?;
     Ok(out)

@@ -39,6 +39,11 @@ impl ImageTrace {
     pub(super) fn busy(&self) -> bool {
         self.window.is_some() || self.applying.is_some()
     }
+
+    /// Its layers being made (the window's close waits for them).
+    pub(super) fn applying(&self) -> bool {
+        self.applying.is_some()
+    }
 }
 
 /// What a tracing is for.
@@ -216,7 +221,10 @@ fn work(source: &RgbaImage, order: Order, traced: impl Fn(&Arc<Traced>)) -> Opti
     let t = match order.traced {
         Some(t) => t,
         None => {
-            let t = Arc::new(image_trace::trace_image(source, &order.settings, job)?);
+            // On the background pool: the frame never waits for its tasks.
+            let settings = &order.settings;
+            let t = super::jobs::pool().install(|| image_trace::trace_image(source, settings, job));
+            let t = Arc::new(t?);
             traced(&t);
             t
         }
@@ -703,7 +711,7 @@ impl AtelierApp {
             Some(Err(())) => {
                 self.image_trace.applying = None;
                 self.end_layer_preview();
-                self.status_cannot(t!("trc-failed"));
+                self.task_failed(&t!("trc-title"));
             }
             None => {
                 let Some(p) = &a.pending else {
@@ -711,7 +719,7 @@ impl AtelierApp {
                     return;
                 };
                 let (fraction, started) = (p.job.fraction(), p.started);
-                // The command, as for the other jobs (not the layer).
+                // The command, as the other jobs say theirs.
                 let name = t!("trc-title");
                 if filters_ui::cancellable_indicator(
                     ctx,

@@ -399,3 +399,24 @@ fn capture_image_trace() {
     let out = std::env::var("ATELIER_CAPTURE").unwrap_or_else(|_| "trace.png".into());
     h.render().expect("a renderer").save(out).expect("written");
 }
+
+/// Trace being applied: the window's close waits for its layers, and its
+/// Cancel names the command, as the other jobs do (not the layer).
+#[test]
+fn trace_applying_holds_the_close_and_says_its_command() {
+    let mut h = app(noisy(2000, 1500), false);
+    h.state_mut().run(Action::ImageTrace);
+    h.run_steps(1);
+    h.state_mut().image_trace.window.as_mut().unwrap().preview = false;
+    h.run_steps(2);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(1);
+    assert!(h.state().image_trace.applying(), "{}", h.state().status);
+    assert!(h.state().work_under_way(), "the close waits for the layers");
+    h.key_press(egui::Key::Escape);
+    h.run_steps(1);
+    assert!(!h.state().image_trace.busy());
+    let name = t!("trc-title");
+    assert_eq!(h.state().status, t!("retouch-status-cancelled", name = name.as_str()));
+    assert_eq!(doc(&h).layers.len(), 1);
+}

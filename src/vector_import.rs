@@ -5,9 +5,9 @@
 //! tiles at once as the memory allows (each tile's cost estimated by the
 //! format), put together as they come, cancellable between tiles.
 
-use std::cell::Cell;
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
-use std::sync::{Mutex, OnceLock};
+use std::cell::{Cell, RefCell};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 
 use image::RgbaImage;
 
@@ -69,6 +69,90 @@ pub fn spawn(f: impl FnOnce() + Send + 'static) {
             BIG.set(true);
             f();
         });
+}
+
+/// A job reading or rendering a file off the UI thread: its cancel, and
+/// the bytes its budgets took.
+struct JobState {
+    cancel: Arc<AtomicBool>,
+    taken: AtomicU64,
+    /// Who started it (see [`group`]).
+    group: u64,
+}
+
+/// The jobs going on (a cancelled one may still be finishing its step).
+static JOBS: Mutex<Vec<Weak<JobState>>> = Mutex::new(Vec::new());
+
+thread_local! {
+    /// The job this thread runs.
+    static JOB: RefCell<Option<Arc<JobState>>> = const { RefCell::new(None) };
+}
+
+/// Runs `f` as a job `cancel` stops: the budgets it takes are refused
+/// once it is set, the drawings it renders stop between tiles, and what
+/// it takes counts against the others' budgets while it runs.
+/// `group`: [`group`] where it was started.
+pub fn as_job<T>(cancel: Arc<AtomicBool>, group: u64, f: impl FnOnce() -> T) -> T {
+    let state = Arc::new(JobState {
+        cancel,
+        taken: AtomicU64::new(0),
+        group,
+    });
+    if let Ok(mut jobs) = JOBS.lock() {
+        jobs.retain(|j| j.strong_count() > 0);
+        jobs.push(Arc::downgrade(&state));
+    }
+    let outer = JOB.replace(Some(state));
+    let out = f();
+    JOB.set(outer);
+    out
+}
+
+/// The cancel of the job this thread runs.
+pub fn job_cancel() -> Option<Arc<AtomicBool>> {
+    JOB.with_borrow(|j| j.as_ref().map(|j| Arc::clone(&j.cancel)))
+}
+
+/// The job this thread runs is cancelled.
+pub fn job_cancelled() -> bool {
+    JOB.with_borrow(|j| j.as_ref().is_some_and(|j| j.cancel.load(Ordering::Relaxed)))
+}
+
+/// `bytes` taken by the job this thread runs.
+pub fn job_took(bytes: u64) {
+    JOB.with_borrow(|j| {
+        if let Some(j) = j {
+            j.taken.fetch_add(bytes, Ordering::Relaxed);
+        }
+    });
+}
+
+/// Whose jobs share their memory: the application's (tests: each test's
+/// own, run side by side).
+pub fn group() -> u64 {
+    #[cfg(test)]
+    {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        std::thread::current().id().hash(&mut h);
+        h.finish()
+    }
+    #[cfg(not(test))]
+    0
+}
+
+/// What the other jobs going on took (out of the same free memory).
+pub fn taken_by_others() -> u64 {
+    let (mine, group) = JOB.with_borrow(|j| match j {
+        Some(j) => (Some(Arc::as_ptr(j)), j.group),
+        None => (None, group()),
+    });
+    let Ok(jobs) = JOBS.lock() else { return 0 };
+    jobs.iter()
+        .filter_map(Weak::upgrade)
+        .filter(|j| Some(Arc::as_ptr(j)) != mine && j.group == group)
+        .map(|j| j.taken.load(Ordering::Relaxed))
+        .sum()
 }
 
 /// Threads rendering tiles: the cores, at most [`MAX_THREADS`].
@@ -189,7 +273,12 @@ pub fn render_tiles(
         return Err(Halt::Failed);
     }
     let tiles = tiling.tiles((w, h));
-    let stopped = || cancel.is_some_and(|c| c.load(Ordering::Relaxed));
+    // The job's cancel too (a file read and rendered for Open or Place).
+    let job = job_cancel();
+    let stopped = || {
+        cancel.is_some_and(|c| c.load(Ordering::Relaxed))
+            || job.as_ref().is_some_and(|c| c.load(Ordering::Relaxed))
+    };
     if let [(x, y, tw, th)] = tiles[..] {
         let image = big_stack(|| tile(x, y, tw, th)).flatten();
         return match (stopped(), image) {
