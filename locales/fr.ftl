@@ -3987,3 +3987,5 @@ menu-layer-new-submenu = Nouveau
 dock-more-tabs = Autres panneaux
 # Window menu (Shift+Tab): hides the panels, docked and floating, but not the tool bar and options bar.
 dock-menu-hide-side = Masquer les panneaux sauf les outils
+
+recovery-status-cancelled = Récupération annulée : les documents seront proposés de nouveau au prochain démarrage.

@@ -3982,3 +3982,5 @@ menu-layer-new-submenu = New
 dock-more-tabs = More Panels
 # Window menu (Shift+Tab): hides the panels, docked and floating, but not the tool bar and options bar.
 dock-menu-hide-side = Hide Panels but the Tools
+
+recovery-status-cancelled = Recovery cancelled: the documents will be offered again at the next start.
