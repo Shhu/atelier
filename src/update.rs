@@ -32,6 +32,10 @@ const RESPONSE_TIMEOUT: Duration = Duration::from_secs(30);
 /// new request from where it stopped: a connection that stalls is noticed
 /// (ureq has no timeout between two reads).
 const WINDOW: Duration = Duration::from_secs(20);
+
+/// Slowest download (bytes per second) a server without ranges is
+/// waited for.
+const MIN_SPEED: u64 = 16 << 10;
 const MAX_REDIRECTS: usize = 5;
 /// No release of Atelier comes near it.
 pub const MAX_SIZE: u64 = 500 << 20;
@@ -169,7 +173,11 @@ pub fn parse_releases(json: &[u8]) -> Result<Vec<Release>, Message> {
             Some(Release {
                 version: Version::parse(&r.tag_name)?,
                 notes: r.body.unwrap_or_default().replace("\r\n", "\n"),
-                page: r.html_url,
+                // Opened in the browser: only GitHub's, else the list.
+                page: match trusted(&r.html_url) {
+                    true => r.html_url,
+                    false => RELEASES_PAGE.into(),
+                },
                 assets: r
                     .assets
                     .into_iter()
@@ -410,7 +418,10 @@ fn fetch_to(
     let mut out = std::fs::File::create(&partial.0).map_err(|e| write_error(e, dir))?;
     progress.total.store(size, Ordering::Relaxed);
     progress.downloading.store(true, Ordering::Relaxed);
-    let (windowed, whole) = (agent(Some(window)), agent(None));
+    // The whole file at a crawl (a server without ranges) still ends: a
+    // stalled one fails instead of blocking for ever.
+    let crawl = Duration::from_secs(60 + size / MIN_SPEED);
+    let (windowed, whole) = (agent(Some(window)), agent(Some(crawl)));
     let mut hasher = Sha256::new();
     let mut buffer = vec![0u8; 1 << 16];
     let mut total = 0u64;
@@ -427,11 +438,13 @@ fn fetch_to(
                 .and_then(|v| v.to_str().ok())
                 .is_some_and(|v| v.starts_with(&format!("bytes {start}-")));
         if start > 0 && !resumed {
-            // From the start again, in one request.
+            // From the start again, in one request without the window (not
+            // this answer's, which has it).
             ranges = false;
             total = 0;
             hasher = Sha256::new();
             out = std::fs::File::create(&partial.0).map_err(|e| write_error(e, dir))?;
+            continue;
         }
         let start = total;
         let mut reader = response.into_body().into_reader();
@@ -920,6 +933,12 @@ mod tests {
         assert_eq!(exe.size, 61_234_688);
         assert!(exe.digest.as_deref().unwrap().starts_with("sha256:"));
         assert!(parse_releases(b"{\"message\": \"Not Found\"}").is_err());
+        // A page elsewhere is never opened: the releases' list instead.
+        let elsewhere = String::from_utf8(SAMPLE.to_vec())
+            .unwrap()
+            .replace("https://github.com/Shhu/atelier/releases/tag/v0.6.0", "file:///etc/passwd");
+        let r = &parse_releases(elsewhere.as_bytes()).unwrap()[1];
+        assert_eq!(r.page, RELEASES_PAGE);
         assert!(parse_releases(b"[").is_err());
     }
 
@@ -1103,6 +1122,49 @@ mod tests {
         let result = fetch_to(&url, data.len() as u64, &wrong, &dest, &cancelled, WINDOW, any);
         assert_eq!(result, Err(Failure::Cancelled));
         assert_eq!(parts(&dir), 0);
+    }
+
+    /// A server without ranges whose answer lasts longer than the
+    /// window: the file is read again in one request without it.
+    #[test]
+    fn a_server_without_ranges_is_read_in_one_request() {
+        let data: Vec<u8> = (0..300_000).map(|i| (i * 7 % 251) as u8).collect();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let body = data.clone();
+        std::thread::spawn(move || {
+            for (n, stream) in listener.incoming().enumerate() {
+                let body = body.clone();
+                std::thread::spawn(move || {
+                    let mut s = stream.unwrap();
+                    let mut request = Vec::new();
+                    let mut byte = [0u8];
+                    while !request.ends_with(b"\r\n\r\n") && s.read(&mut byte).is_ok_and(|k| k == 1) {
+                        request.push(byte[0]);
+                    }
+                    let len = body.len();
+                    let _ = write!(s, "HTTP/1.1 200 OK\r\nContent-Length: {len}\r\nConnection: close\r\n\r\n");
+                    // The first answer cut, then the whole file, slowly.
+                    if n == 0 {
+                        let _ = s.write_all(&body[..70_000]);
+                        return;
+                    }
+                    for chunk in body.chunks(60_000) {
+                        let _ = s.write_all(chunk);
+                        let _ = s.flush();
+                        std::thread::sleep(Duration::from_millis(400));
+                    }
+                });
+            }
+        });
+        let dir = crate::testing::test_dir("update-no-ranges");
+        let dest = dir.join("atelier.exe.new");
+        let progress = Progress::default();
+        let url = format!("http://127.0.0.1:{port}/f");
+        let window = Duration::from_secs(1);
+        let any = |_: &str| true;
+        fetch_to(&url, data.len() as u64, &sha256(&data), &dest, &progress, window, any).unwrap();
+        assert_eq!(std::fs::read(&dest).unwrap(), data);
     }
 
     /// The running .exe is renamed "….old" and the new one takes its

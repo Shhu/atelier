@@ -68,7 +68,7 @@ mod smart;
 mod vectors;
 mod text_path;
 
-pub(super) use smart::remote;
+pub(crate) use smart::remote;
 
 /// File extension of Atelier documents.
 pub const EXTENSION: &str = "atelier";

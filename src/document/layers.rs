@@ -16,6 +16,11 @@ use crate::compose::{self, BlendMode, FullSize, Options};
 use crate::i18n::t;
 use crate::pixel_ops::Adjustment;
 
+/// Deepest nesting of groups: the composite and the panels go down the
+/// levels recursively, and a crafted file could nest thousands (layered
+/// editors stop at ten).
+pub const MAX_GROUP_DEPTH: u32 = 64;
+
 impl Document {
     /// Layers moving with layer `i`: itself, and its own if it is a group.
     pub fn block(&self, i: usize) -> Range<usize> {
@@ -241,11 +246,13 @@ impl Document {
         false
     }
 
-    /// Keeps the nesting coherent (see the module's documentation).
+    /// Keeps the nesting coherent (see the module's documentation), and
+    /// within [`MAX_GROUP_DEPTH`] levels: deeper layers (from a file) are
+    /// kept in the deepest group.
     pub(super) fn fix_depths(&mut self) {
         let mut max = 0;
         for l in self.layers.iter_mut().rev() {
-            l.depth = l.depth.min(max);
+            l.depth = l.depth.min(max).min(MAX_GROUP_DEPTH);
             max = l.depth + u32::from(l.is_group());
         }
     }
@@ -1197,5 +1204,35 @@ mod lock_tests {
         d.active_layer_mut().locks.position = true;
         assert!(!d.align(&[1], crate::document::AlignOp::Left, None));
         assert_eq!(d.layers[1].offset, (3, 3));
+    }
+
+    /// A layer in thousands of nested groups (from a file) is read in
+    /// [`MAX_GROUP_DEPTH`] of them: drawn on any thread, quickly.
+    #[test]
+    fn deep_nesting_is_capped_at_read() {
+        let dir = crate::testing::test_dir("nested-groups");
+        for (levels, name) in [(2000, "nested.atelier"), (3000, "nested.psd")] {
+            let mut doc = Document::new(RgbaImage::from_pixel(4, 4, Rgba([255; 4])), None);
+            doc.add_layer("A".into(), RgbaImage::from_pixel(1, 1, Rgba([255, 0, 0, 255])), (0, 0));
+            for depth in (0..levels).rev() {
+                let mut group = doc.empty_layer(format!("G{depth}"), LayerKind::Group { expanded: true });
+                (group.depth, group.blend) = (depth, BlendMode::PassThrough);
+                doc.layers.push(group);
+            }
+            doc.layers[1].depth = levels;
+            // Hidden: quick to write (the writer draws it, with room).
+            doc.layers.last_mut().unwrap().visible = false;
+            let path = dir.join(name);
+            crate::vector_import::big_stack(|| doc.save(&path).unwrap()).unwrap();
+            crate::vector_import::on_app_stacks(|| {
+                let started = std::time::Instant::now();
+                let mut doc = Document::open(&path).unwrap().doc;
+                let deepest = doc.layers.iter().map(|l| l.depth).max();
+                assert_eq!(deepest, Some(MAX_GROUP_DEPTH), "{name}");
+                doc.layers.last_mut().unwrap().visible = true;
+                assert_eq!(doc.flatten().get_pixel(0, 0), &Rgba([255, 0, 0, 255]), "{name}");
+                assert!(started.elapsed().as_secs() < 30, "{name}: {:?}", started.elapsed());
+            });
+        }
     }
 }

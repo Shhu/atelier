@@ -64,6 +64,7 @@ mod patterns_ui;
 mod pdf_import;
 mod svg_export;
 mod svg_import;
+mod vector_import;
 #[cfg(test)]
 mod paint_tests;
 #[cfg(test)]
@@ -1144,6 +1145,8 @@ pub struct AtelierApp {
     psd_ask: Option<files::PsdAsk>,
     /// A file needing more memory than is free: "Open anyway?".
     open_anyway: Option<files::OpenAnyway>,
+    /// A document being read off the UI thread (past a moment).
+    opening: Option<files::Opening>,
     /// "Discard hidden layers?" before Flatten Image.
     flatten_confirm: bool,
     /// Command palette (Ctrl+K).
@@ -1786,6 +1789,7 @@ impl AtelierApp {
             confirm: None,
             psd_ask: None,
             open_anyway: None,
+            opening: None,
             flatten_confirm: false,
             palette: Default::default(),
             recent: crate::recent::Recent::load(),
@@ -3207,6 +3211,7 @@ impl AtelierApp {
             || self.transform_busy()
             || self.confirm.is_some()
             || self.open_anyway.is_some()
+            || self.opening.is_some()
             || self.recovery.asking()
             || self.psd_ask.is_some()
             || self.flatten_confirm
@@ -4714,6 +4719,7 @@ impl AtelierApp {
         self.recovery_window(&ctx);
         self.psd_ask_window(&ctx);
         self.open_anyway_window(&ctx);
+        self.opening_window(&ctx);
         self.flatten_confirm_window(&ctx);
         self.rasterize_confirm_window(&ctx);
         self.crop_confirm_window(&ctx);

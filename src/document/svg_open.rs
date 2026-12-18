@@ -2,10 +2,11 @@
 //! vectors as a one-layer document on transparency, at the size and
 //! resolution asked.
 
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32};
 
 use super::*;
 use crate::svg::{DEFAULT_RESOLUTION, Source};
+use crate::vector_import::Halt;
 
 /// What Rasterize SVG opens: the drawing at a size.
 #[derive(Clone, Debug, PartialEq)]
@@ -18,11 +19,13 @@ pub struct SvgImport {
 
 impl SvgImport {
     /// What a file opens with when nothing is asked (Batch): its size in
-    /// pixels, at 72 pixels per inch.
+    /// pixels, at 72 pixels per inch (less for a drawing too large for
+    /// it).
     pub fn default_for(source: &Source) -> Self {
+        let ppi = crate::vector_import::fitting_ppi(DEFAULT_RESOLUTION, source.size());
         Self {
-            size: source.pixels_at(DEFAULT_RESOLUTION),
-            ppi: DEFAULT_RESOLUTION,
+            size: source.pixels_at(ppi),
+            ppi,
             anti_aliased: true,
         }
     }
@@ -44,12 +47,10 @@ impl Document {
         file_io::check_size(w, h)?;
         // The image, and the tiles it is put together from.
         budget.take(w, h, 8)?;
-        let rendered = source.render((w, h), import.anti_aliased, cancel, progress);
-        let Some(image) = rendered else {
-            return match cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
-                true => Ok(None),
-                false => Err(FileError::Damaged),
-            };
+        let image = match source.render_checked((w, h), import.anti_aliased, cancel, progress) {
+            Ok(image) => image,
+            Err(Halt::Cancelled) => return Ok(None),
+            Err(e) => return Err(e.file_error()),
         };
         let mut doc = Self::new(image, Some(path.to_path_buf()));
         let ppi = import.ppi.clamp(1.0, f64::from(MAX_RESOLUTION));

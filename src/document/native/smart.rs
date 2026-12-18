@@ -283,7 +283,7 @@ fn from_portable(relative: &str) -> PathBuf {
 /// written on any system. On Windows only drive-letter and relative paths
 /// are local: a rooted path without a drive, a device or any other prefix
 /// may reach a network host.
-pub(in crate::document) fn remote(path: &Path) -> bool {
+pub(crate) fn remote(path: &Path) -> bool {
     let text = path.to_string_lossy();
     // `\\?\C:\` and `\\.\C:\`: a local drive, written the long way.
     let drive = |rest: &str| {

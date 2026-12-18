@@ -21,6 +21,26 @@ use super::{
 use crate::document::MAX_DIMENSION;
 use crate::pixel_ops::{over, threads};
 
+/// Inter, the font Atelier ships: the interface's, SVG text's last resort
+/// (one copy in the program).
+pub static INTER: &[u8] = include_bytes!("../../assets/fonts/Inter-Variable.ttf");
+
+/// The system's fonts, looked for once: the type layers' font database
+/// starts from them, SVG text uses them.
+pub fn system_fonts() -> &'static fontdb::Database {
+    static FONTS: std::sync::OnceLock<fontdb::Database> = std::sync::OnceLock::new();
+    FONTS.get_or_init(|| {
+        let mut db = fontdb::Database::new();
+        db.load_system_fonts();
+        db
+    })
+}
+
+/// Inter, as a font database takes it (not copied).
+pub fn inter_source() -> fontdb::Source {
+    fontdb::Source::Binary(Arc::new(INTER))
+}
+
 /// A style of a font family (Regular, Bold Italic, Condensed…).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Face {
@@ -220,13 +240,16 @@ impl LayoutKey {
 
 impl TextEngine {
     pub fn new() -> Self {
-        #[cfg_attr(not(test), allow(unused_mut))]
-        let mut fonts = FontSystem::new();
+        // The system's fonts, with cosmic-text's default families.
+        let mut db = system_fonts().clone();
+        db.set_monospace_family("Noto Sans Mono");
+        db.set_sans_serif_family("Open Sans");
+        db.set_serif_family("DejaVu Serif");
         // Tests run against a font every machine has, fonts installed or not.
         #[cfg(test)]
-        fonts
-            .db_mut()
-            .load_font_data(include_bytes!("../../assets/fonts/Inter-Variable.ttf").to_vec());
+        db.load_font_source(inter_source());
+        let locale = sys_locale::get_locale().unwrap_or_else(|| "en-US".into());
+        let fonts = FontSystem::new_with_locale_and_db(locale, db);
         let mut families: Vec<String> = fonts
             .db()
             .faces()

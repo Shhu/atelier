@@ -1,6 +1,7 @@
-//! The fonts of the text in SVG files: chosen among those the type
-//! layers use (cosmic-text's font database, not a second one), as
-//! `usvg`'s own font database resolver does (Apache-2.0 OR MIT).
+//! The fonts of the text in SVG files: chosen among the system's (looked
+//! for once, for the type layers as well) and Inter (the copy the
+//! program holds), as `usvg`'s own font database resolver does
+//! (Apache-2.0 OR MIT).
 
 use std::sync::Arc;
 
@@ -25,9 +26,13 @@ struct State {
 fn state() -> &'static State {
     static STATE: std::sync::OnceLock<State> = std::sync::OnceLock::new();
     STATE.get_or_init(|| {
-        let db = Arc::clone(super::font_database());
+        let mut db = crate::text::system_fonts().clone();
+        db.load_font_source(crate::text::inter_source());
         let ids = db.faces().map(|f| f.id).collect();
-        State { db, ids }
+        State {
+            db: Arc::new(db),
+            ids,
+        }
     })
 }
 
@@ -119,4 +124,26 @@ fn has_char(db: &Database, id: ID, c: char) -> bool {
     })
     .flatten()
     .is_some()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The system's fonts are looked for once, for the type layers and
+    /// SVG text alike, and Inter is the program's one copy.
+    #[test]
+    fn fonts_are_shared() {
+        let state = state();
+        let system = crate::text::system_fonts();
+        assert!(state.db.len() > system.len());
+        let inter: Vec<_> = (state.db.faces())
+            .filter_map(|f| match &f.source {
+                fontdb::Source::Binary(data) => Some((**data).as_ref().as_ptr()),
+                _ => None,
+            })
+            .collect();
+        assert!(!inter.is_empty());
+        assert!(inter.iter().all(|&p| p == crate::text::INTER.as_ptr()));
+    }
 }

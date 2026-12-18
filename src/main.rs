@@ -41,6 +41,7 @@ mod text;
 mod ui_kit;
 mod update;
 mod vector;
+mod vector_import;
 mod xform;
 
 use std::path::PathBuf;

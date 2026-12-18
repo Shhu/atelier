@@ -1,18 +1,18 @@
 //! File › Open of a PDF or an Illustrator file: the Import PDF window (the
 //! page, the box it is cropped to, the size and resolution, the
 //! background, anti-aliasing). The file is read and the page rendered off
-//! the UI thread, the rendering can be cancelled, and a page larger than
-//! the free memory asks first, like any file.
+//! the UI thread (see [`vector_import`]), both can be cancelled, and a
+//! page larger than the free memory asks first, like any file.
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc;
 
 use image::RgbaImage;
 
 use super::dialogs::{DialogSpec, block, floating_dialog, gap_between_blocks};
+use super::vector_import::{Reading, Rendering};
 use super::*;
-use crate::document::{FileError, MAX_RESOLUTION, MemoryUse, PdfImport};
+use crate::document::{MAX_RESOLUTION, MemoryUse, PdfImport};
 use crate::pdf::{Area, CropTo, Look, POINTS, PdfFile, Source};
 
 /// Side of the page's preview in the window.
@@ -22,9 +22,9 @@ const PREVIEW: f32 = 200.0;
 /// being rendered.
 #[derive(Default)]
 pub(super) struct PdfImports {
-    loading: Option<Loading>,
+    loading: Option<Reading<PdfFile>>,
     window: Option<Box<ImportWindow>>,
-    rendering: Option<Rendering>,
+    rendering: Option<Rendering<(Arc<PdfFile>, PdfImport)>>,
 }
 
 impl PdfImports {
@@ -38,23 +38,6 @@ impl PdfImports {
     pub(super) fn working(&self) -> bool {
         self.rendering.is_some()
     }
-}
-
-struct Loading {
-    path: PathBuf,
-    memory: MemoryUse,
-    started: f64,
-    rx: mpsc::Receiver<Result<PdfFile, FileError>>,
-}
-
-struct Rendering {
-    path: PathBuf,
-    file: Arc<PdfFile>,
-    import: PdfImport,
-    started: f64,
-    progress: Arc<AtomicU32>,
-    cancel: Arc<AtomicBool>,
-    rx: mpsc::Receiver<Result<Option<Document>, FileError>>,
 }
 
 /// A page's preview and bounding box, made on another thread.
@@ -181,7 +164,7 @@ impl ImportWindow {
         let (file, page) = (Arc::clone(&self.file), self.page);
         let side = PREVIEW * ctx.pixels_per_point();
         let ctx = ctx.clone();
-        std::thread::spawn(move || {
+        crate::vector_import::spawn(move || {
             let _job = crate::diag::job("Import PDF: preview");
             let done = preview(&file, page, side);
             let _ = tx.send(done);
@@ -341,45 +324,41 @@ impl AtelierApp {
     /// Opens a PDF or Illustrator file: read on another thread within
     /// `memory`, then the Import PDF window.
     pub(super) fn open_pdf(&mut self, path: &Path, memory: MemoryUse) {
-        let (tx, rx) = mpsc::channel();
-        let ctx = self.ctx.clone();
-        let file = path.to_path_buf();
-        // What is free now, told here (the reading thread takes it).
-        let mut budget = memory.budget();
-        std::thread::spawn(move || {
-            let _job = crate::diag::job("Import PDF: read");
-            let read = PdfFile::read(&file, &mut budget);
-            let _ = tx.send(read);
-            ctx.request_repaint();
-        });
-        self.pdf_import.loading = Some(Loading {
-            path: path.to_path_buf(),
-            memory,
-            started: self.ctx.input(|i| i.time),
-            rx,
-        });
+        let reading = vector_import::read(&self.ctx, path, memory, PdfFile::read);
+        self.pdf_import.loading = Some(reading);
     }
 
     /// The file being read, the window, the page being rendered.
     pub(super) fn pdf_import_window(&mut self, ctx: &egui::Context) {
-        self.poll_pdf_loading();
-        self.poll_pdf_rendering();
-        if let Some(l) = &self.pdf_import.loading {
-            filters_ui::busy_indicator(ctx, &files::file_name(&l.path), l.started);
-            return;
-        }
-        if let Some(r) = &self.pdf_import.rendering {
-            let fraction = r.progress.load(Ordering::Relaxed) as f32 / 1000.0;
-            let name = files::file_name(&r.path);
-            if filters_ui::cancellable_indicator(
-                ctx,
-                "pdf_import_busy",
-                &name,
-                r.started,
-                Some(fraction),
-            ) {
-                self.cancel_pdf_rendering();
+        if let Some((path, memory, read)) =
+            self.poll_reading(ctx, "pdf_import_busy", |a| &mut a.pdf_import.loading)
+        {
+            match read {
+                Ok(file) => {
+                    let window = ImportWindow::new(path, Arc::new(file), memory);
+                    self.pdf_import.window = Some(Box::new(window));
+                }
+                Err(e) => self.vector_opened(path, Err(e), |app, path, free| {
+                    app.open_anyway = Some(files::OpenAnyway {
+                        path,
+                        free,
+                        pdf: None,
+                    });
+                }),
             }
+        }
+        if let Some((path, asked, doc)) =
+            self.poll_rendering(ctx, "pdf_import_busy", |a| &mut a.pdf_import.rendering)
+        {
+            self.vector_opened(path, doc, |app, path, free| {
+                app.open_anyway = Some(files::OpenAnyway {
+                    path,
+                    free,
+                    pdf: Some(asked),
+                });
+            });
+        }
+        if self.pdf_import.loading.is_some() || self.pdf_import.rendering.is_some() {
             return;
         }
         let Some(mut window) = self.pdf_import.window.take() else {
@@ -413,114 +392,13 @@ impl AtelierApp {
         import: PdfImport,
         memory: MemoryUse,
     ) {
-        let progress = Arc::new(AtomicU32::new(0));
-        let cancel = Arc::new(AtomicBool::new(false));
-        let (tx, rx) = mpsc::channel();
-        let ctx = self.ctx.clone();
-        let (done, flag) = (Arc::clone(&progress), Arc::clone(&cancel));
         let (f, p, i) = (Arc::clone(&file), path.clone(), import.clone());
-        let mut budget = memory.budget();
-        std::thread::spawn(move || {
-            let _job = crate::diag::job("Import PDF: render");
-            let doc = Document::from_pdf(&f, &p, &i, &mut budget, Some(&flag), Some(&done));
-            let _ = tx.send(doc);
-            ctx.request_repaint();
-        });
-        self.pdf_import.rendering = Some(Rendering {
-            path,
-            file,
-            import,
-            started: self.ctx.input(|i| i.time),
-            progress,
-            cancel,
-            rx,
-        });
-    }
-
-    /// The file is read: the window opens (a file that could not be read
-    /// says why).
-    fn poll_pdf_loading(&mut self) {
-        let Some(loading) = &self.pdf_import.loading else {
-            return;
-        };
-        let result = match loading.rx.try_recv() {
-            Ok(result) => result,
-            Err(mpsc::TryRecvError::Empty) => return,
-            Err(mpsc::TryRecvError::Disconnected) => Err(FileError::Damaged),
-        };
-        let Some(Loading { path, memory, .. }) = self.pdf_import.loading.take() else {
-            return;
-        };
-        match result {
-            Ok(file) => {
-                let window = ImportWindow::new(path, Arc::new(file), memory);
-                self.pdf_import.window = Some(Box::new(window));
+        let rendering = vector_import::render(&self.ctx, path, (file, import), memory, {
+            move |budget, cancel, progress| {
+                Document::from_pdf(&f, &p, &i, budget, Some(cancel), Some(progress))
             }
-            Err(e) => self.pdf_failed(path, None, e),
-        }
-    }
-
-    /// The page is rendered: a new document.
-    fn poll_pdf_rendering(&mut self) {
-        let Some(rendering) = &self.pdf_import.rendering else {
-            return;
-        };
-        let result = match rendering.rx.try_recv() {
-            Ok(result) => result,
-            Err(mpsc::TryRecvError::Empty) => return,
-            Err(mpsc::TryRecvError::Disconnected) => Err(FileError::Damaged),
-        };
-        let Some(r) = self.pdf_import.rendering.take() else {
-            return;
-        };
-        match result {
-            Ok(Some(doc)) => {
-                let shown = r.path.display().to_string();
-                self.status.set(t!("status-opened", path = shown));
-                if !self.automate.running() {
-                    self.recent.add(&r.path);
-                }
-                self.add_tab(doc);
-            }
-            // Cancelled: said then.
-            Ok(None) => {}
-            Err(e) => self.pdf_failed(r.path, Some((r.file, r.import)), e),
-        }
-    }
-
-    /// A file that could not be read or rendered: why; past the free
-    /// memory, asked whether to go on anyway.
-    fn pdf_failed(
-        &mut self,
-        path: PathBuf,
-        asked: Option<(Arc<PdfFile>, PdfImport)>,
-        e: FileError,
-    ) {
-        if let FileError::LowMemory(free) = e {
-            self.open_anyway = Some(files::OpenAnyway {
-                path,
-                free,
-                pdf: asked,
-            });
-            return;
-        }
-        let name = files::file_name(&path);
-        self.report_error(tm!(
-            "status-open-failed",
-            path = name,
-            error = crate::i18n::Message::of(|| e.to_string())
-        ));
-    }
-
-    /// Cancel of the rendering: nothing opens.
-    fn cancel_pdf_rendering(&mut self) {
-        let Some(r) = self.pdf_import.rendering.take() else {
-            return;
-        };
-        r.cancel.store(true, Ordering::Relaxed);
-        let name = files::file_name(&r.path);
-        self.status
-            .set(t!("retouch-status-cancelled", name = name.as_str()));
+        });
+        self.pdf_import.rendering = Some(rendering);
     }
 }
 

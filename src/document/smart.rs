@@ -1311,8 +1311,21 @@ impl Document {
     /// Atelier or Photoshop document) as a new smart object above the
     /// active layer, centered, reduced to fit the canvas if larger.
     /// Returns whether only the first frame of an animation was taken.
+    #[cfg(test)]
     pub fn place_file(&mut self, path: &Path, linked: bool) -> Result<bool, FileError> {
-        let (contents, animated) = Self::placed_contents(path, next_rev(), self.resolution())?;
+        let (contents, animated) = Self::read_placed(path, self.resolution())?;
+        self.place_contents(path, linked, contents);
+        Ok(animated)
+    }
+
+    /// The contents of the file at `path` to place (see
+    /// [`Self::placed_contents`]), under a new id: slow, any thread.
+    pub fn read_placed(path: &Path, ppi: f64) -> Result<(Contents, bool), FileError> {
+        Self::placed_contents(path, next_rev(), ppi)
+    }
+
+    /// [`Self::place_file`] with the file's `contents` read.
+    pub fn place_contents(&mut self, path: &Path, linked: bool, contents: Contents) {
         let (w, h) = contents.size();
         // Fitted and centered in the active layer's artboard, or the canvas.
         let (x0, y0, cw, ch) = match self.artboard_of(self.active) {
@@ -1349,7 +1362,6 @@ impl Document {
         layer.smart = Some(Box::new(smart));
         layer.render_smart(self.shape_limit());
         self.insert_layer(layer);
-        Ok(animated)
     }
 
     /// The contents of a file placed under `id`: an image or a document
@@ -1363,11 +1375,14 @@ impl Document {
     ) -> Result<(Contents, bool), FileError> {
         if crate::svg::is_svg(path) {
             let budget = &mut MemoryUse::Free.budget();
-            let source = crate::svg::Source::read(path, budget)?;
+            let source = crate::svg::Source::read_placed(path, budget)?;
+            // A drawing too large at it comes at the most it can.
+            let ppi = crate::vector_import::fitting_ppi(ppi, source.size());
             let (w, h) = source.pixels_at(ppi);
             file_io::check_size(w, h)?;
             budget.take(w, h, 8)?;
-            let image = (source.render((w, h), true, None, None)).ok_or(FileError::Damaged)?;
+            let image = source.render_checked((w, h), true, None, None);
+            let image = image.map_err(crate::vector_import::Halt::file_error)?;
             let doc = Self::new(image, Some(path.to_path_buf()));
             return Ok((doc.to_contents(id, file_name(path)).with_svg(source), false));
         }
@@ -1379,11 +1394,13 @@ impl Document {
         let file = crate::pdf::PdfFile::read(path, budget)?;
         let crop = crate::pdf::CropTo::default_for(path);
         let source = file.source(0, crop).ok_or(FileError::Damaged)?;
+        let ppi = crate::vector_import::fitting_ppi(ppi, source.size());
         let (w, h) = source.pixels_at(ppi);
         file_io::check_size(w, h)?;
         budget.take(w, h, 8)?;
         let look = crate::pdf::Look::default();
-        let image = (source.render((w, h), look, None, None)).ok_or(FileError::Damaged)?;
+        let image = source.render_checked((w, h), look, None, None);
+        let image = image.map_err(crate::vector_import::Halt::file_error)?;
         let doc = Self::new(image, Some(path.to_path_buf()));
         Ok((doc.to_contents(id, file_name(path)).with_pdf(source), false))
     }
@@ -1391,14 +1408,24 @@ impl Document {
     /// Replace Contents: smart object `active` and the other instances of
     /// its contents show the file at `path` instead, each centered where
     /// its contents were, with the same transform, as one step.
+    #[cfg(test)]
     pub fn replace_contents(&mut self, path: &Path) -> Result<(), FileError> {
-        let Some(old) = self.active_layer().smart.as_deref() else {
+        if self.active_layer().smart.is_none() {
             return Ok(());
+        }
+        let (contents, _) = Self::read_placed(path, self.resolution())?;
+        self.replace_with(path, contents);
+        Ok(())
+    }
+
+    /// [`Self::replace_contents`] with the file's `contents` read (a new
+    /// id, shared by the instances: an Edit Contents tab of the old ones
+    /// no longer saves over them).
+    pub fn replace_with(&mut self, path: &Path, contents: Contents) {
+        let Some(old) = self.active_layer().smart.as_deref() else {
+            return;
         };
         let id = old.contents.id;
-        // New contents, a new id (shared by the instances): an Edit
-        // Contents tab of the old ones no longer saves over them.
-        let (contents, _) = Self::placed_contents(path, next_rev(), self.resolution())?;
         let (ow, oh) = old.contents.size();
         let (nw, nh) = contents.size();
         let d = [(ow as f64 - nw as f64) / 2.0, (oh as f64 - nh as f64) / 2.0];
@@ -1418,7 +1445,6 @@ impl Document {
             }
             layer.render_smart(limit);
         }
-        Ok(())
     }
 
     /// The contents `id` edited (Edit Contents, saved): every instance of

@@ -2,10 +2,11 @@
 //! its vectors as a one-layer document, cropped to one of its boxes, at
 //! the size and resolution asked.
 
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32};
 
 use super::*;
 use crate::pdf::{CropTo, DEFAULT_RESOLUTION, Look, PdfFile};
+use crate::vector_import::Halt;
 
 /// What Import PDF opens: a page, cropped to a box, at a size.
 #[derive(Clone, Debug, PartialEq)]
@@ -20,15 +21,17 @@ pub struct PdfImport {
 
 impl PdfImport {
     /// What a file opens with when nothing is asked (Batch): its first
-    /// page, in its default box, at 300 pixels per inch.
+    /// page, in its default box, at 300 pixels per inch (less for a page
+    /// too large for it).
     pub fn default_for(file: &PdfFile, path: &Path) -> Option<Self> {
         let crop = CropTo::default_for(path);
-        let size = file.source(0, crop)?.pixels_at(DEFAULT_RESOLUTION);
+        let source = file.source(0, crop)?;
+        let ppi = crate::vector_import::fitting_ppi(DEFAULT_RESOLUTION, source.size());
         Some(Self {
             page: 0,
             crop,
-            size,
-            ppi: DEFAULT_RESOLUTION,
+            size: source.pixels_at(ppi),
+            ppi,
             look: Look::default(),
         })
     }
@@ -61,11 +64,10 @@ impl Document {
         file_io::check_size(w, h)?;
         // The image, and the tiles it is put together from.
         budget.take(w, h, 8)?;
-        let Some(image) = source.render((w, h), import.look, cancel, progress) else {
-            return match cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
-                true => Ok(None),
-                false => Err(FileError::Damaged),
-            };
+        let image = match source.render_checked((w, h), import.look, cancel, progress) {
+            Ok(image) => image,
+            Err(Halt::Cancelled) => return Ok(None),
+            Err(e) => return Err(e.file_error()),
         };
         let mut doc = Self::new(image, Some(path.to_path_buf()));
         let ppi = import.ppi.clamp(1.0, f64::from(MAX_RESOLUTION));
@@ -133,6 +135,25 @@ mod tests {
         ];
         std::fs::write(&path, pdf(&pages)).unwrap();
         path
+    }
+
+    /// A page too large at 300 ppi (200 inches): opened or placed without
+    /// asking at the most a document may be, not refused.
+    #[test]
+    fn large_pages_open_at_the_most_they_can() {
+        let dir = folder("large");
+        let path = dir.join("large.pdf");
+        std::fs::write(&path, pdf(&[TestPage::new(14400.0, 7200.0, "")])).unwrap();
+        let file = PdfFile::read(&path, &mut Budget::new()).unwrap();
+        let import = PdfImport::default_for(&file, &path).unwrap();
+        assert_eq!(import.size, (MAX_DIMENSION, MAX_DIMENSION / 2));
+        assert_eq!(import.ppi, 150.0);
+        let small = dir.join("small.pdf");
+        std::fs::write(&small, pdf(&[TestPage::new(144.0, 72.0, "")])).unwrap();
+        let file = PdfFile::read(&small, &mut Budget::new()).unwrap();
+        assert_eq!(PdfImport::default_for(&file, &small).unwrap().ppi, 300.0);
+        // Placed at 300 ppi: the same.
+        assert_eq!(crate::vector_import::fitting_ppi(300.0, (14400.0, 7200.0)), 150.0);
     }
 
     /// Batch, and whatever opens without asking: the first page at 300
