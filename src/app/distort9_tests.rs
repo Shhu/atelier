@@ -396,7 +396,8 @@ fn the_canvas_shows_a_quick_preview_first_then_the_result() {
     crate::filters::drafted(true, || filter.apply(&mut quick, (0, 0)));
     assert_ne!(quick, full, "the quick preview is cheaper, not the same");
     h.state_mut().open_filter_dialog(filter);
-    h.run_steps(2);
+    // Looked at after each frame: the result itself starts once the quick
+    // preview is shown, and could be shown by a second frame.
     settle(&mut h, |a| a.preview_shown.is_some());
     let first = h.state().preview_shown.as_ref().unwrap().image.clone();
     assert_eq!(*first, quick, "one sample per pixel while the settings move");
@@ -416,10 +417,9 @@ fn ok_on_a_quick_preview_computes_the_result() {
     let mut full = line.clone();
     filter.apply(&mut full, (0, 0));
     h.state_mut().open_filter_dialog(filter);
-    h.run_steps(2);
     settle(&mut h, |a| a.preview_shown.is_some());
-    // OK at once: the quick preview shown is not taken for the result
-    // (on a fast machine the result may already have replaced it).
+    // OK at once: the quick preview shown is not taken for the result.
+    assert!(h.state().filters.dialog.as_ref().unwrap().drafted.is_some());
     ok(&mut h);
     assert_eq!(*doc(&h).active_layer().image(), full);
 }
