@@ -1957,13 +1957,14 @@ mod tests {
     #[test]
     fn a_step_cancelled_stops_the_batch() {
         let (src, dest) = (folder("cancel-src"), folder("cancel-dest"));
+        // Large enough that the blur is still running when it is cancelled.
         for name in ["a.png", "b.png", "c.png"] {
-            png(&src.join(name), (400, 300), 60);
+            png(&src.join(name), (3000, 2000), 60);
         }
         let mut h = app();
         h.state_mut().actions.library.sets[0].actions[0].steps =
             vec![Step::new(Recorded::Filter {
-                filter: crate::filters::Filter::GaussianBlur { radius: 80.0 },
+                filter: crate::filters::Filter::GaussianBlur { radius: 250.0 },
             })];
         let log = dest.join("log.txt");
         let d = BatchDialog {
