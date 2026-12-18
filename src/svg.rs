@@ -252,10 +252,12 @@ impl Source {
         } else {
             [TILE, 1024, 512, 256, 128, 64].map(|s| (s, s)).to_vec()
         };
-        // The tile, the image made of it, the layers within; and beside.
+        // The tile, the image made of it, the layers within; and beside,
+        // a pattern's tile and the largest image decoded (by every tile
+        // rendered at once).
         let cost = |tw: u32, th: u32| {
             let px = u64::from(tw) * u64::from(th);
-            (px as f64 * (8.0 + census.layers) + census.memory).min(u64::MAX as f64) as u64
+            (px as f64 * (8.0 + census.layers) + census.memory + census.decoded).min(u64::MAX as f64) as u64
         };
         let fitting: Vec<Tiling> = sizes
             .iter()
