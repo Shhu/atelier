@@ -136,6 +136,18 @@ impl Packed {
             });
     }
 
+    /// The same tiles, shared.
+    fn clone_tiles(&self) -> Packed {
+        Packed {
+            size: self.size,
+            anchor: self.anchor,
+            cols: self.cols,
+            rows: self.rows,
+            tiles: self.tiles.clone(),
+            rev: self.rev,
+        }
+    }
+
     /// A stand-in for these pixels, holding none of them: what a step
     /// holds while they are being swapped (see [`Document::swap_state`]).
     fn marker(&self) -> Arc<Packed> {
@@ -161,82 +173,342 @@ fn anchor_of(grid: (i64, i64), offset: (i64, i64)) -> (i64, i64) {
     (a(grid.0, offset.0), a(grid.1, offset.1))
 }
 
+/// Tasks that fill a layer's new tiles at most: copying is bound by the
+/// memory, and a few tasks already reach it (the others stay free for
+/// the frames). Their memory is asked for beforehand on one thread (see
+/// [`pack`]).
+const MAKING_TASKS: usize = 4;
+
+/// Tasks that compare a layer's tiles at most (reading only).
+const READING_TASKS: usize = 8;
+
+/// The fewest items of `n` a task takes so that at most `tasks` share them.
+fn per_task(n: usize, tasks: usize) -> usize {
+    n.div_ceil(tasks).max(1)
+}
+
+/// A layer's pixels kept apart from the current state stay whole rather
+/// than packed when more than this share of their bytes would go into
+/// new tiles (a change of the whole layer): packing would only copy them.
+const WHOLE_ABOVE: (usize, usize) = (3, 4);
+
+/// The bytes past which packing `image` makes too many new tiles (see
+/// [`WHOLE_ABOVE`]).
+fn whole_above(image: &RgbaImage) -> usize {
+    image.as_raw().len() / WHOLE_ABOVE.1 * WHOLE_ABOVE.0
+}
+
+/// A tile of a grid over an image: its corner in the image, and the part
+/// of it inside the image (`x0..x1`, `y0..y1`).
+#[derive(Clone, Copy)]
+struct Spot {
+    tx: i64,
+    ty: i64,
+    x0: i64,
+    x1: i64,
+    y0: i64,
+    y1: i64,
+}
+
+impl Spot {
+    /// Tile (`col`, `row`) of the grid anchored at `anchor` over an image
+    /// of `size`.
+    fn of(anchor: (i64, i64), col: i64, row: i64, size: (u32, u32)) -> Self {
+        let t = TILE as i64;
+        let (tx, ty) = (anchor.0 + col * t, anchor.1 + row * t);
+        Self {
+            tx,
+            ty,
+            x0: tx.max(0),
+            x1: (tx + t).min(i64::from(size.0)),
+            y0: ty.max(0),
+            y1: (ty + t).min(i64::from(size.1)),
+        }
+    }
+
+    /// Bytes of a line of the image in the tile.
+    fn len(&self) -> usize {
+        (self.x1 - self.x0).max(0) as usize * 4
+    }
+
+    /// Where line `y` of the image starts in the tile.
+    fn at(&self, y: i64) -> usize {
+        ((y - self.ty) as usize * TILE as usize + (self.x0 - self.tx) as usize) * 4
+    }
+
+    fn partial(&self) -> bool {
+        let t = TILE as i64;
+        self.x0 > self.tx || self.x1 < self.tx + t || self.y0 > self.ty || self.y1 < self.ty + t
+    }
+
+    /// Whether the lines of the image `line` gives (by `y`) are all
+    /// transparent (zero bytes).
+    fn empty<'a>(&self, line: impl Fn(i64) -> &'a [u8]) -> bool {
+        (self.y0..self.y1).all(|y| line(y).iter().all(|&b| b == 0))
+    }
+
+    /// Whether `tile` holds exactly the lines `line` gives, and nothing
+    /// outside the image.
+    fn held_by<'a>(&self, tile: &[u8], line: impl Fn(i64) -> &'a [u8]) -> bool {
+        let n = self.len();
+        let same = (self.y0..self.y1).all(|y| {
+            let at = self.at(y);
+            tile[at..at + n] == *line(y)
+        });
+        if !same || !self.partial() {
+            return same;
+        }
+        let left = ((self.x0 - self.tx).max(0) as usize * 4).min(TILE as usize * 4);
+        let right = ((self.x1 - self.tx).max(0) as usize * 4).max(left);
+        let zero = |b: &[u8]| b.iter().all(|&b| b == 0);
+        tile.chunks_exact(TILE as usize * 4)
+            .enumerate()
+            .all(|(r, row)| {
+                let y = self.ty + r as i64;
+                if y < self.y0 || y >= self.y1 {
+                    zero(row)
+                } else {
+                    zero(&row[..left]) && zero(&row[right..])
+                }
+            })
+    }
+
+    /// A tile holding the lines `line` gives (zeros outside the image).
+    fn copied<'a>(&self, mut bytes: Vec<u8>, line: impl Fn(i64) -> &'a [u8]) -> Vec<u8> {
+        bytes.clear();
+        if !self.partial() {
+            for y in self.y0..self.y1 {
+                bytes.extend_from_slice(line(y));
+            }
+            return bytes;
+        }
+        bytes.resize(TILE_BYTES, 0);
+        let n = self.len();
+        for y in self.y0..self.y1 {
+            let at = self.at(y);
+            bytes[at..at + n].copy_from_slice(line(y));
+        }
+        bytes
+    }
+}
+
+/// The same layer packed in other states, each at its place: their tiles
+/// are shared by those that hold the same bytes.
+pub(super) type Twins<'a> = [(&'a Packed, (i64, i64))];
+
+/// A tile of `twins` holding exactly the lines `line` gives, `spot` being
+/// at `corner` in the canvas. `seen`: room for the tiles tried.
+fn twin<'a, 'b>(
+    twins: &Twins<'a>,
+    corner: (i64, i64),
+    spot: &Spot,
+    line: impl Fn(i64) -> &'b [u8] + Copy,
+    seen: &mut Vec<usize>,
+) -> Option<Arc<Tile>> {
+    let t = TILE as i64;
+    seen.clear();
+    for (p, o) in twins {
+        let (x, y) = (corner.0 - o.0 - p.anchor.0, corner.1 - o.1 - p.anchor.1);
+        if x.rem_euclid(t) != 0 || y.rem_euclid(t) != 0 {
+            continue;
+        }
+        let Some(tile) = p.tile(x.div_euclid(t), y.div_euclid(t)) else {
+            continue;
+        };
+        let at = Arc::as_ptr(tile) as usize;
+        if seen.contains(&at) {
+            continue;
+        }
+        seen.push(at);
+        if spot.held_by(tile, line) {
+            return Some(Arc::clone(tile));
+        }
+    }
+    None
+}
+
+/// What a tile of packed pixels needs.
+enum Made {
+    /// Nothing: all transparent.
+    Empty,
+    /// Another state's tile.
+    Twin(Arc<Tile>),
+    /// A tile of its own.
+    New,
+}
+
 /// Packs `image` (at `offset` in the canvas, revision `rev`), sharing
-/// with `prev` (the same layer in a neighbouring state, at its offset)
-/// the tiles that hold the same bytes.
+/// with `twins` the tiles that hold the same bytes, on the grid of the
+/// first of them. `None` if more than `most_new` bytes would go into new
+/// tiles.
 fn pack(
     image: &RgbaImage,
     offset: (i64, i64),
     rev: u64,
-    prev: Option<(&Packed, (i64, i64))>,
+    twins: &Twins,
     count: &TileBytes,
-) -> Packed {
+    most_new: Option<usize>,
+) -> Option<Packed> {
     let (w, h) = image.dimensions();
-    let t = TILE as i64;
-    // On the grid of `prev` when there is one, so that its tiles match.
-    let grid = prev.map_or((0, 0), |(p, o)| (o.0 + p.anchor.0, o.1 + p.anchor.1));
+    // On the grid of the first twin when there is one, so that its tiles match.
+    let grid = twins
+        .first()
+        .map_or((0, 0), |(p, o)| (o.0 + p.anchor.0, o.1 + p.anchor.1));
     let anchor = anchor_of(grid, offset);
     let cols = (w as u64 + anchor.0.unsigned_abs()).div_ceil(TILE as u64) as u32;
     let rows = (h as u64 + anchor.1.unsigned_abs()).div_ceil(TILE as u64) as u32;
     let raw = image.as_raw();
-    let tiles = (0..cols as usize * rows as usize)
-        .into_par_iter()
-        .map_init(
-            || vec![0u8; TILE_BYTES],
-            |buf, i| {
-                let (col, row) = ((i % cols as usize) as i64, (i / cols as usize) as i64);
-                let (tx, ty) = (anchor.0 + col * t, anchor.1 + row * t);
-                let (x0, x1) = (tx.max(0), (tx + t).min(w as i64));
-                let (y0, y1) = (ty.max(0), (ty + t).min(h as i64));
-                let partial = x0 > tx || x1 < tx + t || y0 > ty || y1 < ty + t;
-                if partial {
-                    buf.fill(0);
-                }
-                let mut empty = true;
-                for y in y0..y1 {
-                    let from = (y as usize * w as usize + x0 as usize) * 4;
-                    let n = (x1 - x0) as usize * 4;
-                    let line = &raw[from..from + n];
-                    empty &= line.iter().all(|&b| b == 0);
-                    let to = ((y - ty) as usize * TILE as usize + (x0 - tx) as usize) * 4;
-                    buf[to..to + n].copy_from_slice(line);
-                }
-                if empty {
-                    return None;
-                }
-                // The same tile of the canvas in `prev`.
-                let shared = prev.and_then(|(p, o)| {
-                    let (px, py) = (
-                        offset.0 + tx - o.0 - p.anchor.0,
-                        offset.1 + ty - o.1 - p.anchor.1,
-                    );
-                    p.tile(px.div_euclid(t), py.div_euclid(t))
-                });
-                match shared {
-                    Some(s) if s[..] == buf[..] => Some(Arc::clone(s)),
-                    _ => Some(Tile::new(buf.clone(), count)),
-                }
-            },
+    let n = cols as usize * rows as usize;
+    let spot = |i: usize| {
+        Spot::of(
+            anchor,
+            (i % cols as usize) as i64,
+            (i / cols as usize) as i64,
+            (w, h),
         )
+    };
+    let line = move |s: Spot| {
+        move |y: i64| {
+            let from = (y as usize * w as usize + s.x0 as usize) * 4;
+            &raw[from..from + s.len()]
+        }
+    };
+    let made: Vec<Made> = (0..n)
+        .into_par_iter()
+        .with_min_len(per_task(n, READING_TASKS))
+        .map_init(Vec::new, |seen, i| {
+            let s = spot(i);
+            if s.empty(line(s)) {
+                return Made::Empty;
+            }
+            let corner = (offset.0 + s.tx, offset.1 + s.ty);
+            match twin(twins, corner, &s, line(s), seen) {
+                Some(tile) => Made::Twin(tile),
+                None => Made::New,
+            }
+        })
         .collect();
-    Packed {
+    let new = made.iter().filter(|m| matches!(m, Made::New)).count();
+    if most_new.is_some_and(|most| new * TILE_BYTES > most) {
+        return None;
+    }
+    // The new tiles' memory, asked for on this thread: from several, the
+    // allocator growing its heaps and the first writes to their pages
+    // wait on one another (five to ten times slower).
+    let made: Vec<(Made, Vec<u8>)> = made
+        .into_iter()
+        .map(|m| {
+            let room = if matches!(m, Made::New) {
+                Vec::with_capacity(TILE_BYTES)
+            } else {
+                Vec::new()
+            };
+            (m, room)
+        })
+        .collect();
+    let tiles = made
+        .into_par_iter()
+        .with_min_len(per_task(n, MAKING_TASKS))
+        .enumerate()
+        .map(|(i, (m, room))| match m {
+            Made::Empty => None,
+            Made::Twin(tile) => Some(tile),
+            Made::New => {
+                let s = spot(i);
+                Some(Tile::new(s.copied(room, line(s)), count))
+            }
+        })
+        .collect();
+    Some(Packed {
         size: (w, h),
         anchor,
         cols,
         rows,
         tiles,
         rev,
-    }
+    })
+}
+
+/// What becomes of a tile of the pixels shown when packed ones take their
+/// place (see [`swap_in`]).
+enum Left {
+    /// The same bytes as the tile coming in: shared.
+    Same,
+    /// All transparent: no tile.
+    Gone,
+    /// Another state's tile holds them.
+    Twin(Arc<Tile>),
+    /// The tile coming in is held by nothing else: they change places.
+    Own,
+    /// A tile of their own.
+    New,
+}
+
+/// What [`swap_in`] would do with each tile of `image` (at `offset`) to
+/// take the pixels `target` packs, sharing with `twins` the tiles that
+/// hold the same bytes, and the bytes of the new tiles it would make.
+fn swap_plan(
+    image: &RgbaImage,
+    offset: (i64, i64),
+    target: &Packed,
+    twins: &Twins,
+) -> (Vec<Left>, usize) {
+    let (w, h) = image.dimensions();
+    debug_assert_eq!((w, h), target.size);
+    let raw = image.as_raw();
+    let cols = target.cols as usize;
+    let n = cols * target.rows as usize;
+    let line = move |s: Spot| {
+        move |y: i64| {
+            let from = (y as usize * w as usize + s.x0 as usize) * 4;
+            &raw[from..from + s.len()]
+        }
+    };
+    let plan: Vec<Left> = (0..n)
+        .into_par_iter()
+        .with_min_len(per_task(n, READING_TASKS))
+        .map_init(Vec::new, |seen, i| {
+            let s = Spot::of(target.anchor, (i % cols) as i64, (i / cols) as i64, (w, h));
+            let tile = target.tiles[i].as_ref();
+            let same = match tile {
+                Some(tile) => s.held_by(tile, line(s)),
+                None => s.empty(line(s)),
+            };
+            if same {
+                return Left::Same;
+            }
+            if s.empty(line(s)) {
+                return Left::Gone;
+            }
+            let corner = (offset.0 + s.tx, offset.1 + s.ty);
+            if let Some(tile) = twin(twins, corner, &s, line(s), seen) {
+                return Left::Twin(tile);
+            }
+            match tile {
+                Some(tile) if Arc::strong_count(tile) == 1 => Left::Own,
+                _ => Left::New,
+            }
+        })
+        .collect();
+    let new = plan.iter().filter(|l| matches!(l, Left::New)).count();
+    (plan, new * TILE_BYTES)
 }
 
 /// Writes the pixels `target` holds into `image` (other pixels of the
 /// same layer, of the same size, revision `rev`), only in the tiles where
 /// they differ, and returns those of `image` packed on the grid of
-/// `target`: the tiles that hold the same bytes are shared, and those
-/// only `target` holds take the pixels they give (nothing is allocated
-/// for them). The work follows the change: a tile that differs from its
-/// first line on costs one exchange of bytes.
-fn swap_in(image: &mut RgbaImage, rev: u64, mut target: Packed, count: &TileBytes) -> Packed {
+/// `target`, as `plan` says (see [`swap_plan`]): the tiles that hold the
+/// same bytes as `target`'s or another state's are shared, and those only
+/// `target` holds take the pixels they give (nothing is allocated for
+/// them). The work follows the change: a tile that differs from its first
+/// line on costs one exchange of bytes.
+fn swap_in(
+    image: &mut RgbaImage,
+    rev: u64,
+    mut target: Packed,
+    plan: Vec<Left>,
+    count: &TileBytes,
+) -> Packed {
     let (w, h) = image.dimensions();
     debug_assert_eq!((w, h), target.size);
     let row_bytes = w as usize * 4;
@@ -254,34 +526,58 @@ fn swap_in(image: &mut RgbaImage, rev: u64, mut target: Packed, count: &TileByte
         bands.push((row, y0, band));
         rest = after;
     }
+    // The new tiles' memory, asked for here (see `pack`).
+    let mut plan = plan.into_iter().map(|left| {
+        let room = if matches!(left, Left::New) {
+            Vec::with_capacity(TILE_BYTES)
+        } else {
+            Vec::new()
+        };
+        (left, room)
+    });
+    let plans: Vec<Vec<(Left, Vec<u8>)>> = (0..target.rows)
+        .map(|_| plan.by_ref().take(cols).collect())
+        .collect();
+    let rows = target.rows as usize;
     let rows: Vec<Vec<Option<Arc<Tile>>>> = target
         .tiles
         .par_chunks_mut(cols)
         .zip(bands)
-        .map(|(tiles, (row, y0, band))| {
-            let ty = ay + row * t;
+        .zip(plans)
+        .with_min_len(per_task(rows, MAKING_TASKS))
+        .map(|((tiles, (row, y0, band)), plan)| {
             let lines = band.len() / row_bytes.max(1);
             tiles
                 .iter_mut()
+                .zip(plan)
                 .enumerate()
-                .map(|(col, tile)| {
-                    let tx = ax + col as i64 * t;
-                    let (x0, x1) = (tx.max(0), (tx + t).min(w as i64));
-                    let n = (x1 - x0).max(0) as usize * 4;
+                .map(|(col, (tile, (left, room)))| {
+                    let s = Spot::of((ax, ay), col as i64, row, (w, h));
+                    let n = s.len();
                     // Where line `r` of the band is, in the image and in the tile.
-                    let at = |r: usize| r * row_bytes + x0 as usize * 4;
-                    let from = |r: usize| {
-                        ((y0 + r as i64 - ty) as usize * TILE as usize + (x0 - tx) as usize) * 4
-                    };
-                    let same = (0..lines).all(|r| {
-                        let line = &band[at(r)..at(r) + n];
-                        match tile {
-                            Some(old) => *line == old[from(r)..from(r) + n],
-                            None => line.iter().all(|&b| b == 0),
+                    let at = |r: usize| r * row_bytes + s.x0 as usize * 4;
+                    let from = |r: usize| s.at(y0 + r as i64);
+                    // The bytes of `target` written in the band.
+                    let take = |band: &mut [u8], tile: &Option<Arc<Tile>>| {
+                        for r in 0..lines {
+                            let line = &mut band[at(r)..at(r) + n];
+                            match tile {
+                                Some(old) => line.copy_from_slice(&old[from(r)..from(r) + n]),
+                                None => line.fill(0),
+                            }
                         }
-                    });
-                    if same {
-                        return tile.clone();
+                    };
+                    match left {
+                        Left::Same => return tile.clone(),
+                        Left::Gone => {
+                            take(band, tile);
+                            return None;
+                        }
+                        Left::Twin(twin) => {
+                            take(band, tile);
+                            return Some(twin);
+                        }
+                        Left::Own | Left::New => {}
                     }
                     if let Some(own) = tile.as_mut().and_then(Arc::get_mut) {
                         // Only `target` holds it: the bytes change places.
@@ -289,20 +585,20 @@ fn swap_in(image: &mut RgbaImage, rev: u64, mut target: Packed, count: &TileByte
                             band[at(r)..at(r) + n]
                                 .swap_with_slice(&mut own.bytes[from(r)..from(r) + n]);
                         }
-                        return tile.take().filter(|own| own.iter().any(|&b| b != 0));
+                        return tile.take();
                     }
-                    let mut buf = vec![0u8; TILE_BYTES];
-                    let mut empty = true;
-                    for r in 0..lines {
-                        let line = &mut band[at(r)..at(r) + n];
-                        empty &= line.iter().all(|&b| b == 0);
-                        buf[from(r)..from(r) + n].copy_from_slice(line);
-                        match tile {
-                            Some(old) => line.copy_from_slice(&old[from(r)..from(r) + n]),
-                            None => line.fill(0),
-                        }
-                    }
-                    (!empty).then(|| Tile::new(buf, count))
+                    let band_ro: &[u8] = band;
+                    let room = if room.capacity() < TILE_BYTES {
+                        Vec::with_capacity(TILE_BYTES)
+                    } else {
+                        room
+                    };
+                    let bytes = s.copied(room, |y| {
+                        let r = (y - y0) as usize;
+                        &band_ro[at(r)..at(r) + n]
+                    });
+                    take(band, tile);
+                    Some(Tile::new(bytes, count))
                 })
                 .collect()
         })
@@ -347,9 +643,23 @@ fn pixels_id(l: &Layer) -> usize {
     }
 }
 
-/// What a state holds of each layer (by id): the revision of its pixels,
-/// and their tiles with the layer's place when they are packed.
-pub(super) type Near = HashMap<u64, (u64, Option<(Arc<Packed>, (i64, i64))>)>;
+/// What a state holds of a layer: the revision of its pixels, and their
+/// tiles with the layer's place where they are packed (one state's, or
+/// its neighbours').
+#[derive(Clone, Default)]
+pub(super) struct NearLayer {
+    rev: u64,
+    packed: Vec<(Arc<Packed>, (i64, i64))>,
+}
+
+impl NearLayer {
+    fn twins(&self) -> Vec<(&Packed, (i64, i64))> {
+        self.packed.iter().map(|(p, o)| (&**p, *o)).collect()
+    }
+}
+
+/// What a state holds of each layer (by id), see [`NearLayer`].
+pub(super) type Near = HashMap<u64, NearLayer>;
 
 impl State {
     /// See [`Near`].
@@ -360,28 +670,35 @@ impl State {
             .enumerate()
             .map(|(i, l)| {
                 let rev = packed(i).map_or(l.rev, |p| p.rev);
-                (l.id, (rev, packed(i).map(|p| (p, l.offset))))
+                let packed = packed(i).map(|p| (p, l.offset)).into_iter().collect();
+                (l.id, NearLayer { rev, packed })
             })
             .collect()
     }
 
-    /// Packs the pixels of the layers edited since `near` (a neighbouring
-    /// state: they are likely to be edited again, and the current ones
-    /// then no longer need copying), sharing with it the tiles that hold
-    /// the same bytes. A layer whose pixels are those `near` packed shares
-    /// them whole; the others stay shared with the current state.
+    /// Before a step: packs the pixels of the active layer (the one the
+    /// step is likely to edit) if it was edited since `near` (the state
+    /// before), sharing with it the tiles that hold the same bytes. Then
+    /// the step changes the current pixels in place rather than copying
+    /// them. The other layers stay shared with the current state (nothing
+    /// to do), but those whose pixels `near` packed share its tiles.
     pub(super) fn pack(&mut self, near: &Near, count: &TileBytes) {
-        self.pack_where(near, count, |l, n| {
-            n.is_some_and(|(rev, packed)| rev != l.rev || packed)
+        let active = self.layers.get(self.active).map(|l| l.id);
+        self.pack_where(near, count, false, |l, n| {
+            Some(l.id) == active && n.is_some_and(|n| n.rev != l.rev || !n.packed.is_empty())
         });
     }
 
-    /// Packs the layers `which` picks (given what `near` holds of them).
+    /// Packs the layers `which` picks (given what `near` holds of them),
+    /// or shares whole the tiles `near` holds of their pixels. `optional`:
+    /// a layer whose pixels would mostly go into new tiles stays whole
+    /// (see [`WHOLE_ABOVE`]).
     pub(super) fn pack_where(
         &mut self,
         near: &Near,
         count: &TileBytes,
-        which: impl Fn(&Layer, Option<(u64, bool)>) -> bool,
+        optional: bool,
+        which: impl Fn(&Layer, Option<&NearLayer>) -> bool,
     ) {
         self.packed.resize(self.layers.len(), None);
         for (layer, slot) in self.layers.iter_mut().zip(&mut self.packed) {
@@ -389,19 +706,20 @@ impl State {
                 continue;
             };
             let n = near.get(&layer.id);
-            if !which(layer, n.map(|(rev, p)| (*rev, p.is_some()))) {
-                continue;
-            }
-            let prev = n.and_then(|(_, p)| p.as_ref());
-            let packed = match prev {
-                Some((p, _)) if p.rev == layer.rev && p.size == image.dimensions() => Arc::clone(p),
-                _ => Arc::new(pack(
-                    image,
-                    layer.offset,
-                    layer.rev,
-                    prev.map(|(p, o)| (&**p, *o)),
-                    count,
-                )),
+            let same = n.and_then(|n| {
+                (n.packed.iter()).find(|(p, _)| p.rev == layer.rev && p.size == image.dimensions())
+            });
+            let packed = match same {
+                Some((p, _)) => Arc::clone(p),
+                None if which(layer, n) => {
+                    let twins = n.map(NearLayer::twins).unwrap_or_default();
+                    let most = optional.then(|| whole_above(image));
+                    match pack(image, layer.offset, layer.rev, &twins, count, most) {
+                        Some(p) => Arc::new(p),
+                        None => continue,
+                    }
+                }
+                None => continue,
             };
             layer.pixels = no_pixels();
             *slot = Some(packed);
@@ -416,6 +734,32 @@ impl Document {
         let evicted = self.evicted.iter_mut().map(|(_, s, _)| s);
         let steps = self.undo.iter_mut().chain(self.redo.iter_mut());
         steps.chain(dropped).chain(evicted).map(|s| &mut s.state)
+    }
+
+    /// [`Self::history_states_mut`], to read.
+    fn history_states(&self) -> impl Iterator<Item = &State> {
+        let dropped = self.dropped_redo.iter().flat_map(|(_, s)| s.iter());
+        let evicted = self.evicted.iter().map(|(_, s, _)| s);
+        let steps = self.undo.iter().chain(self.redo.iter());
+        steps.chain(dropped).chain(evicted).map(|s| &s.state)
+    }
+
+    /// Layer `id` packed in the states of the history (but `except`),
+    /// each once, at its place: tiles to share.
+    fn twins_of(&self, id: u64, except: Option<&Arc<Packed>>) -> Vec<(Arc<Packed>, (i64, i64))> {
+        let mut twins: Vec<(Arc<Packed>, (i64, i64))> = Vec::new();
+        for s in self.history_states() {
+            for (l, slot) in s.layers.iter().zip(&s.packed) {
+                if l.id == id
+                    && let Some(p) = slot
+                    && except.is_none_or(|e| !Arc::ptr_eq(e, p))
+                    && !twins.iter().any(|(t, _)| Arc::ptr_eq(t, p))
+                {
+                    twins.push((Arc::clone(p), l.offset));
+                }
+            }
+        }
+        twins
     }
 
     /// Gives the layers just restored their pixels back (`packed`, by
@@ -441,26 +785,38 @@ impl Document {
     /// and `previous` keeps the pixels it had packed in exchange: nothing
     /// as large as a layer is allocated nor copied. The other layers of
     /// `previous` stay as they are (a swap). Then no step keeps the pixels
-    /// shown packed apart (a second copy): they share them.
+    /// shown packed apart (a second copy): they share them, and `previous`
+    /// shares the tiles of other steps that hold the same bytes.
     pub(super) fn swap_pixels(&mut self, packed: Vec<Option<Arc<Packed>>>, previous: &mut State) {
+        let mut whole = Vec::new();
         for (i, slot) in packed.into_iter().enumerate() {
             let Some(p) = slot else {
                 continue;
             };
             let image = match same_pixels(&previous.layers, &p) {
                 Some(image) => image,
-                None => self.swap_layer(i, p, previous),
+                None => self.swap_layer(i, p, previous, &mut whole),
             };
             self.layers[i].pixels = Pixels::Image(image);
         }
         self.share_live();
+        self.pack_left(previous, &whole);
     }
 
     /// The pixels `p` packs for layer `i`, written in place of those of
     /// the same layer in `previous` when it can (see [`Self::swap_pixels`]).
-    fn swap_layer(&mut self, i: usize, p: Arc<Packed>, previous: &mut State) -> Arc<RgbaImage> {
+    /// When the pixels shown are held elsewhere too (a layer clip), or
+    /// would mostly go into new tiles (a change of the whole layer),
+    /// `previous` keeps them whole instead (their index goes in `whole`),
+    /// and those of `p` are unpacked apart.
+    fn swap_layer(
+        &mut self,
+        i: usize,
+        p: Arc<Packed>,
+        previous: &mut State,
+        whole: &mut Vec<usize>,
+    ) -> Arc<RgbaImage> {
         let id = self.layers[i].id;
-        let offset = self.layers[i].offset;
         let Some(j) = previous.layers.iter().position(|l| {
             l.id == id && matches!(&l.pixels, Pixels::Image(o) if o.dimensions() == p.size)
         }) else {
@@ -470,19 +826,41 @@ impl Document {
         if previous.packed[j].is_some() {
             return Arc::new(p.unpack());
         }
+        let Pixels::Image(shown) = &previous.layers[j].pixels else {
+            unreachable!("an image above");
+        };
+        let (rev, place) = (previous.layers[j].rev, previous.layers[j].offset);
+        let out_ptr = Arc::as_ptr(shown);
+        let holds =
+            |l: &Layer| matches!(&l.pixels, Pixels::Image(img) if Arc::as_ptr(img) == out_ptr);
+        let held = (self.history_states())
+            .flat_map(|s| s.layers.iter().enumerate().map(move |(k, l)| (s, k, l)))
+            .filter(|&(s, k, l)| s.packed.get(k).is_none_or(Option::is_none) && holds(l))
+            .count();
+        let twins = self.twins_of(id, Some(&p));
+        let plan = (Arc::strong_count(shown) == 1 + held)
+            .then(|| {
+                let twins: Vec<_> = twins.iter().map(|(t, o)| (&**t, *o)).collect();
+                swap_plan(shown, place, &p, &twins)
+            })
+            .filter(|(_, new)| *new <= whole_above(shown));
+        drop(twins);
+        let Some((plan, _)) = plan else {
+            whole.push(j);
+            return Arc::new(p.unpack());
+        };
         let Pixels::Image(mut out) = std::mem::replace(&mut previous.layers[j].pixels, no_pixels())
         else {
             unreachable!("an image above");
         };
-        let (rev, place) = (previous.layers[j].rev, previous.layers[j].offset);
         // The steps holding the pixels shown, or those restored packed, let
         // go of them while they change places.
         let (out_mark, p_mark) = (p.marker(), p.marker());
-        let (out_ptr, p_ptr) = (Arc::as_ptr(&out), Arc::as_ptr(&p));
+        let p_ptr = Arc::as_ptr(&p);
         for s in self.history_states_mut() {
             for k in 0..s.layers.len() {
                 let slot = s.packed.get(k).cloned().flatten();
-                let held = matches!(&s.layers[k].pixels, Pixels::Image(img) if Arc::as_ptr(img) == out_ptr);
+                let held = holds(&s.layers[k]);
                 let mark = match slot {
                     Some(q) if Arc::as_ptr(&q) == p_ptr => &p_mark,
                     None if held => {
@@ -495,24 +873,10 @@ impl Document {
                 s.packed[k] = Some(Arc::clone(mark));
             }
         }
-        let (kept, image) = if Arc::get_mut(&mut out).is_some() {
-            // Its tiles held elsewhere too are copied, not taken.
-            let target = Arc::try_unwrap(p).unwrap_or_else(|shared| Packed {
-                size: shared.size,
-                anchor: shared.anchor,
-                cols: shared.cols,
-                rows: shared.rows,
-                tiles: shared.tiles.clone(),
-                rev: shared.rev,
-            });
-            let buffer = Arc::get_mut(&mut out).expect("checked above");
-            let kept = swap_in(buffer, rev, target, &self.tile_bytes);
-            (Arc::new(kept), out)
-        } else {
-            // Held elsewhere too: unpacked apart.
-            let kept = pack(&out, place, rev, Some((&p, offset)), &self.tile_bytes);
-            (Arc::new(kept), Arc::new(p.unpack()))
-        };
+        // Its tiles held elsewhere too are copied, not taken.
+        let target = Arc::try_unwrap(p).unwrap_or_else(|shared| shared.clone_tiles());
+        let buffer = Arc::get_mut(&mut out).expect("held by no other");
+        let kept = Arc::new(swap_in(buffer, rev, target, plan, &self.tile_bytes));
         previous.packed[j] = Some(Arc::clone(&kept));
         let (out_mark, p_mark) = (Arc::as_ptr(&out_mark), Arc::as_ptr(&p_mark));
         for s in self.history_states_mut() {
@@ -524,11 +888,47 @@ impl Document {
                     s.packed[k] = Some(Arc::clone(&kept));
                 } else if Arc::as_ptr(q) == p_mark {
                     s.packed[k] = None;
-                    s.layers[k].pixels = Pixels::Image(Arc::clone(&image));
+                    s.layers[k].pixels = Pixels::Image(Arc::clone(&out));
                 }
             }
         }
-        image
+        out
+    }
+
+    /// The pixels `previous` (the state left by an undo or a redo) alone
+    /// keeps whole, but those of layers `whole`, packed sharing the tiles
+    /// of the other steps that hold the same bytes, unless they would
+    /// mostly go into new tiles: the history keeps no second copy of them.
+    fn pack_left(&mut self, previous: &mut State, whole: &[usize]) {
+        previous.packed.resize(previous.layers.len(), None);
+        for k in 0..previous.layers.len() {
+            let l = &previous.layers[k];
+            let Some(image) = image_of(l) else {
+                continue;
+            };
+            if previous.packed[k].is_some() || whole.contains(&k) || Arc::strong_count(image) > 1 {
+                continue;
+            }
+            let twins = self.twins_of(l.id, None);
+            if twins.is_empty() {
+                continue;
+            }
+            let same = twins
+                .iter()
+                .find(|(p, _)| p.rev == l.rev && p.size == image.dimensions());
+            let packed = match same {
+                Some((p, _)) => Some(Arc::clone(p)),
+                None => {
+                    let refs: Vec<_> = twins.iter().map(|(t, o)| (&**t, *o)).collect();
+                    let most = Some(whole_above(image));
+                    pack(image, l.offset, l.rev, &refs, &self.tile_bytes, most).map(Arc::new)
+                }
+            };
+            if let Some(packed) = packed {
+                previous.layers[k].pixels = no_pixels();
+                previous.packed[k] = Some(packed);
+            }
+        }
     }
 
     /// The steps that keep packed the pixels a layer shows share them
@@ -556,39 +956,79 @@ impl Document {
     }
 
     /// Packs the pixels the steps keep alone, no longer shared with the
-    /// current state (their layer was edited since), each sharing its
-    /// tiles with a neighbouring step's.
+    /// current state (their layer was edited since), sharing their tiles
+    /// with the neighbouring steps', unless they would mostly go into new
+    /// tiles (a change of the whole layer: they stay whole). Pixels that
+    /// several steps hold are packed once for all of them.
     pub(super) fn pack_unshared(&mut self) {
-        let mut live: HashMap<u64, usize> = self.layers.iter().map(|l| (l.id, pixels_id(l))).collect();
+        let mut live: std::collections::HashSet<usize> =
+            self.layers.iter().map(pixels_id).collect();
         if let Some(real) = &self.swapped {
-            live.insert(real.id, pixels_id(real));
+            live.insert(pixels_id(real));
         }
-        let unshared = |l: &Layer, _: Option<(u64, bool)>| live.get(&l.id) != Some(&pixels_id(l));
         let steps = self.undo.make_contiguous();
-        // From the newest: a step finds its newer neighbour packed.
+        // The steps (and layer) holding each such buffer, from the newest:
+        // a step finds its newer neighbour packed.
+        let mut alone: Vec<(usize, Vec<(usize, usize)>)> = Vec::new();
         for k in (0..steps.len()).rev() {
-            let alone = |s: &State| {
-                s.layers.iter().enumerate().any(|(i, l)| {
-                    s.packed.get(i).is_none_or(Option::is_none)
-                        && image_of(l).is_some()
-                        && unshared(l, None)
-                })
-            };
-            if !alone(&steps[k].state) {
-                continue;
+            let s = &steps[k].state;
+            for (i, l) in s.layers.iter().enumerate() {
+                if s.packed.get(i).is_some_and(Option::is_some)
+                    || image_of(l).is_none()
+                    || live.contains(&pixels_id(l))
+                {
+                    continue;
+                }
+                let id = pixels_id(l);
+                match alone.iter_mut().find(|(b, _)| *b == id) {
+                    Some((_, holders)) => holders.push((k, i)),
+                    None => alone.push((id, vec![(k, i)])),
+                }
             }
-            let mut near = match k.checked_sub(1) {
-                Some(older) => steps[older].state.near(),
-                None => Near::new(),
-            };
-            if let Some(newer) = steps.get(k + 1) {
-                for (id, entry) in newer.state.near() {
-                    if entry.1.is_some() || !near.contains_key(&id) {
-                        near.insert(id, entry);
+        }
+        for (_, holders) in alone {
+            let (k, i) = holders[0];
+            let layer = &steps[k].state.layers[i];
+            let (id, rev, offset) = (layer.id, layer.rev, layer.offset);
+            let image = Arc::clone(image_of(layer).expect("an image above"));
+            let mut twins: Vec<(Arc<Packed>, (i64, i64))> = Vec::new();
+            for &(k, _) in &holders {
+                for s in [k.checked_sub(1), Some(k + 1)]
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|n| steps.get(n))
+                {
+                    let s = &s.state;
+                    for (l, slot) in s.layers.iter().zip(&s.packed) {
+                        if l.id == id
+                            && let Some(p) = slot
+                            && !twins.iter().any(|(t, _)| Arc::ptr_eq(t, p))
+                        {
+                            twins.push((Arc::clone(p), l.offset));
+                        }
                     }
                 }
             }
-            steps[k].state.pack_where(&near, &self.tile_bytes, unshared);
+            let same = twins
+                .iter()
+                .find(|(p, _)| p.rev == rev && p.size == image.dimensions());
+            let packed = match same {
+                Some((p, _)) => Some(Arc::clone(p)),
+                None => {
+                    let refs: Vec<_> = twins.iter().map(|(t, o)| (&**t, *o)).collect();
+                    let most = Some(whole_above(&image));
+                    pack(&image, offset, rev, &refs, &self.tile_bytes, most).map(Arc::new)
+                }
+            };
+            let Some(packed) = packed else {
+                continue;
+            };
+            for (k, i) in holders {
+                let s = &mut steps[k].state;
+                s.packed.resize(s.layers.len(), None);
+                s.packed[i] = Some(Arc::clone(&packed));
+                s.layers[i].pixels = no_pixels();
+            }
         }
     }
 }
@@ -619,7 +1059,7 @@ mod tests {
             (0, 0, 5, 5),
         ] {
             let image = noise(w, h, 7);
-            let p = pack(&image, (ox, oy), 1, None, &count);
+            let p = pack(&image, (ox, oy), 1, &[], &count, None).unwrap();
             assert_eq!(p.unpack().as_raw(), image.as_raw(), "{w}x{h} at {ox},{oy}");
         }
     }
@@ -629,7 +1069,7 @@ mod tests {
         let count = TileBytes::default();
         let mut image = RgbaImage::new(1000, 1000);
         image.put_pixel(500, 500, image::Rgba([1, 2, 3, 4]));
-        let p = pack(&image, (0, 0), 1, None, &count);
+        let p = pack(&image, (0, 0), 1, &[], &count, None).unwrap();
         let mut buffers = Vec::new();
         p.buffers(&mut buffers);
         assert_eq!(buffers.len(), 1);
@@ -640,7 +1080,7 @@ mod tests {
     fn unchanged_tiles_are_shared_even_when_the_frame_moves() {
         let count = TileBytes::default();
         let before = noise(1000, 800, 3);
-        let a = pack(&before, (10, 20), 1, None, &count);
+        let a = pack(&before, (10, 20), 1, &[], &count, None).unwrap();
         // A dab, then the frame enlarged by 300 px on the left and top.
         let mut after = RgbaImage::new(1300, 1100);
         image::imageops::replace(&mut after, &before, 300, 300);
@@ -649,7 +1089,15 @@ mod tests {
                 after.put_pixel(x, y, image::Rgba([9, 9, 9, 255]));
             }
         }
-        let b = pack(&after, (10 - 300, 20 - 300), 2, Some((&a, (10, 20))), &count);
+        let b = pack(
+            &after,
+            (10 - 300, 20 - 300),
+            2,
+            &[(&a, (10, 20))],
+            &count,
+            None,
+        )
+        .unwrap();
         assert_eq!(b.unpack().as_raw(), after.as_raw());
         let (mut ta, mut tb) = (Vec::new(), Vec::new());
         a.buffers(&mut ta);
@@ -681,19 +1129,26 @@ mod tests {
             }
             let c = noise(w, h, 2);
             for (target, shared) in [(&b, false), (&c, false), (&c, true)] {
-                let older = pack(&a, (ox, oy), 1, None, &count);
-                let packed = pack(target, (ox, oy), 2, Some((&older, (ox, oy))), &count);
+                let older = pack(&a, (ox, oy), 1, &[], &count, None).unwrap();
+                let packed =
+                    pack(target, (ox, oy), 2, &[(&older, (ox, oy))], &count, None).unwrap();
                 let held = shared.then(|| packed.tiles.clone());
                 // Where `older` had tiles `target` lacks, `a`'s bytes need new ones.
                 let gone = packed.tiles.iter().zip(&older.tiles);
                 let gone = gone.filter(|(p, o)| p.is_none() && o.is_some()).count();
-                let unchanged: Vec<bool> = packed.tiles.iter().zip(&older.tiles).map(|(p, o)| match (p, o) {
-                    (Some(p), Some(o)) => Arc::ptr_eq(p, o),
-                    _ => false,
-                }).collect();
+                let unchanged: Vec<bool> = packed
+                    .tiles
+                    .iter()
+                    .zip(&older.tiles)
+                    .map(|(p, o)| match (p, o) {
+                        (Some(p), Some(o)) => Arc::ptr_eq(p, o),
+                        _ => false,
+                    })
+                    .collect();
                 let before = bytes();
                 let mut image = a.clone();
-                let kept = swap_in(&mut image, 1, packed, &count);
+                let (plan, _) = swap_plan(&image, (ox, oy), &packed, &[]);
+                let kept = swap_in(&mut image, 1, packed, plan, &count);
                 assert!(image.as_raw() == target.as_raw(), "{w}x{h}");
                 assert!(kept.unpack().as_raw() == a.as_raw(), "{w}x{h}");
                 for (i, &u) in unchanged.iter().enumerate() {

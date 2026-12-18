@@ -290,9 +290,11 @@ fn tile_bytes(doc: &Document) -> usize {
 }
 
 /// Undoing a change of a whole layer then redoing it, again and again,
-/// moves the buffers: the pixels are neither copied nor packed, whether
-/// the state before was kept whole (the layer's first change) or packed
-/// (it was changed before).
+/// makes no tile: the buffer shown moves to the history and back, and
+/// the pixels before it are moved too when kept whole (the layer's first
+/// change). When packed (it was changed before), they share their tiles
+/// with the step before theirs: unpacked again at each undo, never kept
+/// twice.
 #[test]
 fn undo_and_redo_of_a_whole_layer_change_copy_nothing() {
     let layer = 2000 * 1500 * 4;
@@ -317,7 +319,10 @@ fn undo_and_redo_of_a_whole_layer_change_copy_nothing() {
             // The very buffer shown before: nothing unpacked.
             assert_eq!(buffer(&doc), shown, "{changed_before} {round}");
             assert!(doc.undo());
-            assert_eq!(buffer(&doc), undone, "{changed_before} {round}");
+            assert!(snapshot(&doc) == before, "{changed_before} {round}");
+            if !changed_before {
+                assert_eq!(buffer(&doc), undone, "{changed_before} {round}");
+            }
             assert!(doc.redo());
             // Then no tile made, none copied: the history keeps what it kept.
             let now = (tile_bytes(&doc), doc.history_bytes());

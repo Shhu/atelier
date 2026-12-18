@@ -29,6 +29,8 @@ mod color;
 mod crop;
 mod file_io;
 mod history_tiles;
+#[cfg(test)]
+mod history20_tests;
 mod layers;
 mod masks;
 mod measures;
