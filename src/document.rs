@@ -3139,8 +3139,17 @@ impl Document {
             return false;
         };
         let rect = layer.rect();
-        let mut image = RgbaImage::new(u.w, u.h);
-        image::imageops::replace(&mut image, layer.image(), rect.x - u.x, rect.y - u.y);
+        // Within the box: copied on all the cores, what stays transparent
+        // is zeroed memory never touched. Else (empty margins left out),
+        // pixel by pixel.
+        let image = if u.contains_rect(rect) {
+            let at = ((rect.x - u.x) as u32, (rect.y - u.y) as u32);
+            crate::pixel_ops::placed_in(layer.image(), at, (u.w, u.h))
+        } else {
+            let mut image = RgbaImage::new(u.w, u.h);
+            image::imageops::replace(&mut image, layer.image(), rect.x - u.x, rect.y - u.y);
+            image
+        };
         layer.replace_pixels(image);
         layer.reframe((u.x, u.y));
         true
