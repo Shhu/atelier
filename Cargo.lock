@@ -438,6 +438,7 @@ name = "atelier"
 version = "0.5.5"
 dependencies = [
  "arboard",
+ "base64",
  "cosmic-text",
  "eframe",
  "egui-phosphor",

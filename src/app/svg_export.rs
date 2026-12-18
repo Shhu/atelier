@@ -2,17 +2,45 @@
 //! asked first, then the SVG Options (styling, images, object IDs,
 //! decimal places, minify, responsive; the paths); the shapes, texts and
 //! paths written as vectors, the pixel layers as images (see
-//! `crate::svg::export`).
+//! `crate::svg::export`). The file is made and written off the UI
+//! thread, with its progress, and can be cancelled.
+
+use std::sync::atomic::Ordering;
+use std::sync::mpsc;
 
 use super::dialogs::{DialogSpec, block, floating_dialog, gap_between_blocks};
 use super::*;
-use crate::svg::export::{DECIMALS, Images, ObjectIds, Styling, SvgOptions};
+use crate::document::FileError;
+use crate::svg::export::{DECIMALS, Images, Job, ObjectIds, Styling, SvgOptions};
 
-/// Export As SVG in the session: the window, the last options.
+/// Export As SVG in the session: the window, the last options, a file
+/// being made.
 #[derive(Default)]
 pub(super) struct SvgExport {
     pub(super) dialog: Option<SvgExportDialog>,
     pub(super) last: SvgOptions,
+    pub(super) running: Option<Running>,
+}
+
+impl SvgExport {
+    /// The window or a file being made keep the keyboard.
+    pub(super) fn busy(&self) -> bool {
+        self.dialog.is_some() || self.running.is_some()
+    }
+}
+
+/// What the export thread gives back: `None` if cancelled, else what the
+/// file could not hold, or why it could not be written.
+type Outcome = Option<Result<Vec<String>, FileError>>;
+
+/// A file being made on another thread.
+pub(super) struct Running {
+    path: PathBuf,
+    started: f64,
+    clock: std::time::Instant,
+    progress: Arc<std::sync::atomic::AtomicU32>,
+    cancel: Arc<std::sync::atomic::AtomicBool>,
+    rx: mpsc::Receiver<Outcome>,
 }
 
 /// The SVG Options window, for the file chosen.
@@ -102,6 +130,16 @@ impl AtelierApp {
     }
 
     pub(super) fn svg_export_window(&mut self, ctx: &egui::Context) {
+        self.poll_svg_export();
+        if let Some(r) = &self.svg_export.running {
+            let fraction = r.progress.load(Ordering::Relaxed) as f32 / 1000.0;
+            let name = files::file_name(&r.path);
+            let id = "svg_export_busy";
+            if filters_ui::cancellable_indicator(ctx, id, &name, r.started, Some(fraction)) {
+                self.cancel_svg_export();
+            }
+            return;
+        }
         let Some(mut d) = self.svg_export.dialog.take() else {
             return;
         };
@@ -126,29 +164,80 @@ impl AtelierApp {
     }
 
     /// The document written as SVG at `path` (its linked images beside
-    /// it), and said so.
+    /// it) on another thread; said when done.
     pub(super) fn write_svg(&mut self, path: &Path, options: &SvgOptions) {
         let Some(doc) = &self.doc else { return };
-        let started = std::time::Instant::now();
+        // The type on a path is laid out here: the engine is this thread's.
+        let texts: Vec<(u64, crate::text::TextData)> = (doc.layers.iter())
+            .filter_map(|l| Some((l.id, l.text.as_ref().filter(|t| t.path.is_some())?.clone())))
+            .collect();
+        let doc = doc.duplicate();
+        let mut job = Job::default();
+        for (id, text) in texts {
+            job.layouts.insert(id, self.text_engine().layout(&text));
+        }
+        let (progress, cancel) = (Arc::clone(&job.progress), Arc::clone(&job.cancel));
         let stem = path
             .file_stem()
             .map_or_else(|| "image".into(), |s| s.to_string_lossy().into_owned());
-        let exported = crate::svg::export::export(doc, options, &stem);
-        let dir = path.parent().map(Path::to_path_buf).unwrap_or_default();
-        let written = (exported.linked.iter())
-            .try_for_each(|(name, png)| crate::export::write(&dir.join(name), png))
-            .and_then(|_| crate::export::write(path, exported.svg.as_bytes()));
-        crate::diag::record("Export: SVG".to_owned(), started.elapsed());
+        let (file, options) = (path.to_path_buf(), options.clone());
+        let lang = i18n::lang();
+        let (tx, rx) = mpsc::channel();
+        let ctx = self.ctx.clone();
+        std::thread::spawn(move || {
+            let _job = crate::diag::job("Export: SVG");
+            let outcome = i18n::in_lang(lang, || {
+                let exported = crate::svg::export::export_with(&doc, &options, &stem, &job)?;
+                drop(doc);
+                if job.cancel.load(Ordering::Relaxed) {
+                    return None;
+                }
+                let dir = file.parent().map(Path::to_path_buf).unwrap_or_default();
+                let written = (exported.linked.iter())
+                    .try_for_each(|(name, png)| crate::export::write(&dir.join(name), png))
+                    .and_then(|()| crate::export::write(&file, exported.svg.as_bytes()));
+                Some(written.map(|()| exported.notes))
+            });
+            let _ = tx.send(outcome);
+            ctx.request_repaint();
+        });
+        self.svg_export.running = Some(Running {
+            path: path.to_path_buf(),
+            started: self.ctx.input(|i| i.time),
+            clock: std::time::Instant::now(),
+            progress,
+            cancel,
+            rx,
+        });
+    }
+
+    /// The file is written: said so, with what it could not hold.
+    fn poll_svg_export(&mut self) {
+        let Some(running) = &self.svg_export.running else {
+            return;
+        };
+        let outcome = match running.rx.try_recv() {
+            Ok(outcome) => outcome,
+            Err(mpsc::TryRecvError::Empty) => return,
+            Err(mpsc::TryRecvError::Disconnected) => Some(Err(FileError::Damaged)),
+        };
+        let Some(r) = self.svg_export.running.take() else {
+            return;
+        };
+        crate::diag::record("Export: SVG".to_owned(), r.clock.elapsed());
+        let path = r.path;
         let shown = path.display().to_string();
-        match written {
-            Ok(()) if exported.notes.is_empty() => {
+        match outcome {
+            // Cancelled: said then.
+            None => {}
+            Some(Ok(notes)) if notes.is_empty() => {
                 self.status.set(t!("file-status-exported", path = shown));
             }
-            Ok(()) => {
-                let notes = exported.notes.join(" · ");
+            Some(Ok(notes)) => {
+                let notes = notes.join(" · ");
                 crate::diag::warn(tm!(
                     "svg-status-exported-simplified",
-                    path = files::file_name(path),
+                    path = files::file_name(&path),
                     notes = notes.clone()
                 ));
                 self.status.set(t!(
@@ -157,12 +246,22 @@ impl AtelierApp {
                     notes = notes
                 ));
             }
-            Err(e) => self.report_error(tm!(
+            Some(Err(e)) => self.report_error(tm!(
                 "file-status-export-failed",
-                name = files::file_name(path),
+                name = files::file_name(&path),
                 error = crate::i18n::Message::of(|| e.to_string())
             )),
         }
+    }
+
+    /// Cancel of the export: nothing written.
+    fn cancel_svg_export(&mut self) {
+        let Some(r) = self.svg_export.running.take() else {
+            return;
+        };
+        r.cancel.store(true, Ordering::Relaxed);
+        let name = files::file_name(&r.path);
+        self.status.set(t!("retouch-status-cancelled", name = name.as_str()));
     }
 }
 

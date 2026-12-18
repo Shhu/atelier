@@ -3189,7 +3189,7 @@ impl AtelierApp {
             || self.camera_raw.busy()
             || self.pdf_import.busy()
             || self.svg_import.busy()
-            || self.svg_export.dialog.is_some()
+            || self.svg_export.busy()
             || self.image_trace.busy()
             || self.type_path.options.is_some()
             || self.liquify.busy()

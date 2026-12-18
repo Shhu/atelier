@@ -30,6 +30,18 @@ fn document() -> Document {
     doc
 }
 
+/// Frames until the file is made (on another thread).
+fn finish(h: &mut Harness<'static, AtelierApp>) {
+    for _ in 0..2000 {
+        h.run_steps(1);
+        if h.state().svg_export.running.is_none() {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    panic!("the export never ended");
+}
+
 #[test]
 fn export_as_svg_asks_where_then_the_options() {
     let dir = crate::testing::test_dir("svg-export-app");
@@ -80,6 +92,7 @@ fn export_as_svg_asks_where_then_the_options() {
     h.get_by_label(&t!("dialog-ok")).click();
     h.run_steps(3);
     assert!(h.state().svg_export.dialog.is_none());
+    finish(&mut h);
     let svg = std::fs::read_to_string(&file).expect("written");
     assert!(svg.contains("<ellipse") || svg.contains("<path"), "{svg}");
     assert!(!svg.contains('\n'), "minified");
@@ -112,12 +125,64 @@ fn what_svg_leaves_out_is_said() {
     h.run_steps(2);
     h.key_press(Key::Enter);
     h.run_steps(2);
+    finish(&mut h);
     assert!(file.exists());
     let status = h.state().status.to_string();
     assert!(status.contains(&name), "{status}");
     let quoted = t!("files3-quoted-name", name = name.as_str());
     let note = t!("svg-note-blend", names = quoted);
     assert!(status.contains(&note), "{status}");
+}
+
+/// The file is made on another thread: the frames go on meanwhile, with
+/// a cancellable progress; Esc cancels and writes nothing.
+#[test]
+fn the_export_runs_aside_and_can_be_cancelled() {
+    let dir = crate::testing::test_dir("svg-export-cancel");
+    let file = dir.join("big.svg");
+    // Many overlapping components: their area takes a while.
+    let mut doc = document();
+    let mut path = crate::vector::Path::default();
+    for k in 0..1500 {
+        let (x, y) = ((k % 80) as f32, (k / 80) as f32);
+        let mut s = crate::vector::shape::ellipse(Bounds::of(pt(x, y), pt(x + 30.0, y + 25.0)));
+        if k % 2 == 1 {
+            s.op = crate::vector::PathOp::Subtract;
+        }
+        path.subpaths.push(s);
+    }
+    let shape = Shape {
+        path,
+        fill: Paint::Color([0, 0, 255]),
+        stroke: ShapeStroke::default(),
+        live: None,
+    };
+    doc.add_shape_layer("Many".into(), "Many", shape);
+    let mut h = app(Some(doc));
+    files::SAVE_DIALOG.with_borrow_mut(|d| d.answer = Some(file.clone()));
+    h.state_mut().run(Action::ExportSvg);
+    h.run_steps(2);
+    h.key_press(Key::Enter);
+    h.run_steps(1);
+    assert!(h.state().svg_export.running.is_some(), "made aside");
+    assert!(h.state().modal_open(), "the keyboard kept");
+    h.key_press(Key::Escape);
+    h.run_steps(1);
+    assert!(h.state().svg_export.running.is_none());
+    let name = files::file_name(&file);
+    assert_eq!(h.state().status, t!("retouch-status-cancelled", name = name.as_str()));
+    // The thread stops without writing.
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    h.run_steps(2);
+    assert!(!file.exists());
+    // Again, to the end.
+    files::SAVE_DIALOG.with_borrow_mut(|d| d.answer = Some(file.clone()));
+    h.state_mut().run(Action::ExportSvg);
+    h.run_steps(2);
+    h.key_press(Key::Enter);
+    finish(&mut h);
+    assert!(file.exists());
+    assert_eq!(h.state().status, t!("file-status-exported", path = file.display().to_string()));
 }
 
 /// The SVG Options window to look at:

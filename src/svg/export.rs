@@ -6,17 +6,21 @@
 //!
 //! Shape layers become paths, filled and stroked (width, caps, joins,
 //! dashes; a stroke inside or outside the outline through a mask), their
-//! path operations as a single compound path when the nonzero rule gives
-//! the same area (components combined, holes cut in one of them), else
-//! through masks that combine them exactly; their gradients as SVG
-//! gradients. Groups become groups, a simple point text a `<text>`, the
-//! Work Path and the saved paths unpainted paths, pixel layers PNG
-//! images. What SVG can't hold is left out and listed.
+//! path operations as a single compound path (see [`area`]); their
+//! gradients as SVG gradients, a gradient along or across a stroke as an
+//! image of the stroke. Groups become groups, a simple point text a
+//! `<text>`, type on a path a `<textPath>` (turned with the path, as the
+//! Rainbow effect), the Work Path and the saved paths unpainted paths,
+//! pixel layers PNG images. What SVG can't hold is left out and listed.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Write as _;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
+use base64::Engine as _;
 use image::RgbaImage;
+use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use crate::compose::gradient::GradientFill;
@@ -24,8 +28,13 @@ use crate::compose::BlendMode;
 use crate::document::{Document, Fill, Layer, LayerKind};
 use crate::i18n::t;
 use crate::paint::gradient::Shape as Style;
-use crate::text::{TextAlign, TextData};
-use crate::vector::{Align, Anchor, Bounds, Cap, Join, Paint, Path, PathOp, Pt, Shape, SubPath};
+use crate::text::on_path::{PathAlign, PathEffect, Placer, TextPath};
+use crate::text::{CharStyle, Layout, TextAlign, TextData};
+use crate::vector::path_edit::reverse;
+use crate::vector::{Align, Bounds, Cap, Join, Paint, Pt, Shape, StrokeGradient, SubPath};
+
+#[path = "export_area.rs"]
+mod area;
 
 /// How the paints and strokes are written.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -125,9 +134,83 @@ pub struct Exported {
     pub notes: Vec<String>,
 }
 
+/// What an export needs besides the document, and how it is followed.
+#[derive(Default)]
+pub struct Job {
+    /// The layouts of the type on a path, by layer id (the text engine's).
+    pub layouts: HashMap<u64, Arc<Layout>>,
+    /// Stops the export.
+    pub cancel: Arc<AtomicBool>,
+    /// Done, in thousandths.
+    pub progress: Arc<AtomicU32>,
+}
+
+impl Job {
+    fn cancelled(&self) -> bool {
+        self.cancel.load(Ordering::Relaxed)
+    }
+}
+
 /// `doc` as SVG; `stem`: the file's name without extension (its linked
-/// images are named after it).
+/// images are named after it). Type on a path without its layout is
+/// written as an image.
+#[cfg(test)]
 pub fn export(doc: &Document, options: &SvgOptions, stem: &str) -> Exported {
+    let job = Job::default();
+    export_with(doc, options, stem, &job).unwrap_or_else(|| unreachable!("not cancelled"))
+}
+
+/// Shape areas computed at once, at most: each holds its outlines and
+/// their overlays (tens of MB for a large trace).
+const AREA_THREADS: usize = 8;
+
+/// The shape layers' areas, computed side by side, by index.
+fn fills(
+    shapes: Vec<(usize, (i64, i64), &Shape)>,
+    job: &Job,
+    done: &AtomicU32,
+    total: u32,
+    decimals: u8,
+) -> HashMap<usize, Area> {
+    let one = |(i, offset, s): (usize, (i64, i64), &Shape)| {
+        if job.cancelled() {
+            return None;
+        }
+        let parts = parts(s);
+        let d = Pt {
+            x: offset.0 as f32,
+            y: offset.1 as f32,
+        };
+        let fill = area_of(area::fill(&parts), &parts, d, decimals);
+        let n = done.fetch_add(1, Ordering::Relaxed) + 1;
+        job.progress.store(n * 1000 / total.max(1), Ordering::Relaxed);
+        Some((i, fill))
+    };
+    let threads = std::thread::available_parallelism().map_or(1, usize::from).min(AREA_THREADS);
+    match rayon::ThreadPoolBuilder::new().num_threads(threads).build() {
+        Ok(pool) if shapes.len() > 1 => {
+            pool.install(|| shapes.into_par_iter().filter_map(one).collect())
+        }
+        _ => shapes.into_iter().filter_map(one).collect(),
+    }
+}
+
+/// `doc` as SVG, followed by `job`: `None` if cancelled.
+pub fn export_with(doc: &Document, options: &SvgOptions, stem: &str, job: &Job) -> Option<Exported> {
+    let shapes: Vec<(usize, (i64, i64), &Shape)> = (doc.layers.iter().enumerate())
+        .filter(|(_, l)| l.visible)
+        .filter_map(|(i, l)| Some((i, l.offset, l.shape.as_deref()?)))
+        .filter(|(_, _, s)| needs_area(s))
+        .collect();
+    // Units of work: each shape's area, then each layer written.
+    let areas = shapes.len();
+    let total = (areas + doc.layers.len()) as u32;
+    let done = AtomicU32::new(0);
+    let fills = fills(shapes, job, &done, total, options.decimals);
+    if job.cancelled() {
+        return None;
+    }
+    done.store(areas as u32, Ordering::Relaxed);
     let mut w = Writer {
         o: options.clone(),
         stem: stem.to_owned(),
@@ -137,9 +220,16 @@ pub fn export(doc: &Document, options: &SvgOptions, stem: &str) -> Exported {
         next: 0,
         linked: Vec::new(),
         notes: Notes::default(),
+        fills,
+        job,
+        done,
+        total,
     };
     let (cw, ch) = (doc.width(), doc.height());
     let mut body = w.range(doc, 0, doc.layers.len(), 0);
+    if job.cancelled() {
+        return None;
+    }
     if options.paths {
         body.extend(w.paths(doc));
     }
@@ -181,19 +271,45 @@ pub fn export(doc: &Document, options: &SvgOptions, stem: &str) -> Exported {
         root.children.push(d);
     }
     root.children.extend(body);
-    let mut svg = String::from("<?xml version=\"1.0\" encoding=\"UTF-8\"?>");
+    let mut svg = String::with_capacity(root.size() + 64);
+    svg.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>");
     if !options.minify {
         svg.push('\n');
     }
     root.write(&mut svg, options, 0);
+    job.progress.store(1000, Ordering::Relaxed);
     if !options.minify {
         svg.push('\n');
     }
-    Exported {
+    Some(Exported {
         svg,
         linked: w.linked,
         notes: w.notes.into_strings(),
+    })
+}
+
+/// A path of the area, unpainted.
+fn area_path(area: Area) -> El {
+    let mut el = El::new("path");
+    el.attrs.push(("d", area.d));
+    if area.evenodd {
+        el.style("fill-rule", "evenodd");
     }
+    el
+}
+
+/// Whether the shape's area is drawn: filled, or stroked inside or
+/// outside.
+fn needs_area(s: &Shape) -> bool {
+    !s.fill.is_none() || (s.stroke.drawn() && s.stroke.align != Align::Center)
+}
+
+/// A shape's components that can show (two anchors or more).
+fn parts(shape: &Shape) -> Vec<SubPath> {
+    (shape.path.subpaths.iter())
+        .filter(|s| s.anchors.len() >= 2)
+        .cloned()
+        .collect()
 }
 
 /// What the file could not hold, by layer names.
@@ -206,6 +322,7 @@ struct Notes {
     adjustments: Vec<String>,
     patterns: Vec<String>,
     gradients: Vec<String>,
+    stroke_gradients: Vec<String>,
 }
 
 impl Notes {
@@ -236,6 +353,10 @@ impl Notes {
             (&self.adjustments, t!("svg-note-adjustments", names = names(&self.adjustments))),
             (&self.patterns, t!("svg-note-patterns", names = names(&self.patterns))),
             (&self.gradients, t!("svg-note-gradients", names = names(&self.gradients))),
+            (
+                &self.stroke_gradients,
+                t!("svg-note-stroke-gradients", names = names(&self.stroke_gradients)),
+            ),
         ];
         notes
             .into_iter()
@@ -279,6 +400,14 @@ impl El {
         self
     }
 
+    /// About the length of the element written (to reserve it once).
+    fn size(&self) -> usize {
+        let own = |v: &[(&str, String)]| v.iter().map(|(k, v)| k.len() + v.len() + 4).sum::<usize>();
+        let text = self.text.as_ref().map_or(0, String::len);
+        let children: usize = self.children.iter().map(El::size).sum();
+        2 * self.name.len() + own(&self.attrs) + own(&self.style) + text + 16 + children
+    }
+
     fn uses_href(&self) -> bool {
         self.attrs.iter().any(|(k, _)| *k == "xlink:href") || self.children.iter().any(El::uses_href)
     }
@@ -313,19 +442,24 @@ impl El {
         indent(out, depth);
         out.push('<');
         out.push_str(self.name);
+        let attr = |out: &mut String, k: &str, v: &str| {
+            let _ = write!(out, " {k}=\"");
+            escape_into(out, v);
+            out.push('"');
+        };
         for (k, v) in &self.attrs {
-            let _ = write!(out, " {k}=\"{}\"", escape(v));
+            attr(out, k, v);
         }
         if !self.style.is_empty() {
             match o.styling {
                 Styling::PresentationAttributes => {
                     for (k, v) in &self.style {
-                        let _ = write!(out, " {k}=\"{}\"", escape(v));
+                        attr(out, k, v);
                     }
                 }
                 _ => {
                     let css: Vec<String> = self.style.iter().map(|(k, v)| format!("{k}:{v}")).collect();
-                    let _ = write!(out, " style=\"{}\"", escape(&css.join(";")));
+                    attr(out, "style", &css.join(";"));
                 }
             }
         }
@@ -333,7 +467,9 @@ impl El {
         match (&self.text, self.children.is_empty()) {
             (Some(text), _) => {
                 // Text content as it is (no indentation inside).
-                let _ = write!(out, ">{}</{}>", escape(text), self.name);
+                out.push('>');
+                escape_into(out, text);
+                let _ = write!(out, "</{}>", self.name);
             }
             (None, true) => out.push_str("/>"),
             (None, false) => {
@@ -356,8 +492,13 @@ impl El {
     }
 }
 
-fn escape(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
+/// `s` escaped at the end of `out`.
+fn escape_into(out: &mut String, s: &str) {
+    // Path data and numbers: nothing to escape.
+    if !s.bytes().any(|b| matches!(b, b'&' | b'<' | b'>' | b'"') || b < 0x20) {
+        out.push_str(s);
+        return;
+    }
     for c in s.chars() {
         match c {
             '&' => out.push_str("&amp;"),
@@ -369,23 +510,106 @@ fn escape(s: &str) -> String {
             c => out.push(c),
         }
     }
-    out
 }
 
 /// `v` with at most `decimals` places, without trailing zeros.
 pub fn number(v: f64, decimals: u8) -> String {
-    if !v.is_finite() {
-        return "0".into();
+    let mut s = String::new();
+    push_number(&mut s, v, decimals);
+    s
+}
+
+/// [`number`] written at the end of `out` (millions of them in a large
+/// path: no allocation).
+fn push_number(out: &mut String, v: f64, decimals: u8) {
+    let places = u32::from(decimals.clamp(*DECIMALS.start(), *DECIMALS.end()));
+    let scale = 10i64.pow(places);
+    let r = (v * scale as f64).round();
+    // Beyond what the coordinates reach: nothing to write.
+    if !(r.is_finite() && r.abs() < 9.0e15) || r == 0.0 {
+        out.push('0');
+        return;
     }
-    let s = format!("{:.*}", usize::from(decimals.clamp(*DECIMALS.start(), *DECIMALS.end())), v);
-    let s = if s.contains('.') {
-        s.trim_end_matches('0').trim_end_matches('.')
-    } else {
-        &s
+    let n = r as i64;
+    if n < 0 {
+        out.push('-');
+    }
+    let n = n.unsigned_abs();
+    let scale = scale.unsigned_abs();
+    let (whole, mut fraction) = (n / scale, n % scale);
+    let _ = write!(out, "{whole}");
+    if fraction != 0 {
+        let mut width = places as usize;
+        while fraction % 10 == 0 {
+            fraction /= 10;
+            width -= 1;
+        }
+        let _ = write!(out, ".{fraction:0width$}");
+    }
+}
+
+/// The `d` of `subpaths` moved by `d`, with `decimals` places.
+fn path_data(subpaths: &[SubPath], d: Pt, decimals: u8) -> String {
+    let mut out = String::new();
+    let pt = |out: &mut String, p: Pt| {
+        push_number(out, f64::from(p.x + d.x), decimals);
+        out.push(' ');
+        push_number(out, f64::from(p.y + d.y), decimals);
     };
-    match s {
-        "-0" | "" => "0".into(),
-        s => s.to_owned(),
+    for s in subpaths.iter().filter(|s| !s.anchors.is_empty()) {
+        if !out.is_empty() {
+            out.push(' ');
+        }
+        out.push('M');
+        pt(&mut out, s.anchors[0].p);
+        let n = s.segment_count();
+        for (k, [p0, c1, c2, p3]) in s.segments().enumerate() {
+            // A straight way back to the start: the close draws it.
+            if s.closed && k + 1 == n && c1 == p0 && c2 == p3 {
+                break;
+            }
+            if c1 == p0 && c2 == p3 {
+                out.push_str(" L");
+                pt(&mut out, p3);
+            } else {
+                out.push_str(" C");
+                pt(&mut out, c1);
+                out.push(' ');
+                pt(&mut out, c2);
+                out.push(' ');
+                pt(&mut out, p3);
+            }
+        }
+        if s.closed {
+            out.push_str(" Z");
+        }
+    }
+    out
+}
+
+/// The area of a shape's components `parts` (moved by `d`) as `fill`
+/// says.
+fn area_of(fill: area::Fill, parts: &[SubPath], d: Pt, decimals: u8) -> Area {
+    match fill {
+        area::Fill::Parts(turned) => {
+            let oriented: Vec<SubPath> = (parts.iter().zip(turned))
+                .map(|(s, t)| {
+                    let mut s = s.clone();
+                    if t {
+                        reverse(&mut s);
+                    }
+                    s
+                })
+                .collect();
+            Area {
+                d: path_data(&oriented, d, decimals),
+                evenodd: false,
+            }
+        }
+        area::Fill::Contours(contours) => Area {
+            d: path_data(&contours, d, decimals),
+            evenodd: true,
+        },
     }
 }
 
@@ -393,15 +617,18 @@ fn hex([r, g, b]: [u8; 3]) -> String {
     format!("#{r:02x}{g:02x}{b:02x}")
 }
 
-/// The fill area of a shape as SVG holds it.
-enum Area {
-    /// One compound path, filled nonzero.
-    Path(String),
-    /// Through masks: the id of the one showing the area.
-    Mask(String),
+/// Mask colors, written as [`hex`] writes them (one class each).
+const WHITE: &str = "#ffffff";
+const BLACK: &str = "#000000";
+
+/// The fill area of a shape as SVG holds it: one compound path.
+#[derive(Clone)]
+struct Area {
+    d: String,
+    evenodd: bool,
 }
 
-struct Writer {
+struct Writer<'a> {
     o: SvgOptions,
     stem: String,
     defs: Vec<El>,
@@ -413,15 +640,17 @@ struct Writer {
     next: usize,
     linked: Vec<(String, Vec<u8>)>,
     notes: Notes,
+    /// The shape layers' areas, by index.
+    fills: HashMap<usize, Area>,
+    job: &'a Job,
+    /// Units of work done, of `total`.
+    done: AtomicU32,
+    total: u32,
 }
 
-impl Writer {
+impl Writer<'_> {
     fn num(&self, v: f32) -> String {
         number(f64::from(v), self.o.decimals)
-    }
-
-    fn pt(&self, p: Pt, d: Pt) -> String {
-        format!("{} {}", self.num(p.x + d.x), self.num(p.y + d.y))
     }
 
     /// An id for something referred to (a gradient, a mask…).
@@ -469,7 +698,7 @@ impl Writer {
     fn range(&mut self, doc: &Document, lo: usize, hi: usize, depth: u32) -> Vec<El> {
         let mut out = Vec::new();
         let mut i = hi;
-        while i > lo {
+        while i > lo && !self.job.cancelled() {
             i -= 1;
             let layer = &doc.layers[i];
             let span = doc.block(i);
@@ -489,6 +718,8 @@ impl Writer {
     /// anything SVG holds.
     fn layer(&mut self, doc: &Document, i: usize, first: usize) -> Option<El> {
         let layer = &doc.layers[i];
+        let n = self.done.fetch_add(1, Ordering::Relaxed) + 1;
+        (self.job.progress).store(n * 1000 / self.total.max(1), Ordering::Relaxed);
         let name = layer.name.clone();
         if layer.effects.any() {
             self.notes.styles.push(name.clone());
@@ -513,15 +744,18 @@ impl Writer {
             }
             LayerKind::Fill(fill) => self.fill_layer(doc, layer, fill)?,
             LayerKind::Pixels => match (&layer.shape, &layer.text) {
-                (Some(shape), _) => self.shape(shape, layer),
+                (Some(shape), _) => {
+                    let fill = self.fills.remove(&i);
+                    self.shape(shape, layer, fill)
+                }
                 (None, Some(text)) => match self.text(text, layer) {
                     Some(el) => vec![el],
                     None => {
                         self.notes.text.push(name);
-                        self.image(layer).into_iter().collect()
+                        self.image(layer.image(), layer.offset).into_iter().collect()
                     }
                 },
-                (None, None) => self.image(layer).into_iter().collect(),
+                (None, None) => self.image(layer.image(), layer.offset).into_iter().collect(),
             },
         };
         if els.is_empty() {
@@ -659,95 +893,79 @@ impl Writer {
 
     /// The `d` of `subpaths` moved by `d`.
     fn d(&self, subpaths: &[SubPath], d: Pt) -> String {
-        let mut out = String::new();
-        for s in subpaths.iter().filter(|s| !s.anchors.is_empty()) {
-            if !out.is_empty() {
-                out.push(' ');
-            }
-            let _ = write!(out, "M{}", self.pt(s.anchors[0].p, d));
-            let n = s.segment_count();
-            for (k, [p0, c1, c2, p3]) in s.segments().enumerate() {
-                // A straight way back to the start: the close draws it.
-                if s.closed && k + 1 == n && c1 == p0 && c2 == p3 {
-                    break;
-                }
-                if c1 == p0 && c2 == p3 {
-                    let _ = write!(out, " L{}", self.pt(p3, d));
-                } else {
-                    let (a, b, e) = (self.pt(c1, d), self.pt(c2, d), self.pt(p3, d));
-                    let _ = write!(out, " C{a} {b} {e}");
-                }
-            }
-            if s.closed {
-                out.push_str(" Z");
-            }
-        }
-        out
+        path_data(subpaths, d, self.o.decimals)
     }
 
-    /// A shape layer's elements: its fill, then its stroke.
-    fn shape(&mut self, shape: &Shape, layer: &Layer) -> Vec<El> {
+    /// A shape layer's elements: its fill, then its stroke; `area`: its
+    /// area, if computed already.
+    fn shape(&mut self, shape: &Shape, layer: &Layer, area: Option<Area>) -> Vec<El> {
         let d = Pt {
             x: layer.offset.0 as f32,
             y: layer.offset.1 as f32,
         };
-        let parts: Vec<SubPath> = (shape.path.subpaths.iter())
-            .filter(|s| s.anchors.len() >= 2)
-            .cloned()
-            .collect();
-        let Some(b) = Path { subpaths: parts.clone() }.bounds() else {
+        let parts = parts(shape);
+        let bounds = (parts.iter().filter_map(SubPath::bounds)).reduce(|a, b| a.add(b.min).add(b.max));
+        let Some(b) = bounds else {
             return Vec::new();
         };
         let b = Bounds::of(b.min + d, b.max + d);
         let stroke = &shape.stroke;
         let stroked = stroke.drawn();
-        let need_area = !shape.fill.is_none() || (stroked && stroke.align != Align::Center);
+        let need_area = needs_area(shape);
         if !need_area && !stroked {
             return Vec::new();
         }
         // The box masks cover: what the shape shows, with room for joins.
         let room = if stroked { stroke.width * 2.0 * 4.0 + 2.0 } else { 2.0 };
         let cover = Bounds::of(b.min, b.max).expand(room);
-        let area = need_area.then(|| self.area(&parts, d, cover));
-        let outline = self.d(&parts, d);
+        let area = area.or_else(|| {
+            need_area.then(|| area_of(area::fill(&parts), &parts, d, self.o.decimals))
+        });
+        // A gradient along or across the stroke: SVG has none, the stroke
+        // as an image.
+        let as_image = stroked
+            && stroke.gradient != StrokeGradient::Within
+            && matches!(stroke.paint, Paint::Gradient(_));
+        let mask = match (&area, stroke.align) {
+            (_, Align::Center) | (None, _) => None,
+            _ if !stroked || as_image => None,
+            (Some(area), Align::Inside) => Some(self.area_mask(area, cover)),
+            (Some(area), Align::Outside) => Some(self.outside_mask(area, cover)),
+        };
+        let outline = (stroked && !as_image).then(|| self.d(&parts, d));
+        // One element when the fill's path is the outline as it is.
+        let same = matches!((&area, &outline), (Some(a), Some(o)) if a.d == *o && !a.evenodd);
         let mut els = Vec::new();
         let mut fill_el = None;
         if !shape.fill.is_none()
-            && let Some(area) = &area
+            && let Some(area) = area
         {
             let paint = self.paint(&shape.fill, b, &layer.name);
-            let el = match area {
-                Area::Path(path) => {
-                    let mut el = El::new("path");
-                    el.attr("d", path);
-                    el.style("fill", &paint);
-                    el
-                }
-                Area::Mask(mask) => {
-                    let mut el = self.rect(cover);
-                    el.attr("mask", &format!("url(#{mask})"));
-                    el.style("fill", &paint);
-                    el
-                }
-            };
+            let mut el = area_path(area);
+            el.style("fill", &paint);
             fill_el = Some(el);
         }
-        if stroked {
+        if as_image {
+            els.extend(fill_el);
+            let alone = Shape {
+                fill: Paint::None,
+                ..shape.clone()
+            };
+            let (w, h) = layer.image().dimensions();
+            let image = alone.render(crate::document::PixelRect { x: 0, y: 0, w, h });
+            self.notes.stroke_gradients.push(layer.name.clone());
+            els.extend(self.image(&image, layer.offset));
+            return els;
+        }
+        if let Some(outline) = outline {
             let paint = self.paint(&stroke.paint, b, &layer.name);
             let k = if stroke.align == Align::Center { 1.0 } else { 2.0 };
-            let mask = match (&area, stroke.align) {
-                (_, Align::Center) | (None, _) => None,
-                (Some(area), Align::Inside) => Some(self.area_mask(area, cover)),
-                (Some(area), Align::Outside) => Some(self.outside_mask(area, cover)),
-            };
-            // One element when the fill's path is the outline as it is.
-            let same = matches!((&fill_el, &area), (Some(_), Some(Area::Path(p))) if *p == outline);
             let mut el = match (same && mask.is_none(), fill_el.take()) {
                 (true, Some(el)) => el,
                 (_, f) => {
                     els.extend(f);
                     let mut el = El::new("path");
-                    el.attr("d", &outline);
+                    el.attrs.push(("d", outline));
                     el.style("fill", "none");
                     el
                 }
@@ -786,6 +1004,7 @@ impl Writer {
         els
     }
 
+
     fn rect(&self, b: Bounds) -> El {
         let mut el = El::new("rect");
         el.attr("x", &self.num(b.min.x))
@@ -810,119 +1029,25 @@ impl Writer {
         id
     }
 
-    fn white(&self, d: &str) -> El {
-        let mut el = El::new("path");
-        el.attr("d", d);
-        el.style("fill", "#fff");
-        el
-    }
-
-    fn filled_rect(&self, b: Bounds, color: &str) -> El {
-        let mut el = self.rect(b);
-        el.style("fill", color);
-        el
-    }
-
     /// A mask showing the area.
     fn area_mask(&mut self, area: &Area, cover: Bounds) -> String {
-        match area {
-            Area::Mask(m) => m.clone(),
-            Area::Path(d) => {
-                let el = self.white(d);
-                self.mask(cover, vec![el])
-            }
-        }
+        let mut el = area_path(area.clone());
+        el.style("fill", WHITE);
+        self.mask(cover, vec![el])
     }
 
     /// A mask showing all but the area.
     fn outside_mask(&mut self, area: &Area, cover: Bounds) -> String {
-        let all = self.filled_rect(cover, "#fff");
-        let hole = match area {
-            Area::Path(d) => {
-                let mut el = El::new("path");
-                el.attr("d", d);
-                el.style("fill", "#000");
-                el
-            }
-            Area::Mask(m) => {
-                let mut el = self.filled_rect(cover, "#000");
-                el.attr("mask", &format!("url(#{m})"));
-                el
-            }
-        };
+        let mut all = self.rect(cover);
+        all.style("fill", WHITE);
+        let mut hole = area_path(area.clone());
+        hole.style("fill", BLACK);
         self.mask(cover, vec![all, hole])
     }
 
-    /// The fill area of the components `parts` (moved by `d`): one
-    /// compound path when the nonzero rule gives it, else masks.
-    fn area(&mut self, parts: &[SubPath], d: Pt, cover: Bounds) -> Area {
-        if let Some(oriented) = compound(parts) {
-            return Area::Path(self.d(&oriented, d));
-        }
-        // Each step's area as a group drawn white on transparency (a
-        // mask's luminance), from the one below.
-        let mut below: Option<String> = None;
-        for (i, part) in parts.iter().enumerate() {
-            let shape = self.white(&self.d(std::slice::from_ref(part), d));
-            let op = if i == 0 { PathOp::Combine } else { part.op };
-            let children = match (below.clone(), op) {
-                (None, _) => vec![shape],
-                (Some(g), PathOp::Combine) => vec![self.use_of(&g), shape],
-                (Some(g), PathOp::Subtract) => {
-                    let not = self.not_shape(part, d, cover);
-                    vec![self.masked(vec![self.use_of(&g)], &not)]
-                }
-                (Some(g), PathOp::Intersect) => {
-                    let only = self.mask(cover, vec![shape]);
-                    vec![self.masked(vec![self.use_of(&g)], &only)]
-                }
-                (Some(g), PathOp::Exclude) => {
-                    let not = self.not_shape(part, d, cover);
-                    let below_mask = self.mask(cover, vec![self.use_of(&g)]);
-                    let mut hole = self.filled_rect(cover, "#000");
-                    hole.attr("mask", &format!("url(#{below_mask})"));
-                    let all = self.filled_rect(cover, "#fff");
-                    let not_below = self.mask(cover, vec![all, hole]);
-                    vec![
-                        self.masked(vec![self.use_of(&g)], &not),
-                        self.masked(vec![shape], &not_below),
-                    ]
-                }
-            };
-            let id = self.def_id("area");
-            let mut g = El::new("g").with(children);
-            g.attr("id", &id);
-            self.defs.push(g);
-            below = Some(id);
-        }
-        let last = below.unwrap_or_default();
-        let el = self.use_of(&last);
-        Area::Mask(self.mask(cover, vec![el]))
-    }
-
-    fn use_of(&self, id: &str) -> El {
-        let mut el = El::new("use");
-        el.attr("xlink:href", &format!("#{id}"));
-        el
-    }
-
-    fn masked(&self, children: Vec<El>, mask: &str) -> El {
-        let mut g = El::new("g").with(children);
-        g.attr("mask", &format!("url(#{mask})"));
-        g
-    }
-
-    /// A mask showing all but `part`.
-    fn not_shape(&mut self, part: &SubPath, d: Pt, cover: Bounds) -> String {
-        let all = self.filled_rect(cover, "#fff");
-        let mut hole = El::new("path");
-        hole.attr("d", &self.d(std::slice::from_ref(part), d));
-        hole.style("fill", "#000");
-        self.mask(cover, vec![all, hole])
-    }
-
-    /// A simple point text as `<text>`, one `<tspan>` per line; `None`
-    /// if its layout needs what SVG 1.1 lacks.
+    /// A simple point text as `<text>`, one `<tspan>` per line, or along
+    /// its path in a `<textPath>`; `None` if its layout needs what SVG 1.1
+    /// lacks.
     fn text(&mut self, text: &TextData, layer: &Layer) -> Option<El> {
         if text.frame.is_some() || text.text.is_empty() {
             return None;
@@ -959,11 +1084,14 @@ impl Writer {
         if !simple {
             return None;
         }
+        let on_path = match &text.path {
+            Some(tp) => Some(self.on_path(text, tp, layer)?),
+            None => None,
+        };
         let anchor = match text.paragraphs[0].align {
-            TextAlign::Left => None,
+            TextAlign::Left | TextAlign::Justify => None,
             TextAlign::Center => Some("middle"),
             TextAlign::Right => Some("end"),
-            TextAlign::Justify => None,
         };
         let [a, b, c, dd] = text.transform;
         let (ox, oy) = (
@@ -984,6 +1112,8 @@ impl Writer {
         };
         el.style("font-family", &family);
         el.style("font-size", &self.num(first.size));
+        // The type layers keep a variable font's optical size as it is.
+        el.style("font-optical-sizing", "none");
         if first.italic {
             el.style("font-style", "italic");
         }
@@ -1005,43 +1135,55 @@ impl Writer {
             el.style("text-anchor", anchor);
         }
         // The runs' styles that differ, by byte ranges.
-        let mut runs: Vec<(std::ops::Range<usize>, &crate::text::CharStyle)> = Vec::new();
+        let mut runs: Vec<(std::ops::Range<usize>, &CharStyle)> = Vec::new();
         let mut at = 0;
         for r in &text.runs {
             runs.push((at..at + r.len, &r.style));
             at += r.len;
         }
-        let style_of = |w: &Self, s: &crate::text::CharStyle| {
-            let mut v: Vec<(&'static str, String)> = Vec::new();
-            let [r, g, b, a] = s.color;
-            v.push(("fill", hex([r, g, b])));
-            if a < 255 {
-                v.push(("fill-opacity", number(f64::from(a) / 255.0, 3)));
-            }
-            if s.weight != 400 {
-                v.push(("font-weight", s.weight.to_string()));
-            }
-            let mut deco = Vec::new();
-            if s.underline {
-                deco.push("underline");
-            }
-            if s.strikethrough {
-                deco.push("line-through");
-            }
-            if !deco.is_empty() {
-                v.push(("text-decoration", deco.join(" ")));
-            }
-            let _ = w;
-            v
-        };
         // Shared by every run: on the text itself.
-        let base = style_of(self, first);
+        let base = run_style(first);
         let shared: Vec<(&'static str, String)> = base
             .iter()
-            .filter(|p| runs.iter().all(|(_, s)| style_of(self, s).contains(p)))
+            .filter(|p| runs.iter().all(|(_, s)| run_style(s).contains(p)))
             .cloned()
             .collect();
         el.style.extend(shared.iter().cloned());
+        // The text of `start..end` into `span`: as it is, or in pieces
+        // styled as they differ.
+        let fill = |span: &mut El, start: usize, end: usize| {
+            let pieces: Vec<El> = runs
+                .iter()
+                .filter_map(|(r, s)| {
+                    let (a, b) = (r.start.max(start), r.end.min(end));
+                    (a < b).then(|| {
+                        let mut piece = El::new("tspan");
+                        piece.style = run_style(s).into_iter().filter(|p| !shared.contains(p)).collect();
+                        piece.text = Some(text.text[a..b].to_owned());
+                        piece
+                    })
+                })
+                .collect();
+            match &pieces[..] {
+                [one] if one.style.is_empty() => span.text = one.text.clone(),
+                _ => span.children = pieces,
+            }
+            if span.text.is_none() && span.children.is_empty() {
+                span.text = Some(String::new());
+            }
+        };
+        if let Some((id, offset, shift)) = on_path {
+            let mut span = El::new("textPath");
+            span.attr("xlink:href", &format!("#{id}"));
+            span.attr("startOffset", &self.num(offset));
+            if shift != 0.0 {
+                // Up from the path, where the line goes down.
+                span.style("baseline-shift", &self.num(-shift));
+            }
+            fill(&mut span, 0, text.text.len());
+            el.children.push(span);
+            return Some(el);
+        }
         let line = first.line_height();
         let mut start = 0;
         for (n, line_text) in text.text.split('\n').enumerate() {
@@ -1049,40 +1191,62 @@ impl Writer {
             let mut tspan = El::new("tspan");
             tspan.attr("x", "0");
             tspan.attr("y", &self.num(line * n as f32));
-            let pieces: Vec<El> = runs
-                .iter()
-                .filter_map(|(r, s)| {
-                    let (a, b) = (r.start.max(start), r.end.min(end));
-                    (a < b).then(|| {
-                        let mut piece = El::new("tspan");
-                        piece.style = style_of(self, s)
-                            .into_iter()
-                            .filter(|p| !shared.contains(p))
-                            .collect();
-                        piece.text = Some(text.text[a..b].to_owned());
-                        piece
-                    })
-                })
-                .collect();
-            match &pieces[..] {
-                [one] if one.style.is_empty() => tspan.text = one.text.clone(),
-                _ => tspan.children = pieces,
-            }
-            if tspan.text.is_none() && tspan.children.is_empty() {
-                tspan.text = Some(String::new());
-            }
+            fill(&mut tspan, start, end);
             el.children.push(tspan);
             start = end + 1;
         }
         Some(el)
     }
 
-    /// A layer's pixels as a PNG image, if the options keep them.
-    fn image(&mut self, layer: &Layer) -> Option<El> {
+    /// Type on a path as SVG lays it (glyphs turned with the path by
+    /// their middle, the Rainbow effect): the path's id (defined, in the
+    /// text's coordinates, the other way when flipped), the start offset
+    /// along it and the line's shift down from it. `None` when SVG would
+    /// show it otherwise: another effect, more than a line, glyphs past
+    /// the start or the end (hidden here, shown by SVG), no layout.
+    fn on_path(&mut self, text: &TextData, tp: &TextPath, layer: &Layer) -> Option<(String, f32, f32)> {
+        if tp.effect != PathEffect::Rainbow || text.text.contains('\n') {
+            return None;
+        }
+        let layout = self.job.layouts.get(&layer.id)?;
+        let [line] = &layout.lines[..] else {
+            return None;
+        };
+        let placer = Placer::of(text, layout)?;
+        let (lo, hi) = placer.span();
+        let origin = match text.paragraphs.first().map_or(TextAlign::Left, |p| p.align) {
+            TextAlign::Left | TextAlign::Justify => lo,
+            TextAlign::Center => (lo + hi) / 2.0,
+            TextAlign::Right => hi,
+        };
+        const SLACK: f32 = 0.5;
+        if origin + line.x0 < lo - SLACK || origin + line.x1 > hi + SLACK {
+            return None;
+        }
+        let (ascent, descent) = (-line.top, line.bottom);
+        let shift = match tp.align {
+            PathAlign::Baseline => 0.0,
+            PathAlign::Ascender => ascent,
+            PathAlign::Descender => -descent,
+            PathAlign::Center => (ascent - descent) / 2.0,
+        };
+        let mut path = tp.path.clone();
+        if tp.flip {
+            reverse(&mut path);
+        }
+        let id = self.def_id("text-path");
+        let mut el = El::new("path");
+        el.attr("id", &id);
+        el.attr("d", &self.d(&[path], Pt { x: 0.0, y: 0.0 }));
+        self.defs.push(el);
+        Some((id, origin, shift))
+    }
+
+    /// Pixels at `offset` as a PNG image, if the options keep them.
+    fn image(&mut self, image: &RgbaImage, offset: (i64, i64)) -> Option<El> {
         if self.o.images == Images::None {
             return None;
         }
-        let image = layer.image();
         let (w, h) = image.dimensions();
         if w == 0 || h == 0 || image.pixels().all(|p| p[3] == 0) {
             return None;
@@ -1094,11 +1258,14 @@ impl Writer {
                 self.linked.push((name.clone(), png));
                 name
             }
-            _ => format!("data:image/png;base64,{}", base64(&png)),
+            _ => {
+                let data = base64::engine::general_purpose::STANDARD.encode(&png);
+                format!("data:image/png;base64,{data}")
+            }
         };
         let mut el = El::new("image");
-        el.attr("x", &layer.offset.0.to_string())
-            .attr("y", &layer.offset.1.to_string())
+        el.attr("x", &offset.0.to_string())
+            .attr("y", &offset.1.to_string())
             .attr("width", &w.to_string())
             .attr("height", &h.to_string())
             .attr("xlink:href", &href);
@@ -1137,157 +1304,28 @@ impl Writer {
     }
 }
 
-/// The components as one path filled nonzero, turned so as to give the
-/// area their operations do, if they can: all combined (each turned the
-/// same way), or holes each within one of the combined ones (turned the
-/// other way). `None`: masks are needed.
-fn compound(parts: &[SubPath]) -> Option<Vec<SubPath>> {
-    let polygons: Vec<Vec<Pt>> = parts.iter().map(|s| s.flatten(0.25)).collect();
-    let areas: Vec<f32> = polygons.iter().map(|p| signed_area(p)).collect();
-    let ops: Vec<PathOp> = (parts.iter().enumerate())
-        .map(|(i, s)| if i == 0 { PathOp::Combine } else { s.op })
-        .collect();
-    let combined = ops.iter().take_while(|o| **o == PathOp::Combine).count();
-    if ops[combined..].iter().any(|o| *o != PathOp::Subtract) {
-        return None;
+/// A run's own style: color, weight, decorations.
+fn run_style(s: &CharStyle) -> Vec<(&'static str, String)> {
+    let mut v: Vec<(&'static str, String)> = Vec::new();
+    let [r, g, b, a] = s.color;
+    v.push(("fill", hex([r, g, b])));
+    if a < 255 {
+        v.push(("fill-opacity", number(f64::from(a) / 255.0, 3)));
     }
-    // Every component outline simple: turning it gives the same area.
-    if polygons.iter().any(|p| crosses_itself(p)) {
-        return None;
+    if s.weight != 400 {
+        v.push(("font-weight", s.weight.to_string()));
     }
-    let holes = &polygons[combined..];
-    for (k, hole) in holes.iter().enumerate() {
-        // Within exactly one combined component, crossing none.
-        let mut within = (0..combined).filter(|&i| {
-            hole.iter().all(|&p| inside(&polygons[i], p)) && !edges_cross(&polygons[i], hole)
-        });
-        let one = within.next();
-        let overlapping = (0..combined).filter(|&i| {
-            Some(i) != one && (hole.iter().any(|&p| inside(&polygons[i], p)) || edges_cross(&polygons[i], hole))
-        });
-        if one.is_none() || overlapping.count() > 0 {
-            return None;
-        }
-        // Holes apart from each other.
-        for other in &holes[k + 1..] {
-            if edges_cross(hole, other)
-                || other.iter().any(|&p| inside(hole, p))
-                || hole.iter().any(|&p| inside(other, p))
-            {
-                return None;
-            }
-        }
+    let mut deco = Vec::new();
+    if s.underline {
+        deco.push("underline");
     }
-    // Combined components apart, or nested the same way.
-    Some(
-        parts
-            .iter()
-            .enumerate()
-            .map(|(i, s)| {
-                let positive = i < combined;
-                if (areas[i] >= 0.0) == positive {
-                    s.clone()
-                } else {
-                    reversed(s)
-                }
-            })
-            .collect(),
-    )
-}
-
-fn signed_area(p: &[Pt]) -> f32 {
-    let n = p.len();
-    (0..n)
-        .map(|i| {
-            let (a, b) = (p[i], p[(i + 1) % n]);
-            a.x * b.y - b.x * a.y
-        })
-        .sum::<f32>()
-        / 2.0
-}
-
-/// Inside the closed polygon `poly` (nonzero, its own outline simple).
-fn inside(poly: &[Pt], p: Pt) -> bool {
-    let n = poly.len();
-    let mut winding = 0;
-    for i in 0..n {
-        let (a, b) = (poly[i], poly[(i + 1) % n]);
-        let cross = (b.x - a.x) * (p.y - a.y) - (p.x - a.x) * (b.y - a.y);
-        if a.y <= p.y {
-            if b.y > p.y && cross > 0.0 {
-                winding += 1;
-            }
-        } else if b.y <= p.y && cross < 0.0 {
-            winding -= 1;
-        }
+    if s.strikethrough {
+        deco.push("line-through");
     }
-    winding != 0
-}
-
-fn segments_cross(a: Pt, b: Pt, c: Pt, d: Pt) -> bool {
-    let o = |p: Pt, q: Pt, r: Pt| (q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x);
-    let (d1, d2) = (o(c, d, a), o(c, d, b));
-    let (d3, d4) = (o(a, b, c), o(a, b, d));
-    ((d1 > 0.0 && d2 < 0.0) || (d1 < 0.0 && d2 > 0.0))
-        && ((d3 > 0.0 && d4 < 0.0) || (d3 < 0.0 && d4 > 0.0))
-}
-
-fn edges(p: &[Pt]) -> impl Iterator<Item = (Pt, Pt)> + '_ {
-    (0..p.len()).map(move |i| (p[i], p[(i + 1) % p.len()]))
-}
-
-/// Whether an edge of `a` crosses one of `b` (boxes first: most don't
-/// meet at all).
-fn edges_cross(a: &[Pt], b: &[Pt]) -> bool {
-    let bounds = |p: &[Pt]| {
-        p.iter()
-            .fold(None, |acc: Option<Bounds>, &q| Some(acc.map_or(Bounds::of(q, q), |b| b.add(q))))
-    };
-    match (bounds(a), bounds(b)) {
-        (Some(ba), Some(bb)) if ba.intersects(&bb) => {}
-        _ => return false,
+    if !deco.is_empty() {
+        v.push(("text-decoration", deco.join(" ")));
     }
-    edges(a).any(|(p, q)| edges(b).any(|(r, s)| segments_cross(p, q, r, s)))
-}
-
-/// Whether two edges of the polygon cross (not neighbors).
-fn crosses_itself(p: &[Pt]) -> bool {
-    let n = p.len();
-    if !(4..=4096).contains(&n) {
-        // Too long to check: masks are exact anyway.
-        return n > 4096;
-    }
-    for i in 0..n {
-        for j in i + 2..n {
-            if i == 0 && j == n - 1 {
-                continue;
-            }
-            let (a, b) = (p[i], p[(i + 1) % n]);
-            let (c, d) = (p[j], p[(j + 1) % n]);
-            if segments_cross(a, b, c, d) {
-                return true;
-            }
-        }
-    }
-    false
-}
-
-/// The component run the other way.
-fn reversed(s: &SubPath) -> SubPath {
-    let anchors: Vec<Anchor> = s
-        .anchors
-        .iter()
-        .rev()
-        .map(|a| Anchor {
-            before: a.after,
-            after: a.before,
-            ..*a
-        })
-        .collect();
-    SubPath {
-        anchors,
-        ..s.clone()
-    }
+    v
 }
 
 /// The `n`th minimal id: a, b, … z, aa, ab…
@@ -1325,24 +1363,6 @@ fn png(image: &RgbaImage) -> Option<Vec<u8>> {
     let mut out = std::io::Cursor::new(Vec::new());
     image.write_to(&mut out, image::ImageFormat::Png).ok()?;
     Some(out.into_inner())
-}
-
-/// Base64 (RFC 4648, padded).
-pub(crate) fn base64(data: &[u8]) -> String {
-    const ABC: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
-    for chunk in data.chunks(3) {
-        let b = [chunk[0], *chunk.get(1).unwrap_or(&0), *chunk.get(2).unwrap_or(&0)];
-        let n = (u32::from(b[0]) << 16) | (u32::from(b[1]) << 8) | u32::from(b[2]);
-        for k in 0..4 {
-            if k <= chunk.len() {
-                out.push(ABC[(n >> (18 - 6 * k) & 63) as usize] as char);
-            } else {
-                out.push('=');
-            }
-        }
-    }
-    out
 }
 
 #[cfg(test)]
