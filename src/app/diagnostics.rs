@@ -12,7 +12,7 @@ use super::*;
 use crate::ai::models::Model;
 use crate::ai::runtime::Device;
 use crate::diag::{self, Doing, FrameStats, Freeze, Level, LogEntry, OpStats, TileStats};
-use crate::document::{HISTORY_BUDGET, TOTAL_HISTORY_BUDGET};
+use crate::document::{history_budget, total_history_budget};
 use ui_kit::color;
 
 /// Width of the window, default height of its body.
@@ -779,8 +779,8 @@ impl AtelierApp {
             t!("diag-sys-history-budget"),
             t!(
                 "diag-sys-history-budget-value",
-                active = size_text(HISTORY_BUDGET as u64),
-                total = size_text(TOTAL_HISTORY_BUDGET as u64)
+                active = size_text(history_budget() as u64),
+                total = size_text(total_history_budget() as u64)
             ),
         ));
         rows.push((t!("diag-sys-since"), ago(snap.since.elapsed())));
@@ -899,7 +899,7 @@ impl AtelierApp {
         r.push_str(&format!(
             "- History memory: {} of {} for all tabs\n",
             en_size(history),
-            en_size(TOTAL_HISTORY_BUDGET)
+            en_size(total_history_budget())
         ));
         let t = &snap.tiles;
         r.push_str(&format!(
@@ -1199,10 +1199,10 @@ fn cards(snap: &Snapshot) -> Vec<Card> {
             value: size_text(history as u64),
             detail: t!(
                 "diag-card-history-detail",
-                budget = size_text(TOTAL_HISTORY_BUDGET as u64),
+                budget = size_text(total_history_budget() as u64),
                 steps = steps
             ),
-            warn: history > TOTAL_HISTORY_BUDGET / 10 * 8,
+            warn: history > total_history_budget() / 10 * 8,
         },
         Card {
             glyph: icon::IMAGES,

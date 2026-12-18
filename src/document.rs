@@ -28,9 +28,12 @@ mod fade;
 mod color;
 mod crop;
 mod file_io;
+mod history_tiles;
 mod layers;
 mod masks;
 mod measures;
+#[cfg(test)]
+mod memory16_tests;
 mod native;
 mod pdf_open;
 mod psd;
@@ -91,14 +94,32 @@ const MAX_UNDO: usize = 50;
 /// (a cancelled transform, a rollback) and give them all back.
 const MAX_EVICTED: usize = 16;
 
-/// Memory the undo history of a document may keep beyond its current state:
-/// 1 GiB still holds about ten steps on a 24 MP layer. The last step is
-/// always kept. The documents set aside in other tabs share
-/// [`TOTAL_HISTORY_BUDGET`] with it.
+/// [`history_budget`] in tests.
+#[cfg(test)]
 pub const HISTORY_BUDGET: usize = 1 << 30;
 
-/// Memory the histories of all open documents may keep together.
-pub const TOTAL_HISTORY_BUDGET: usize = 2 << 30;
+/// [`total_history_budget`] in tests.
+#[cfg(test)]
+const TOTAL_HISTORY_BUDGET: usize = 2 << 30;
+
+/// Memory the undo history of a document may keep beyond its current state,
+/// and the histories of all open documents together, on a computer of `ram`
+/// bytes: a quarter of it (at least 512 MiB), and three eighths (at least
+/// 1 GiB). The history keeps only the tiles a step changed (see
+/// `history_tiles`): 512 MiB holds dozens of brush strokes on a 24 MP
+/// layer. The last step is always kept.
+pub fn history_budgets(ram: u64) -> (usize, usize) {
+    let one = (ram / 4).max(512 << 20);
+    let all = (ram / 8 * 3).max(one).max(1 << 30);
+    let size = |b: u64| usize::try_from(b).unwrap_or(usize::MAX);
+    (size(one), size(all))
+}
+
+#[cfg(not(test))]
+fn budgets() -> (usize, usize) {
+    static BUDGETS: std::sync::OnceLock<(usize, usize)> = std::sync::OnceLock::new();
+    *BUDGETS.get_or_init(|| history_budgets(file_io::ram()))
+}
 
 #[cfg(test)]
 thread_local! {
@@ -108,14 +129,27 @@ thread_local! {
         const { std::cell::Cell::new(None) };
 }
 
-/// [`HISTORY_BUDGET`] (in tests, as lowered on this thread).
-fn history_budget() -> usize {
+/// What the undo history of a document may keep (see [`history_budgets`];
+/// in tests, [`HISTORY_BUDGET`] or as lowered on this thread). The
+/// documents set aside in other tabs share [`total_history_budget`] with it.
+pub fn history_budget() -> usize {
     #[cfg(test)]
-    if let Some(budget) = TEST_HISTORY_BUDGET.get() {
-        return budget;
-    }
-    HISTORY_BUDGET
+    return TEST_HISTORY_BUDGET.get().unwrap_or(HISTORY_BUDGET);
+    #[cfg(not(test))]
+    budgets().0
 }
+
+/// What the histories of all open documents may keep together.
+pub fn total_history_budget() -> usize {
+    #[cfg(test)]
+    return TOTAL_HISTORY_BUDGET.max(history_budget());
+    #[cfg(not(test))]
+    budgets().1
+}
+
+/// What cutting a painted layer to its content must free at least (see
+/// [`Document::fit_to_content`]): below, its frame stays.
+const FIT_MIN_BYTES: u64 = 1 << 20;
 
 /// Largest layer (in pixels, 1 GiB of RGBA) that merging or painting may
 /// create beyond the size of the canvas.
@@ -422,6 +456,7 @@ impl Layer {
         }
         use rayon::prelude::*;
         let from = before.as_raw();
+        self.rev = next_rev();
         let image = Arc::make_mut(&mut self.image);
         image
             .par_chunks_exact_mut(w * 4)
@@ -523,7 +558,7 @@ impl Layer {
 
     /// Its frame now starts at `offset`, the pixels staying where they are on
     /// the canvas (enlarged for painting, cut): this isn't a move, so a linked
-    /// Pattern Overlay stays too.
+    /// mask and a linked Pattern Overlay stay too.
     pub fn reframe(&mut self, offset: (i64, i64)) {
         let in_use = self.effects.pattern_overlay.in_use();
         let fill = &mut self.effects.pattern_overlay.fill;
@@ -531,7 +566,8 @@ impl Layer {
             fill.phase.0 += (self.offset.0 - offset.0) as f32;
             fill.phase.1 += (self.offset.1 - offset.1) as f32;
         }
-        self.offset = offset;
+        let old = std::mem::replace(&mut self.offset, offset);
+        self.edit_mask(old, |_| {});
     }
 
     /// The tiles of its patterns after the image's geometry changed by `a`,
@@ -900,6 +936,9 @@ struct State {
     image_meta: Option<Arc<ImageMetadata>>,
     /// Identifies the state (whether it is the one saved).
     id: u64,
+    /// The pixels of `layers` the history keeps in tiles (see
+    /// `history_tiles`), by index; empty while they are whole.
+    packed: Vec<Option<Arc<history_tiles::Packed>>>,
 }
 
 /// A step of the history: the state on one side of it (before it in the
@@ -1410,16 +1449,18 @@ impl Document {
             filter_mask_target: self.filter_mask_target,
             image_meta: self.file_metadata.image.clone(),
             id: self.state_id,
+            packed: Vec::new(),
         }
     }
 
     /// Replaces the current state with `s` and returns the old one (without
     /// copy). A mask being edited is given its place back first: what it
     /// was painting is replaced too.
-    fn restore(&mut self, s: State) -> State {
+    fn restore(&mut self, mut s: State) -> State {
         if let Some(real) = self.swapped.take() {
             self.layers[self.active] = *real;
         }
+        s.unpack(&self.layers);
         // Folding a group is not a step: the groups stay as they are shown.
         let folds: Vec<(u64, bool)> = self
             .layers
@@ -1448,6 +1489,7 @@ impl Document {
             ),
             image_meta: std::mem::replace(&mut self.file_metadata.image, s.image_meta),
             id: std::mem::replace(&mut self.state_id, s.id),
+            packed: Vec::new(),
         };
         for l in &mut self.layers {
             if let LayerKind::Group { expanded } = &mut l.kind
@@ -1470,8 +1512,11 @@ impl Document {
     }
 
     /// Records an already captured state (to add it only if something changed).
-    fn push_state(&mut self, state: State, name: String) {
+    fn push_state(&mut self, mut state: State, name: String) {
         let _measured = crate::diag::timer("History: record step");
+        if let Some(prev) = self.undo.back() {
+            state.pack(&prev.state.near());
+        }
         self.seq += 1;
         self.undo.push_back(Step {
             state,
@@ -1504,6 +1549,7 @@ impl Document {
         {
             self.dropped_redo = None;
         }
+        self.pack_unshared();
         self.trim_history(history_budget());
         self.step += 1;
         self.state_id = next_rev();
@@ -1545,6 +1591,9 @@ impl Document {
         };
         for l in layers {
             l.buffers(&mut buffers);
+        }
+        for p in state.iter().flat_map(|s| s.packed.iter().flatten()) {
+            p.buffers(&mut buffers);
         }
         if state.is_none()
             && let Some(real) = &self.swapped
@@ -1744,7 +1793,9 @@ impl Document {
         let Some(prev) = self.undo.pop_back() else {
             return false;
         };
-        let state = self.restore(prev.state);
+        let near = prev.state.near();
+        let mut state = self.restore(prev.state);
+        state.pack(&near);
         self.redo.push(Step { state, ..prev });
         self.dropped_redo = None;
         self.evicted.clear();
@@ -1757,7 +1808,9 @@ impl Document {
         let Some(next) = self.redo.pop() else {
             return false;
         };
-        let state = self.restore(next.state);
+        let near = next.state.near();
+        let mut state = self.restore(next.state);
+        state.pack(&near);
         self.undo.push_back(Step { state, ..next });
         self.dropped_redo = None;
         self.evicted.clear();
@@ -1969,7 +2022,8 @@ impl Document {
     /// a counter per document, skipping names already in use).
     pub fn add_empty_layer(&mut self) {
         let name = self.next_layer_name();
-        self.add_layer(name, RgbaImage::new(self.canvas.0, self.canvas.1), (0, 0));
+        // Without pixels: it grows when painted (see `begin_paint`).
+        self.add_layer(name, RgbaImage::new(0, 0), (0, 0));
     }
 
     /// "Layer n", n never used before in the document.
@@ -2763,6 +2817,46 @@ impl Document {
         image::imageops::replace(&mut image, layer.image(), rect.x - u.x, rect.y - u.y);
         layer.replace_pixels(image);
         layer.reframe((u.x, u.y));
+        true
+    }
+
+    /// Cuts the frame of layer `i`, plain pixels, to what it holds (see
+    /// [`Layer::content_bounds`]) when that frees a quarter of it and at
+    /// least [`FIT_MIN_BYTES`]: painting enlarged it to the canvas. The
+    /// pixels stay where they are, beyond the canvas too. Returns whether
+    /// the frame changed.
+    pub fn fit_to_content(&mut self, i: usize) -> bool {
+        let Some(layer) = self.layers.get_mut(i) else {
+            return false;
+        };
+        if !layer.has_pixels()
+            || layer.text.is_some()
+            || layer.shape.is_some()
+            || layer.smart.is_some()
+            || layer.artboard.is_some()
+        {
+            return false;
+        }
+        let rect = layer.rect();
+        let area = u64::from(rect.w) * u64::from(rect.h);
+        let content = layer.content_bounds();
+        let kept = content.map_or(0, |c| u64::from(c.w) * u64::from(c.h));
+        if area == 0 || kept * 4 > area * 3 || (area - kept) * 4 < FIT_MIN_BYTES {
+            return false;
+        }
+        let (image, at) = match content {
+            Some(c) => {
+                let (x, y) = ((c.x - rect.x) as u32, (c.y - rect.y) as u32);
+                let image = image::imageops::crop_imm(layer.image(), x, y, c.w, c.h).to_image();
+                (image, (c.x, c.y))
+            }
+            None => (RgbaImage::new(0, 0), (rect.x, rect.y)),
+        };
+        let (w, h) = image.dimensions();
+        layer.image = Arc::new(image);
+        layer.rev = next_rev();
+        layer.bounds.set(Some((layer.rev, (w * h > 0).then_some([0, 0, w, h]))));
+        layer.reframe(at);
         true
     }
 
@@ -4270,18 +4364,17 @@ mod tests {
     #[test]
     fn a_dropped_redo_list_counts_in_the_budget() {
         let mut doc = Document::new(RgbaImage::new(256, 256), None);
-        for _ in 0..4 {
+        let filled = |v: u8| RgbaImage::from_pixel(256, 256, image::Rgba([v; 4]));
+        for v in 1..5 {
             doc.checkpoint("paint".into());
-            doc.active_layer_mut()
-                .replace_pixels(RgbaImage::new(256, 256));
+            doc.active_layer_mut().replace_pixels(filled(v));
         }
         doc.undo();
         doc.undo();
         // A new step: the undone ones stay (in case it changes nothing),
         // counted.
         doc.checkpoint("paint".into());
-        doc.active_layer_mut()
-            .replace_pixels(RgbaImage::new(256, 256));
+        doc.active_layer_mut().replace_pixels(filled(9));
         doc.checkpoint("paint".into());
         assert!(doc.dropped_redo.is_some());
         let with = doc.history_bytes();
@@ -4345,15 +4438,17 @@ mod tests {
 
     #[test]
     fn history_keeps_to_its_memory_budget() {
-        // 64 MiB per step: the budget holds 16 of them, the count limit 30.
-        let mut doc = Document::new(RgbaImage::new(4096, 4096), None);
-        for _ in 0..MAX_UNDO {
+        // 4 MiB per step: the budget holds 16 of them, the count limit 50.
+        TEST_HISTORY_BUDGET.set(Some(64 << 20));
+        let mut doc = Document::new(RgbaImage::new(1024, 1024), None);
+        for v in 0..MAX_UNDO {
             doc.checkpoint("step".into());
-            doc.active_layer_mut()
-                .replace_pixels(RgbaImage::new(4096, 4096));
+            let image = RgbaImage::from_pixel(1024, 1024, image::Rgba([v as u8 + 1; 4]));
+            doc.active_layer_mut().replace_pixels(image);
         }
-        // The newest step shares its pixels with the current state.
-        assert_eq!(doc.undo.len(), HISTORY_BUDGET / (4096 * 4096 * 4) + 1);
+        // Each step keeps its own tiles.
+        assert_eq!(doc.undo.len(), 16);
+        TEST_HISTORY_BUDGET.set(None);
         // Steps that share their pixels cost nothing: the count limit applies.
         let mut doc = Document::new(RgbaImage::new(4096, 4096), None);
         for _ in 0..MAX_UNDO + 1 {

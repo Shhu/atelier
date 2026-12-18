@@ -8,6 +8,7 @@ use image::RgbaImage;
 
 use super::dialogs::{DialogSpec, block, floating_dialog, gap_between_blocks, help};
 use super::keys;
+use super::paint_tools::grow_dirty;
 use super::models_window::{self, AfterDownload};
 use super::*;
 use crate::ai::models::Model;
@@ -757,7 +758,7 @@ impl AtelierApp {
             window,
             self.retouch.seen.as_deref(),
         );
-        self.stroke_dirty = Some(self.stroke_dirty.map_or(window, |d| d.union(window)));
+        self.stroke_dirty = grow_dirty(self.stroke_dirty, layer.offset, window);
     }
 
     /// End of a retouching stroke: the Healing Brush heals it whole, the
@@ -781,7 +782,7 @@ impl AtelierApp {
                     return None;
                 }
                 heal_tiles(&stroke, layer.pixels_mut(), window, seen.as_deref(), None);
-                self.stroke_dirty = Some(self.stroke_dirty.map_or(window, |d| d.union(window)));
+                self.stroke_dirty = grow_dirty(self.stroke_dirty, layer.offset, window);
                 Some(stroke)
             }
             Tool::SpotHealing => {
@@ -874,7 +875,8 @@ impl AtelierApp {
                     region.x as i64,
                     region.y as i64,
                 );
-                self.stroke_dirty = Some(self.stroke_dirty.map_or(region, |d| d.union(region)));
+                let offset = doc.active_layer().offset;
+                self.stroke_dirty = grow_dirty(self.stroke_dirty, offset, region);
                 doc.end_paint();
             }
             None => {
@@ -1064,7 +1066,8 @@ impl AtelierApp {
                 w: pixels.width(),
                 h: pixels.height(),
             };
-            self.stroke_dirty = Some(self.stroke_dirty.map_or(r, |d| d.union(r)));
+            let offset = doc.active_layer().offset;
+            self.stroke_dirty = grow_dirty(self.stroke_dirty, offset, r);
             doc.hold_effects(false);
             doc.end_paint();
             // Edit › Fill (Content-Aware) can be faded, like the other fills.
