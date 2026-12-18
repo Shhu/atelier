@@ -360,9 +360,9 @@ fn undoing_a_dab_writes_back_only_its_tiles() {
         assert!(doc.undo());
         assert!(snapshot(&doc) == states[j], "undone to {j}");
     }
-    for j in 1..=3 {
+    for (j, state) in states.iter().enumerate().skip(1) {
         assert!(doc.redo());
-        assert!(snapshot(&doc) == states[j], "redone to {j}");
+        assert!(snapshot(&doc) == *state, "redone to {j}");
     }
     // Some undo found its state packed: written in the same buffer.
     assert!(doc.undo() && doc.undo());
@@ -398,7 +398,8 @@ fn the_history_keeps_no_second_copy_of_the_pixels_shown() {
             assert_eq!(bytes, doc.history_walk(true), "{extra_steps} {what}");
         };
         check(&doc, "2 changes");
-        let moves: [(&str, fn(&mut Document, usize) -> bool); 6] = [
+        type Move = fn(&mut Document, usize) -> bool;
+        let moves: [(&str, Move); 6] = [
             ("undo", |d, _| d.undo()),
             ("undo 2", |d, _| d.undo()),
             ("redo", |d, _| d.redo()),
