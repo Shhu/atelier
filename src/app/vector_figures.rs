@@ -178,6 +178,8 @@ struct FigureDrag {
     /// Ctrl held: the star's inner radius, or the spiral's decay and
     /// radius, kept from when it was pressed.
     ctrl: Option<(f32, f32)>,
+    /// Esc: dropped, until the pointer is released.
+    cancelled: bool,
 }
 
 /// A figure's dialog (a click on the canvas): its settings being edited,
@@ -421,6 +423,7 @@ impl AtelierApp {
             last: p,
             made: None,
             ctrl: None,
+            cancelled: false,
         });
     }
 
@@ -428,6 +431,22 @@ impl AtelierApp {
         let Some(mut drag) = self.vector.figures.drag.take() else {
             return;
         };
+        // Esc gives the figure up, as if never drawn.
+        let escape = self
+            .ctx
+            .input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape));
+        if escape && !drag.cancelled {
+            drag.cancelled = true;
+            if drag.made.take().is_some()
+                && let Some(doc) = &mut self.doc
+            {
+                doc.discard_step();
+            }
+        }
+        if drag.cancelled {
+            self.vector.figures.drag = Some(drag);
+            return;
+        }
         let (space, keys) = self.ctx.input(|i| {
             let k = |key| i.key_pressed(key);
             (
@@ -478,6 +497,9 @@ impl AtelierApp {
         let Some(drag) = self.vector.figures.drag.take() else {
             return;
         };
+        if drag.cancelled {
+            return;
+        }
         match drag.made {
             None => {
                 self.vector.figures.dialog = Some(FigureDialog {

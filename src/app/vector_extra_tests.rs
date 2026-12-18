@@ -576,3 +576,18 @@ fn figure_capture() {
     let image = h.render().expect("render");
     image.save(&out).expect("writing the capture");
 }
+
+/// Esc during a figure's drag gives it up: no layer, no step, no dialog
+/// on release; the next drag draws again.
+#[test]
+fn esc_gives_up_a_figure_being_drawn() {
+    let mut h = app(Tool::Shape(ShapeTool::Star));
+    let layers = doc(&h).layers.len();
+    let steps = doc(&h).history().0.len();
+    drag_keys(&mut h, (20.0, 20.0), (60.0, 60.0), &[Key::Escape], (80.0, 80.0), Modifiers::NONE);
+    assert_eq!(doc(&h).layers.len(), layers);
+    assert_eq!(doc(&h).history().0.len(), steps);
+    assert!(h.state().vector.figures.dialog.is_none());
+    drag(&mut h, (20.0, 20.0), (80.0, 80.0), Modifiers::NONE);
+    assert_eq!(doc(&h).layers.len(), layers + 1);
+}
