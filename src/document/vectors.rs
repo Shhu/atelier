@@ -70,6 +70,32 @@ impl Layer {
         (full.w, full.h) == self.size()
             && intersect(moved, limit) == Some(moved)
     }
+    /// Box (canvas) of what it shows: its visible pixels, or for a shape
+    /// whose image is cut by the limit, its whole shape (what the image
+    /// would show once moved within it).
+    pub fn shown_bounds(&self) -> Option<PixelRect> {
+        let pixels = self.content_bounds();
+        let Some(shape) = self.shape.as_deref() else {
+            return pixels;
+        };
+        let Some(full) = shape.extent() else {
+            return pixels;
+        };
+        let rendered = pixel_box(full);
+        if (rendered.x, rendered.y) == (0, 0) && (rendered.w, rendered.h) == self.size() {
+            return pixels;
+        }
+        // Cut: the shape's own box (without the margin the extent keeps
+        // for anti-aliasing).
+        let b = pixel_box(full.expand(-1.0));
+        let b = PixelRect {
+            x: b.x + self.offset.0,
+            y: b.y + self.offset.1,
+            ..b
+        };
+        Some(pixels.map_or(b, |p| p.union(b)))
+    }
+
     /// Its shape mapped by `a` (canvas coordinates, the layer having been
     /// at `old` before), rendered again. `false` if it has none.
     pub fn map_shape(&mut self, old: (i64, i64), a: &Affine, limit: PixelRect) -> bool {

@@ -3943,3 +3943,6 @@ fix18-native-psd-note-deep-groups = les groupes imbriqués sur plus de { $max }�
 fix18-jobs-failed = { $name } a échoué de façon inattendue : rien n'a été modifié.
 ## A command applied aside whose document changed meanwhile: its name.
 fix18-jobs-document-changed = { $name } : le document a changé entre-temps, rien n'a été fait.
+
+## Vector operations: a result refused as too complex (its outlines would take too many points).
+vop-status-too-complex = { $what } : le résultat serait trop complexe à calculer.

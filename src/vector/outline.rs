@@ -5,6 +5,8 @@
 //! curves are fitted again afterwards (Schneider's algorithm), corners
 //! kept.
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use i_overlay::core::fill_rule::FillRule;
 use i_overlay::core::overlay_rule::OverlayRule;
 use i_overlay::float::simplify::SimplifyShape;
@@ -29,17 +31,56 @@ const FLATTEN: f32 = 0.02;
 const FIT: f32 = 0.08;
 /// Turns sharper than this (radians) stay corners when fitting.
 const CORNER: f64 = 0.6;
-/// Step of the round joins and caps (radians per segment).
+/// Finest step of the round joins and caps (radians per segment), for
+/// the largest radii; smaller ones take fewer segments.
 const ROUND_STEP: f64 = 0.04;
+/// Coarsest step of the round joins and caps (radians per segment).
+const ROUND_STEP_MAX: f64 = 0.5;
 /// Coordinates beyond this are ignored (px): no geometry that large.
 const FAR: f32 = 1.0e7;
 /// How far the flattened outlines may be simplified before their
 /// overlays (px).
 const SIMPLIFY: f64 = 0.05;
-/// Most points the overlays take (more: simplified more).
+/// Most points the overlays take (more: simplified more, down to what
+/// keeps each component, and no further than [`SIMPLIFY_MAX`]).
 const MAX_POINTS: usize = 200_000;
+/// Points past which the outlines are simplified more coarsely, by the
+/// offset or the width (their overlays grow fast with the details).
+const HEAVY_POINTS: usize = 50_000;
+/// Farthest the outlines are simplified to stay within [`MAX_POINTS`] (px).
+const SIMPLIFY_MAX: f64 = 0.5;
 /// Most dashes outlined (more: the stroke outlined solid).
 const MAX_DASHES: f64 = 100_000.0;
+/// Most points a stroke's outline may take before its union (more: the
+/// result is refused as too complex).
+const MAX_STROKE_POINTS: usize = 3_000_000;
+/// Points of the polygons overlaid together before their results are
+/// merged (each step checks whether to stop).
+const CHUNK_POINTS: usize = 20_000;
+
+/// Why a geometry was not made.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stopped {
+    /// Its `stop` flag was set.
+    Cancelled,
+    /// It would take more points than the overlays are given.
+    TooComplex,
+}
+
+/// Fails once `stop` is set: checked between the steps of the work.
+fn go_on(stop: &AtomicBool) -> Result<(), Stopped> {
+    if stop.load(Ordering::Relaxed) {
+        Err(Stopped::Cancelled)
+    } else {
+        Ok(())
+    }
+}
+
+/// Never set: the work goes to its end.
+#[cfg(test)]
+fn never() -> AtomicBool {
+    AtomicBool::new(false)
+}
 
 fn to_p(q: Pt) -> P {
     [q.x as f64, q.y as f64]
@@ -47,6 +88,39 @@ fn to_p(q: Pt) -> P {
 
 fn usable(q: Pt) -> bool {
     q.x.is_finite() && q.y.is_finite() && q.x.abs() < FAR && q.y.abs() < FAR
+}
+
+/// Where the work on `path` is done from: the center of its anchors (in
+/// whole pixels), so that the polygons and fitted curves keep their
+/// precision far from the origin.
+fn local_origin(path: &Path) -> Pt {
+    let mut b: Option<[f32; 4]> = None;
+    for a in path.subpaths.iter().flat_map(|s| &s.anchors) {
+        let q = a.p;
+        if usable(q) {
+            b = Some(b.map_or([q.x, q.y, q.x, q.y], |b| {
+                [b[0].min(q.x), b[1].min(q.y), b[2].max(q.x), b[3].max(q.y)]
+            }));
+        }
+    }
+    b.map_or(pt(0.0, 0.0), |b| {
+        pt(((b[0] + b[2]) / 2.0).round(), ((b[1] + b[3]) / 2.0).round())
+    })
+}
+
+/// How far the many outlines of a stroke in `style` are simplified (see
+/// [`HEAVY_POINTS`]): details finer than a fortieth of its width go.
+fn stroke_eps(style: &StrokeStyle) -> f64 {
+    f64::from(style.width) / 40.0
+}
+
+/// The segment angle of round joins and caps of `radius` px: the arcs
+/// within about [`FLATTEN`] px of the circle.
+fn round_step(radius: f64) -> f64 {
+    let r = radius.abs().max(1e-6);
+    (8.0 * f64::from(FLATTEN) / r)
+        .sqrt()
+        .clamp(ROUND_STEP, ROUND_STEP_MAX)
 }
 
 /// A component's outline flattened (closing point not repeated), its
@@ -72,20 +146,53 @@ fn polyline(s: &SubPath, eps: f64) -> Vec<P> {
 }
 
 /// The components' polylines (see [`polyline`]), with at most
-/// [`MAX_POINTS`] points in all: simplified more if need be.
-fn polylines<'a>(subs: impl Iterator<Item = &'a SubPath>) -> Vec<(&'a SubPath, Vec<P>)> {
-    let mut lines: Vec<(&SubPath, Vec<P>)> = subs.map(|s| (s, polyline(s, SIMPLIFY))).collect();
-    let mut eps = SIMPLIFY;
-    loop {
-        let total: usize = lines.iter().map(|(_, l)| l.len()).sum();
-        if total <= MAX_POINTS {
-            return lines;
+/// [`MAX_POINTS`] points in all if possible: simplified more, each no
+/// further than what keeps it (a triangle, a segment) nor than
+/// [`SIMPLIFY_MAX`]; past that the overlays take them all. Past
+/// [`HEAVY_POINTS`], they are simplified within `coarse` at once.
+fn polylines<'a>(
+    subs: impl Iterator<Item = &'a SubPath>,
+    coarse: f64,
+    stop: &AtomicBool,
+) -> Result<Vec<(&'a SubPath, Vec<P>)>, Stopped> {
+    let mut lines: Vec<(&SubPath, Vec<P>)> = Vec::new();
+    for (k, s) in subs.enumerate() {
+        if k % 256 == 0 {
+            go_on(stop)?;
         }
-        eps *= (total as f64 / MAX_POINTS as f64).max(2.0);
-        for (s, l) in &mut lines {
-            *l = simplify(l, s.closed, eps);
-        }
+        lines.push((s, polyline(s, SIMPLIFY)));
     }
+    let mut total: usize = lines.iter().map(|(_, l)| l.len()).sum();
+    let mut eps = SIMPLIFY;
+    if total > HEAVY_POINTS && coarse > eps {
+        eps = coarse.min(SIMPLIFY_MAX);
+        total = simplified(&mut lines, eps, stop)?;
+    }
+    while total > MAX_POINTS && eps < SIMPLIFY_MAX {
+        eps = (eps * (total as f64 / MAX_POINTS as f64).max(2.0)).min(SIMPLIFY_MAX);
+        total = simplified(&mut lines, eps, stop)?;
+    }
+    Ok(lines)
+}
+
+/// `lines` simplified within `eps`, each no further than what keeps it:
+/// how many points they have left.
+fn simplified(lines: &mut [(&SubPath, Vec<P>)], eps: f64, stop: &AtomicBool) -> Result<usize, Stopped> {
+    let mut total = 0;
+    for (k, (s, l)) in lines.iter_mut().enumerate() {
+        if k % 256 == 0 {
+            go_on(stop)?;
+        }
+        let least = if s.closed { 3 } else { 2 };
+        if l.len() > least {
+            let fewer = simplify(l, s.closed, eps);
+            if fewer.len() >= least {
+                *l = fewer;
+            }
+        }
+        total += l.len();
+    }
+    Ok(total)
 }
 
 fn rule(op: PathOp) -> OverlayRule {
@@ -174,43 +281,65 @@ impl Set {
 /// below them, from the bottom: where the topmost covering a point
 /// combines (in), where it subtracts (out). Halves merged two by two, so
 /// that each point goes through a few overlays only.
-fn painted(mut parts: Vec<(bool, Set)>, out: bool) -> (Set, Set) {
+fn painted(mut parts: Vec<(bool, Set)>, out: bool, stop: &AtomicBool) -> Result<(Set, Set), Stopped> {
+    go_on(stop)?;
     if parts.len() == 1 {
         let (combine, set) = parts.pop().expect("one");
-        return if combine {
+        return Ok(if combine {
             (set, Set::default())
         } else {
             (Set::default(), set)
-        };
+        });
     }
     let upper = parts.split_off(parts.len() / 2);
-    let (lower_in, lower_out) = painted(parts, true);
-    let (upper_in, upper_out) = painted(upper, true);
+    let (lower_in, lower_out) = painted(parts, true, stop)?;
+    let (upper_in, upper_out) = painted(upper, true, stop)?;
     let inside = lower_in.minus(&upper_out);
     let outside = if out {
         lower_out.minus(&upper_in).union(upper_out)
     } else {
         Set::default()
     };
-    (inside.union(upper_in), outside)
+    Ok((inside.union(upper_in), outside))
+}
+
+/// The union of `sets`, merged two by two.
+fn merged(mut sets: Vec<Set>, stop: &AtomicBool) -> Result<Set, Stopped> {
+    go_on(stop)?;
+    if sets.len() <= 1 {
+        return Ok(sets.pop().unwrap_or_default());
+    }
+    let upper = sets.split_off(sets.len() / 2);
+    let (a, b) = (merged(sets, stop)?, merged(upper, stop)?);
+    Ok(a.union(b))
 }
 
 /// The area `path` fills: each component nonzero (implicitly closed),
 /// combined with those below it by its operation, as the shape layers
 /// draw it.
+#[cfg(test)]
 pub fn area(path: &Path) -> Areas {
+    area_within(path, SIMPLIFY, &never()).unwrap_or_default()
+}
+
+/// [`area`], its outlines simplified within `eps` (see [`polylines`]),
+/// stopped once `stop` is set.
+fn area_within(path: &Path, eps: f64, stop: &AtomicBool) -> Result<Areas, Stopped> {
     let mut acc = Set::default();
     // Combined and subtracted components not yet applied.
     let mut run: Vec<(bool, Set)> = Vec::new();
-    let flush = |acc: Set, run: &mut Vec<(bool, Set)>| {
+    let flush = |acc: Set, run: &mut Vec<(bool, Set)>| -> Result<Set, Stopped> {
         if run.is_empty() {
-            return acc;
+            return Ok(acc);
         }
-        let (inside, outside) = painted(std::mem::take(run), true);
-        acc.minus(&outside).union(inside)
+        let (inside, outside) = painted(std::mem::take(run), true, stop)?;
+        Ok(acc.minus(&outside).union(inside))
     };
     let subs = path.subpaths.iter().filter(|s| s.anchors.len() >= 2);
-    for (k, (s, c)) in polylines(subs).into_iter().enumerate() {
+    for (k, (s, c)) in polylines(subs, eps, stop)?.into_iter().enumerate() {
+        if k % 256 == 0 {
+            go_on(stop)?;
+        }
         let part = if c.len() >= 3 { vec![vec![c]] } else { Vec::new() };
         // The bottom component is the base, whatever its operation.
         let op = if k == 0 { PathOp::Combine } else { s.op };
@@ -220,30 +349,61 @@ pub fn area(path: &Path) -> Areas {
                 run.push((op == PathOp::Combine, set));
             }
             PathOp::Intersect | PathOp::Exclude => {
-                acc = flush(acc, &mut run);
+                acc = flush(acc, &mut run)?;
                 acc = Set::of(overlay(&acc.shapes, &part, rule(op)));
             }
         }
     }
-    flush(acc, &mut run).shapes
+    Ok(flush(acc, &mut run)?.shapes)
 }
 
-fn line_join(join: Join, miter_limit: f32) -> LineJoin<f64> {
+fn line_join(join: Join, miter_limit: f32, radius: f64) -> LineJoin<f64> {
     match join {
         // The miter is cut where it would reach `miter_limit` half widths:
         // at turns sharper than 2 asin(1 / limit).
         Join::Miter => LineJoin::Miter(2.0 * (1.0 / miter_limit.max(1.0) as f64).asin()),
-        Join::Round => LineJoin::Round(ROUND_STEP),
+        Join::Round => LineJoin::Round(round_step(radius)),
         Join::Bevel => LineJoin::Bevel,
     }
 }
 
-fn line_cap(cap: Cap) -> LineCap<P> {
+fn line_cap(cap: Cap, radius: f64) -> LineCap<P> {
     match cap {
         Cap::Butt => LineCap::Butt,
-        Cap::Round => LineCap::Round(ROUND_STEP),
+        Cap::Round => LineCap::Round(round_step(radius)),
         Cap::Square => LineCap::Square,
     }
+}
+
+/// Union of the strokes of `lines` (`closed`: rings) in `style`, stroked
+/// and merged a chunk at a time.
+fn strokes(
+    lines: Vec<Vec<P>>,
+    style: &IStroke<P>,
+    closed: bool,
+    stop: &AtomicBool,
+) -> Result<Vec<Set>, Stopped> {
+    let mut sets = Vec::new();
+    let mut chunk: Vec<Vec<P>> = Vec::new();
+    let mut points = 0;
+    let mut flush = |chunk: &mut Vec<Vec<P>>| -> Result<(), Stopped> {
+        go_on(stop)?;
+        if !chunk.is_empty() {
+            let parts = std::mem::take(chunk).stroke(style.clone(), closed);
+            sets.push(Set::of(union(parts)));
+        }
+        Ok(())
+    };
+    for l in lines {
+        points += l.len();
+        chunk.push(l);
+        if points >= CHUNK_POINTS {
+            flush(&mut chunk)?;
+            points = 0;
+        }
+    }
+    flush(&mut chunk)?;
+    Ok(sets)
 }
 
 /// Union of areas (overlapping ones merged).
@@ -257,31 +417,74 @@ fn union(parts: Areas) -> Areas {
 /// Offset Path: the area of `path` grown by `offset` px (shrunk when
 /// negative), its corners joined by `join`; its open components become
 /// the outline around them (`|offset|` on each side).
+#[cfg(test)]
 pub fn offset_path(path: &Path, offset: f32, join: Join, miter_limit: f32) -> Path {
+    offset_path_within(path, offset, join, miter_limit, &never()).unwrap_or_default()
+}
+
+/// [`offset_path`], stopped once `stop` is set.
+pub fn offset_path_within(
+    path: &Path,
+    offset: f32,
+    join: Join,
+    miter_limit: f32,
+    stop: &AtomicBool,
+) -> Result<Path, Stopped> {
     if !offset.is_finite() {
-        return Path::default();
+        return Ok(Path::default());
     }
-    let lj = line_join(join, miter_limit);
+    let o = local_origin(path);
+    let mut out = offset_local(&path.translated(-o), offset, join, miter_limit, stop)?;
+    out.translate(o);
+    Ok(out)
+}
+
+fn offset_local(
+    path: &Path,
+    offset: f32,
+    join: Join,
+    miter_limit: f32,
+    stop: &AtomicBool,
+) -> Result<Path, Stopped> {
+    let d = f64::from(offset);
+    let lj = line_join(join, miter_limit, d);
     let closed = Path {
         subpaths: path.subpaths.iter().filter(|s| s.closed).cloned().collect(),
     };
-    let mut parts = area(&closed);
+    // Many points: details finer than a fiftieth of the offset are not
+    // kept (the work grows fast with them: geom C1).
+    let eps = d.abs() / 50.0;
+    let mut parts = area_within(&closed, eps, stop)?;
     if offset != 0.0 && !parts.is_empty() {
-        let style = OutlineStyle::new(offset as f64).line_join(lj.clone());
-        parts = parts.outline(&style);
+        // Each shape on its own (so that the work can stop between them):
+        // shrunk, they stay apart; grown, they are merged again.
+        let style = OutlineStyle::new(d).line_join(lj.clone());
+        let mut sets = Vec::with_capacity(parts.len());
+        for (k, shape) in parts.into_iter().enumerate() {
+            if k % 64 == 0 {
+                go_on(stop)?;
+            }
+            sets.push(Set::of(vec![shape].outline(&style)));
+        }
+        parts = if offset < 0.0 {
+            sets.into_iter().flat_map(|s| s.shapes).collect()
+        } else {
+            merged(sets, stop)?.shapes
+        };
     }
     let open = path.subpaths.iter().filter(|s| !s.closed && s.anchors.len() >= 2);
-    let lines: Vec<Vec<P>> = polylines(open)
+    let lines: Vec<Vec<P>> = polylines(open, eps, stop)?
         .into_iter()
         .map(|(_, l)| l)
         .filter(|l| l.len() >= 2)
         .collect();
     if !lines.is_empty() && offset != 0.0 {
-        let style = IStroke::new(2.0 * offset.abs() as f64).line_join(lj);
-        parts.extend(lines.stroke(style, false));
-        parts = union(parts);
+        let style = IStroke::new(2.0 * d.abs()).line_join(lj);
+        let mut sets = strokes(lines, &style, false, stop)?;
+        sets.push(Set::of(parts));
+        parts = merged(sets, stop)?.shapes;
     }
-    areas_to_path(parts)
+    areas_to_path_within(parts, stop)
 }
 
 /// The dashes of a polyline (`dash` on, `gap` off, from its start; a
@@ -347,6 +550,14 @@ fn dashes(points: &[P], closed: bool, dash: f64, gap: f64) -> Vec<Vec<P>> {
     }
     if phase < dash && current.len() >= 2 {
         out.push(current);
+    } else if !closed && phase <= 1e-9 && current.len() == 1 && ring.len() >= 2 {
+        // A dash starting right at the end: a dot (for the caps), as drawn.
+        let (a, b) = (ring[ring.len() - 2], ring[ring.len() - 1]);
+        let len = (b[0] - a[0]).hypot(b[1] - a[1]);
+        if len > 0.0 {
+            let (ux, uy) = ((b[0] - a[0]) / len, (b[1] - a[1]) / len);
+            out.push(vec![[b[0] - ux * 1e-3, b[1] - uy * 1e-3], b]);
+        }
     }
     out
 }
@@ -360,14 +571,15 @@ fn length(points: &[P]) -> f64 {
 }
 
 /// The dash pattern actually outlined (px): none when the dashes would
-/// be too many, or when the caps close the gaps anyway.
+/// be too many, or when square caps close the gaps anyway (round caps
+/// leave scallops: their dashes stay).
 fn dash_pattern(style: &StrokeStyle, lines: &[(&SubPath, Vec<P>)]) -> Option<[f64; 2]> {
     let [d, g] = style.dash.filter(|[d, g]| d + g > 0.01)?.map(f64::from);
     if !(d.is_finite() && g.is_finite()) || d < 0.0 || g < 0.0 {
         return None;
     }
-    // Round or square caps reach half the width beyond each end.
-    if style.cap != Cap::Butt && g <= style.width as f64 {
+    // Square caps reach half the width beyond each end.
+    if style.cap == Cap::Square && g <= style.width as f64 {
         return None;
     }
     let total: f64 = lines
@@ -381,12 +593,14 @@ fn dash_pattern(style: &StrokeStyle, lines: &[(&SubPath, Vec<P>)]) -> Option<[f6
 }
 
 /// The area the stroke `style` covers along `path` (centered on it):
-/// caps, joins and dashes.
-pub fn stroke_area(path: &Path, style: &StrokeStyle) -> Areas {
+/// caps, joins and dashes; stopped once `stop` is set, refused past
+/// [`MAX_STROKE_POINTS`].
+fn stroke_area_within(path: &Path, style: &StrokeStyle, stop: &AtomicBool) -> Result<Areas, Stopped> {
     if !style.width.is_finite() || style.width <= 0.0 {
-        return Vec::new();
+        return Ok(Vec::new());
     }
-    let all = polylines(path.subpaths.iter().filter(|s| s.anchors.len() >= 2));
+    let eps = stroke_eps(style);
+    let all = polylines(path.subpaths.iter().filter(|s| s.anchors.len() >= 2), eps, stop)?;
     let pattern = dash_pattern(style, &all);
     let (mut rings, mut lines) = (Vec::new(), Vec::new());
     for (s, points) in all {
@@ -405,54 +619,74 @@ pub fn stroke_area(path: &Path, style: &StrokeStyle) -> Areas {
                 lines.push(vec![q, [q[0] + 1e-3, q[1]]]);
             }
         }
+        go_on(stop)?;
     }
-    let make = || {
-        IStroke::new(style.width as f64)
-            .line_join(line_join(style.join, MITER_LIMIT))
-            .start_cap(line_cap(style.cap))
-            .end_cap(line_cap(style.cap))
+    let radius = f64::from(style.width) / 2.0;
+    // The points the strokes take: both sides, and the caps.
+    let cap_points = match style.cap {
+        Cap::Round => (std::f64::consts::PI / round_step(radius)).ceil() as usize + 1,
+        _ => 2,
     };
-    let mut parts: Areas = Vec::new();
-    if !rings.is_empty() {
-        parts.extend(rings.stroke(make(), true));
+    let points: usize = rings.iter().map(|r| 2 * r.len()).sum::<usize>()
+        + lines.iter().map(|l| 2 * (l.len() + cap_points)).sum::<usize>();
+    if points > MAX_STROKE_POINTS {
+        return Err(Stopped::TooComplex);
     }
-    if !lines.is_empty() {
-        parts.extend(lines.stroke(make(), false));
-    }
-    union(parts)
+    let style = IStroke::new(f64::from(style.width))
+        .line_join(line_join(style.join, MITER_LIMIT, radius))
+        .start_cap(line_cap(style.cap, radius))
+        .end_cap(line_cap(style.cap, radius));
+    let mut sets = strokes(rings, &style, true, stop)?;
+    sets.extend(strokes(lines, &style, false, stop)?);
+    Ok(merged(sets, stop)?.shapes)
 }
 
 /// Outline Stroke: the stroke of `shape` as drawn (inside, centered on or
 /// outside its outline) as a path to fill.
+#[cfg(test)]
 pub fn outline_stroke(shape: &Shape) -> Path {
+    outline_stroke_within(shape, &never()).unwrap_or_default()
+}
+
+/// [`outline_stroke`], stopped once `stop` is set, or refused when it
+/// would be too complex.
+pub fn outline_stroke_within(shape: &Shape, stop: &AtomicBool) -> Result<Path, Stopped> {
     if !shape.stroke.drawn() {
-        return Path::default();
+        return Ok(Path::default());
     }
-    let lines = stroke_area(&shape.path, &shape.stroke.style());
+    let o = local_origin(&shape.path);
+    let path = shape.path.translated(-o);
+    let style = shape.stroke.style();
+    let lines = stroke_area_within(&path, &style, stop)?;
     let parts = match shape.stroke.align {
         Align::Center => lines,
         Align::Inside => lines.overlay(
-            &area(&shape.path),
+            &area_within(&path, stroke_eps(&style), stop)?,
             OverlayRule::Intersect,
             FillRule::NonZero,
         ),
         Align::Outside => lines.overlay(
-            &area(&shape.path),
+            &area_within(&path, stroke_eps(&style), stop)?,
             OverlayRule::Difference,
             FillRule::NonZero,
         ),
     };
-    areas_to_path(parts)
+    let mut out = areas_to_path_within(parts, stop)?;
+    out.translate(o);
+    Ok(out)
 }
 
 /// Areas as a path: each outer contour added, its holes subtracted; the
 /// largest first, so that an island in another's hole comes after it.
-pub fn areas_to_path(mut parts: Areas) -> Path {
+fn areas_to_path_within(mut parts: Areas, stop: &AtomicBool) -> Result<Path, Stopped> {
     parts.retain(|s| s.first().is_some_and(|c| c.len() >= 3));
     let size = |s: &Vec<Vec<P>>| signed_area(&s[0]).abs();
     parts.sort_by(|a, b| size(b).total_cmp(&size(a)));
     let mut subpaths = Vec::new();
-    for shape in parts {
+    for (n, shape) in parts.into_iter().enumerate() {
+        if n % 64 == 0 {
+            go_on(stop)?;
+        }
         for (k, c) in shape.iter().enumerate() {
             let points: Vec<Pt> = c.iter().map(|p| pt(p[0] as f32, p[1] as f32)).collect();
             let mut s = fit(&points, true, FIT);
@@ -467,7 +701,7 @@ pub fn areas_to_path(mut parts: Areas) -> Path {
             subpaths.push(s);
         }
     }
-    Path { subpaths }
+    Ok(Path { subpaths })
 }
 
 /// Whether `b` is a straight segment (its handles on its chord).
@@ -1013,9 +1247,27 @@ mod tests {
         let path = Path {
             subpaths: vec![SubPath::new(anchors, true)],
         };
-        let lines = polylines(path.subpaths.iter());
+        let lines = polylines(path.subpaths.iter(), SIMPLIFY, &never()).unwrap();
         let total: usize = lines.iter().map(|(_, l)| l.len()).sum();
         assert!(total <= MAX_POINTS, "{total}");
+        // An offset of 10 px keeps details down to 0.2 px only (geom C1
+        // residual: 147k points, 20 s and 3.5 GB for a 10 px offset).
+        let mut r = rng(12345);
+        let jagged: Vec<Anchor> = (0..n)
+            .map(|i| {
+                let a = i as f32 / n as f32 * std::f32::consts::TAU;
+                let rad = 800.0 + 40.0 * (a * 37.0).sin() + r() * 4.0 - 2.0;
+                let p = pt(1000.0 + a.cos() * rad, 1000.0 + a.sin() * rad);
+                Anchor::smooth(p, p + pt(-a.sin(), a.cos()) * 0.3)
+            })
+            .collect();
+        let subs = [SubPath::new(jagged, true)];
+        let count = |eps| -> usize {
+            let lines = polylines(subs.iter(), eps, &never()).unwrap();
+            lines.iter().map(|(_, l)| l.len()).sum()
+        };
+        let (fine, coarse) = (count(SIMPLIFY), count(10.0 / 50.0));
+        assert!(fine > HEAVY_POINTS && coarse * 3 < fine, "{coarse} of {fine}");
         let grown = offset_path(&path, 10.0, Join::Round, 4.0);
         let b = grown.bounds().expect("grown");
         assert!(close(b.width() as f64, 4021.0, 3.0), "{b:?}");
@@ -1129,5 +1381,176 @@ mod tests {
         let open = fit(&[pt(0.0, 0.0), pt(10.0, 0.0), pt(20.0, 5.0)], false, 0.1);
         assert!(!open.closed && !open.anchors[0].smooth);
         assert_eq!(open.anchors.last().unwrap().p, pt(20.0, 5.0));
+    }
+
+    fn squares(k: usize, side: f32) -> Path {
+        let cols = (k as f32).sqrt().ceil() as usize;
+        Path {
+            subpaths: (0..k)
+                .map(|j| {
+                    let (x, y) = ((j % cols) as f32 * side * 2.0, (j / cols) as f32 * side * 2.0);
+                    SubPath::polygon([pt(x, y), pt(x + side, y), pt(x + side, y + side), pt(x, y + side)])
+                })
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn many_components_keep_each_part_under_the_point_cap() {
+        // geom N1: past 66k components each was simplified to 2 points
+        // (all dropped); past 100k the loop never ended.
+        for k in [70_000, 110_000] {
+            let p = squares(k, 3.0);
+            let lines = polylines(p.subpaths.iter(), SIMPLIFY, &never()).unwrap();
+            assert_eq!(lines.len(), k);
+            assert!(lines.iter().all(|(_, l)| l.len() >= 3));
+        }
+        // Offset: each square stays (fewer of them, for the debug build).
+        let p = squares(52_000, 3.0);
+        let grown = offset_path(&p, 0.5, Join::Miter, 4.0);
+        assert_eq!(grown.subpaths.len(), 52_000);
+    }
+
+    #[test]
+    fn the_work_stops_once_asked() {
+        let stop = AtomicBool::new(true);
+        let p = squares(500, 3.0);
+        assert_eq!(area_within(&p, SIMPLIFY, &stop).err(), Some(Stopped::Cancelled));
+        assert_eq!(
+            offset_path_within(&p, 2.0, Join::Round, 4.0, &stop).err(),
+            Some(Stopped::Cancelled)
+        );
+        let s = Shape {
+            path: p.clone(),
+            fill: Paint::None,
+            stroke: ShapeStroke {
+                paint: Paint::Color([0, 0, 0]),
+                width: 1.0,
+                ..Default::default()
+            },
+            live: None,
+        };
+        assert_eq!(outline_stroke_within(&s, &stop).err(), Some(Stopped::Cancelled));
+        // Stopped in the middle (geom N6): sooner than the whole work.
+        let p = squares(20_000, 3.0);
+        let t = std::time::Instant::now();
+        let full = offset_path(&p, 2.0, Join::Round, 4.0);
+        let whole = t.elapsed();
+        assert!(!full.subpaths.is_empty());
+        let stop = std::sync::Arc::new(AtomicBool::new(false));
+        let flag = std::sync::Arc::clone(&stop);
+        let worker = std::thread::spawn(move || {
+            let r = offset_path_within(&p, 2.0, Join::Round, 4.0, &flag);
+            (r.err(), std::time::Instant::now())
+        });
+        std::thread::sleep(whole / 4);
+        let asked = std::time::Instant::now();
+        stop.store(true, Ordering::Relaxed);
+        let (err, ended) = worker.join().unwrap();
+        assert_eq!(err, Some(Stopped::Cancelled));
+        assert!(ended.saturating_duration_since(asked) < whole / 2, "{whole:?}");
+    }
+
+    /// Pixels where the outlined stroke and the drawn one differ by more
+    /// than half.
+    fn wrong_pixels(s: &Shape, w: u32) -> usize {
+        use crate::document::PixelRect;
+        let win = PixelRect { x: 0, y: 0, w, h: w };
+        let drawn = s.coverage(win);
+        let got = crate::vector::raster::fill_coverage(&outline_stroke(s), win);
+        drawn
+            .as_raw()
+            .iter()
+            .zip(got.as_raw())
+            .filter(|(a, b)| (**a as i32 - **b as i32).abs() > 128)
+            .count()
+    }
+
+    #[test]
+    fn round_dots_and_dashes_stay_apart_when_their_caps_touch() {
+        // geom N3: round caps with gaps up to the width were outlined solid.
+        let stroked = |sub: SubPath, w: f32, dash: [f32; 2], cap: Cap, align: Align| Shape {
+            path: Path { subpaths: vec![sub] },
+            fill: Paint::None,
+            stroke: ShapeStroke {
+                paint: Paint::Color([0, 0, 0]),
+                width: w,
+                align,
+                cap,
+                join: Join::Round,
+                dash: Some(dash),
+                ..Default::default()
+            },
+            live: None,
+        };
+        let line = SubPath::new(
+            vec![Anchor::corner(pt(20.0, 100.0)), Anchor::corner(pt(180.0, 100.0))],
+            false,
+        );
+        let ring = ellipse(Bounds::of(pt(30.0, 30.0), pt(170.0, 170.0)));
+        for (s, most) in [
+            (stroked(line.clone(), 20.0, [0.0, 1.0], Cap::Round, Align::Center), 40),
+            (stroked(line.clone(), 20.0, [1.0, 1.0], Cap::Round, Align::Center), 40),
+            (stroked(line, 20.0, [1.0, 1.0], Cap::Square, Align::Center), 40),
+            (stroked(ring.clone(), 10.0, [0.0, 2.0], Cap::Round, Align::Inside), 60),
+            (stroked(ring, 10.0, [0.0, 2.0], Cap::Round, Align::Outside), 60),
+        ] {
+            let wrong = wrong_pixels(&s, 200);
+            assert!(wrong <= most, "{:?}: {wrong} px wrong", s.stroke);
+        }
+    }
+
+    #[test]
+    fn small_round_caps_take_few_points_and_huge_strokes_are_refused() {
+        // geom M4: every round cap took 78 segments, whatever its size.
+        assert!(round_step(1.0) > 0.3 && round_step(1000.0) == ROUND_STEP);
+        let dotted = |len: f32, w: f32| Shape {
+            path: Path {
+                subpaths: vec![SubPath::new(
+                    vec![Anchor::corner(pt(0.0, 0.0)), Anchor::corner(pt(len, 0.0))],
+                    false,
+                )],
+            },
+            fill: Paint::None,
+            stroke: ShapeStroke {
+                paint: Paint::Color([0, 0, 0]),
+                width: w,
+                align: Align::Center,
+                cap: Cap::Round,
+                dash: Some([0.0, 2.0]),
+                ..Default::default()
+            },
+            live: None,
+        };
+        let dots = outline_stroke(&dotted(400.0, 2.0));
+        assert_eq!(dots.subpaths.len(), 101);
+        let anchors: usize = dots.subpaths.iter().map(|s| s.anchors.len()).sum();
+        assert!(anchors <= 101 * 8, "{anchors}");
+        // 75 000 dots of 20 px: refused, at once.
+        assert_eq!(
+            outline_stroke_within(&dotted(3.0e6, 20.0), &never()).err(),
+            Some(Stopped::TooComplex)
+        );
+    }
+
+    #[test]
+    fn far_from_the_origin_an_offset_keeps_its_precision() {
+        // geom N7: 194 anchors and 1.7 px off at 5e6 px.
+        for at in [0.0f32, 1.0e6, 5.0e6] {
+            let c = at + 50.0;
+            let p = circle(pt(c, c), 50.0);
+            let o = offset_path(&p, 5.0, Join::Round, 4.0);
+            let s = &o.subpaths[0];
+            assert!(s.anchors.len() <= 12, "{at}: {} anchors", s.anchors.len());
+            let mut worst = 0.0f64;
+            for seg in s.segments() {
+                for k in 0..=8 {
+                    let q = crate::vector::geom::cubic_at(&seg, k as f32 / 8.0);
+                    let r = (f64::from(q.x) - f64::from(c)).hypot(f64::from(q.y) - f64::from(c));
+                    worst = worst.max((r - 55.0).abs());
+                }
+            }
+            assert!(worst < 0.6, "{at}: {worst} px off");
+        }
     }
 }
