@@ -185,9 +185,9 @@ fn crc(data: &[u8]) -> u32 {
     !c
 }
 
-/// The exporter's own, checked in its tests.
 fn export_base64(data: &[u8]) -> String {
-    export::base64(data)
+    use base64::Engine as _;
+    base64::engine::general_purpose::STANDARD.encode(data)
 }
 
 /// Within `secs` seconds, or the test fails (instead of hanging).

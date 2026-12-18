@@ -28,6 +28,8 @@ rfd = { version = "0.17.2", default-features = false, features = ["gtk3"] }
 raw-window-handle = "0.6.2"
 # Downloads the model on first use.
 ureq = "3.4.2"
+# Images embedded in exported SVG files (already built for ureq).
+base64 = "0.23"
 # Path rasterization (exact-area anti-aliasing, strokes with caps, joins
 # and dashes) for paths and shape layers: already built for the text
 # (cosmic-text → swash → zeno), so no new crate.
