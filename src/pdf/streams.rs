@@ -4,10 +4,12 @@
 //! (Flate through a sink, LZW by the lengths of its table's entries,
 //! run lengths by their counts); a filter before them decoded as it is.
 
+use std::collections::HashMap;
 use std::io::Read;
 
 use hayro::hayro_syntax::Filter;
-use hayro::hayro_syntax::object::{Object, Stream};
+use hayro::hayro_syntax::object::dict::keys::{CONTENTS, FUNCTION_TYPE};
+use hayro::hayro_syntax::object::{Array, Dict, Object, Stream};
 
 /// Most bytes one stream may decode to.
 pub const MAX_STREAM: u64 = 256 << 20;
@@ -28,6 +30,66 @@ pub fn decoded_size<'a>(objects: impl IntoIterator<Item = Object<'a>>) -> Option
         }
     }
     Some(total)
+}
+
+/// Bytes the content of a page (its dictionary `page`) decodes to, its
+/// streams joined, each as many times as it is listed: `None` past
+/// [`MAX_STREAM`].
+pub fn contents_size(page: &Dict) -> Option<u64> {
+    if let Some(s) = page.get::<Stream>(CONTENTS) {
+        return stream_size(&s);
+    }
+    let Some(array) = page.get::<Array>(CONTENTS) else {
+        return Some(0);
+    };
+    let mut sizes = HashMap::new();
+    let mut total = 0u64;
+    for s in array.filter_iter::<Stream>() {
+        let n = match sizes.get(&s.obj_id()) {
+            Some(&n) => n,
+            None => *sizes.entry(s.obj_id()).or_insert(stream_size(&s)?),
+        };
+        // And a space between two.
+        total = total.saturating_add(n + 1);
+        if total > MAX_STREAM {
+            return None;
+        }
+    }
+    Some(total)
+}
+
+/// Operations one sample of a shading's function takes at most: the
+/// longest PostScript function (type 4) of `objects`, and a few more.
+pub fn function_ops<'a>(objects: impl IntoIterator<Item = Object<'a>>) -> u64 {
+    let mut most = 0;
+    for o in objects {
+        if let Object::Stream(s) = o
+            && s.dict().get::<u8>(FUNCTION_TYPE) == Some(4)
+            && let Ok(code) = s.decoded()
+        {
+            most = most.max(tokens(&code));
+        }
+    }
+    most + 16
+}
+
+/// Words and braces of PostScript `code`.
+fn tokens(code: &[u8]) -> u64 {
+    let (mut n, mut word) = (0, false);
+    for &b in code {
+        match b {
+            b'{' | b'}' => {
+                n += 1;
+                word = false;
+            }
+            b if b.is_ascii_whitespace() => word = false,
+            _ => {
+                n += u64::from(!word);
+                word = true;
+            }
+        }
+    }
+    n
 }
 
 /// Bytes `s` decodes to (images: as stored, their decoders bound them).
@@ -248,5 +310,6 @@ mod tests {
         assert_eq!(run_length(&[2, b'a', b'b', b'c', 253, b'x', 128]), 7);
         assert_eq!(ascii_hex(b"48 65 6c6c 6F>"), b"Hello");
         assert_eq!(ascii85(b"87cURDZ~>"), b"Hello");
+        assert_eq!(tokens(b"{ 1 pop dup{0}if }"), 9);
     }
 }
