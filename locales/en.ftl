@@ -3915,3 +3915,6 @@ shp-hint-skew-rows = skew the rows
 shp-hint-skew-columns = skew the columns
 shp-hint-skew-circles = skew the circles
 shp-hint-skew-radial-lines = skew the radial lines
+
+## Export As SVG: what the file could not hold (in its status note)
+svg-note-stroke-gradients = the gradient strokes of { $names } (as images)

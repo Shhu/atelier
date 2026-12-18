@@ -458,7 +458,7 @@ fn traced_shapes_are_one_path_each() {
         }),
         "a component combined after one subtracted"
     );
-    doc.add_traced_layers("Trace".into(), None, shapes);
+    add_traced(&mut doc, shapes);
     let out = export(&doc, &options(), "t");
     assert_eq!(out.svg.matches("<mask").count(), 0);
     assert_eq!(out.svg.matches("<use").count(), 0);
@@ -727,7 +727,7 @@ fn svg_export_of_a_large_trace() {
             let n: usize = s.path.subpaths.iter().map(|c| c.anchors.len()).sum();
             (p + s.path.subpaths.len(), a + n)
         });
-        doc.add_traced_layers("Trace".into(), None, shapes);
+        add_traced(&mut doc, shapes);
         drop(traced);
         // Heap in use, sampled (glibc).
         let heap = || {
@@ -768,3 +768,11 @@ fn svg_export_of_a_large_trace() {
     }
 }
 
+/// `shapes` added as Image Trace adds them.
+fn add_traced(doc: &mut Document, shapes: Vec<(String, Shape)>) {
+    let (names, shapes): (Vec<String>, Vec<Shape>) = shapes.into_iter().unzip();
+    let cancel = std::sync::atomic::AtomicBool::new(false);
+    let layers =
+        crate::document::traced_layers(shapes, doc.traced_limit(), &cancel, &|_| {}).unwrap();
+    doc.add_traced_layers("Trace".into(), None, names.into_iter().zip(layers).collect());
+}

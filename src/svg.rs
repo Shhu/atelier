@@ -557,7 +557,10 @@ pub fn with_linked_images(data: &[u8], dir: &Path) -> Option<Vec<u8>> {
                 Ok(image::ImageFormat::WebP) => "image/webp",
                 _ => continue,
             };
-            let url = format!("data:{mime};base64,{}", export::base64(&bytes));
+            let url = format!("data:{mime};base64,{}", {
+                use base64::Engine as _;
+                base64::engine::general_purpose::STANDARD.encode(&bytes)
+            });
             patches.push((attr.range_value(), url));
         }
         Some(patches)

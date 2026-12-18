@@ -3920,3 +3920,6 @@ shp-hint-skew-rows = incliner les rangées
 shp-hint-skew-columns = incliner les colonnes
 shp-hint-skew-circles = incliner les cercles
 shp-hint-skew-radial-lines = incliner les rayons
+
+## Export As SVG: what the file could not hold (in its status note)
+svg-note-stroke-gradients = les contours en dégradé de { $names } (sous forme d'images)
