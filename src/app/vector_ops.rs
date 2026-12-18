@@ -147,26 +147,44 @@ pub(super) struct VectorOps {
     /// The settings in the dialog, and since when (s).
     settled: Option<(Dialog, f64)>,
     running: Option<Running>,
+    /// The work of the last computation stopped, until it has ended.
+    ending: Option<Arc<AtomicBool>>,
+    /// A computation to start once that one has ended (never two at
+    /// once: geom N6), and since when (s). Waited for here, never on the
+    /// pool: a task waiting there could run inside the parallel loop of
+    /// the one it waits for (code M1, a deadlock).
+    pending: Option<(Task, bool, f64)>,
     seed: u64,
 }
 
 impl VectorOps {
     /// A dialog, or a command being computed, keeps the keyboard.
     pub(super) fn busy(&self) -> bool {
-        self.dialog.is_some() || self.running.is_some()
+        self.dialog.is_some() || self.running.is_some() || self.pending.is_some()
     }
 
     /// A command being applied for good (the window's close waits for
     /// it).
     pub(super) fn applying(&self) -> bool {
-        self.running.as_ref().is_some_and(|r| r.commit)
+        self.running.as_ref().is_some_and(|r| r.commit) || self.pending.is_some_and(|p| p.1)
     }
 
-    /// Stops the computation under way (it ends on its own).
+    /// Stops the computation under way (it ends on its own), and forgets
+    /// the one waiting for it.
     fn stop(&mut self) {
+        self.pending = None;
         if let Some(r) = self.running.take() {
             r.task.cancel();
+            self.ending = Some(r.ended);
         }
+    }
+
+    /// The work of the computation stopped last is still going on.
+    fn still_ending(&mut self) -> bool {
+        if self.ending.as_ref().is_some_and(|e| e.load(Ordering::Acquire)) {
+            self.ending = None;
+        }
+        self.ending.is_some()
     }
 }
 
@@ -205,6 +223,8 @@ impl Default for VectorOps {
             tried: None,
             settled: None,
             running: None,
+            ending: None,
+            pending: None,
             seed: 1,
         }
     }
@@ -798,6 +818,7 @@ impl AtelierApp {
     pub(super) fn vop_settled(&self) -> bool {
         let v = &self.vop;
         v.running.is_none()
+            && v.pending.is_none()
             && v.dialog.is_none_or(|d| {
                 !v.preview
                     || matches!(d, Dialog::Blend(_))
@@ -991,11 +1012,21 @@ impl AtelierApp {
     /// Computes a command on another thread: previewed, or applied for
     /// good (`commit`) once done.
     fn vop_start(&mut self, key: Task, commit: bool) {
-        let Some(doc) = &self.doc else { return };
+        if self.doc.is_none() {
+            return;
+        }
         // The one under way is cancelled; this one starts once it has
-        // ended (never two at once: geom N6).
-        let previous = self.vop.running.as_ref().map(|r| Arc::clone(&r.ended));
+        // ended (never two at once: geom N6), from poll_vop.
         self.vop.stop();
+        if self.vop.still_ending() {
+            let now = self.ctx.input(|i| i.time);
+            self.vop.pending = Some((key, commit, now));
+            self.ctx.request_repaint_after(std::time::Duration::from_millis(5));
+            return;
+        }
+        let Some(doc) = &self.doc else { return };
+        #[cfg(test)]
+        let previous = self.vop.ending.clone();
         let job = Job::default();
         let flags = (Arc::clone(&job.cancel), Some(Arc::clone(&job.progress)));
         let ended = Arc::clone(&job.ended);
@@ -1005,12 +1036,6 @@ impl AtelierApp {
         // On the background pool: the frame never waits for its shapes.
         let work = move || {
             let _ended = Ended(Arc::clone(&job.ended));
-            while let Some(p) = &previous
-                && !p.load(Ordering::Acquire)
-                && !job.cancel.load(Ordering::Relaxed)
-            {
-                std::thread::sleep(std::time::Duration::from_millis(5));
-            }
             #[cfg(test)]
             if previous.as_ref().is_some_and(|p| !p.load(Ordering::Acquire)) {
                 job.overlapped.store(true, Ordering::Relaxed);
@@ -1033,6 +1058,24 @@ impl AtelierApp {
     /// The computation under way: its result previewed or applied, its
     /// progress shown while applying (cancellable).
     fn poll_vop(&mut self, ctx: &egui::Context) {
+        if let Some((key, commit, since)) = self.vop.pending {
+            if !self.vop.still_ending() {
+                self.vop.pending = None;
+                self.vop_start(key, commit);
+            } else if commit {
+                // Applying: the progress and Cancel shown meanwhile.
+                let name = command_name(key.0);
+                if filters_ui::cancellable_indicator(ctx, "vop_busy", &name, since, Some(0.0)) {
+                    self.vop.stop();
+                    self.status.set(t!("retouch-status-cancelled", name = name.as_str()));
+                }
+                ctx.request_repaint_after(std::time::Duration::from_millis(5));
+                return;
+            } else {
+                ctx.request_repaint_after(std::time::Duration::from_millis(5));
+                return;
+            }
+        }
         let Some(r) = &self.vop.running else {
             return;
         };
@@ -1279,9 +1322,10 @@ impl AtelierApp {
             }
             self.drop_vop_preview();
             let key = (Some(d), copy);
-            match &mut self.vop.running {
-                // Under way: applied once done.
-                Some(r) if r.key == key => r.commit = true,
+            match (&mut self.vop.running, &mut self.vop.pending) {
+                // Under way, or about to be: applied once done.
+                (Some(r), _) if r.key == key => r.commit = true,
+                (_, Some(p)) if p.0 == key => p.1 = true,
                 _ => self.vop_start(key, true),
             }
             return;
@@ -1302,10 +1346,12 @@ impl AtelierApp {
         }
         // Other settings: the computation under way stops; the next starts
         // once it has, and the settings have stayed a moment.
-        match &self.vop.running {
-            Some(r) if r.key.0 == Some(d) => {}
-            Some(r) => r.task.cancel(),
-            None => {
+        match (&self.vop.running, &self.vop.pending) {
+            (Some(r), _) if r.key.0 == Some(d) => {}
+            (_, Some(p)) if p.0.0 == Some(d) => {}
+            (Some(r), _) => r.task.cancel(),
+            (None, Some(_)) => self.vop.pending = None,
+            (None, None) => {
                 let since = self.vop.settled.map_or(now, |(_, t)| t);
                 if now - since >= SETTLE {
                     self.vop_start((Some(d), false), false);
