@@ -85,9 +85,12 @@ impl Layer {
         if (rendered.x, rendered.y) == (0, 0) && (rendered.w, rendered.h) == self.size() {
             return pixels;
         }
-        // Cut: the shape's own box (without the margin the extent keeps
-        // for anti-aliasing).
-        let b = pixel_box(full.expand(-1.0));
+        // Cut: the box of what the shape shows (without the margin the
+        // extent keeps for anti-aliasing).
+        let Some(shown) = shape.shown_extent() else {
+            return pixels;
+        };
+        let b = pixel_box(shown.expand(-1.0));
         let b = PixelRect {
             x: b.x + self.offset.0,
             y: b.y + self.offset.1,

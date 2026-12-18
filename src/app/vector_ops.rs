@@ -1901,6 +1901,40 @@ mod tests {
     }
 
     #[test]
+    fn cut_shapes_align_by_what_they_show() {
+        use crate::document::AlignOp;
+        use crate::vector::{PathOp, SubPath};
+        // geom m1: a part taken away far beyond the limit counted in the
+        // box: aligned left, the square left the limit (nothing shown).
+        let square = |x0: f32, x1: f32, op: PathOp| {
+            let mut s = SubPath::polygon([pt(x0, 10.0), pt(x1, 10.0), pt(x1, 30.0), pt(x0, 30.0)]);
+            s.op = op;
+            s
+        };
+        let mut doc = Document::new(RgbaImage::from_pixel(100, 100, Rgba([255; 4])), None);
+        let shape = Shape {
+            path: crate::vector::Path {
+                subpaths: vec![square(10.0, 30.0, PathOp::Combine), square(-500.0, -480.0, PathOp::Subtract)],
+            },
+            fill: Paint::Color([200, 0, 0]),
+            stroke: ShapeStroke::default(),
+            live: None,
+        };
+        doc.add_shape_layer("A".into(), "A", shape);
+        let b = doc.element_bounds(1).expect("a box");
+        assert_eq!((b.x, b.w), (10, 20));
+        assert!(doc.align(&[1], AlignOp::Left, None));
+        let c = doc.layers[1].content_bounds().expect("shown");
+        assert_eq!((c.x, c.w), (0, 20));
+        // Intersected with a part beyond the limit: nothing shows, nothing
+        // to align.
+        let filled = crate::vector::Path {
+            subpaths: vec![square(10.0, 30.0, PathOp::Combine), square(-500.0, -480.0, PathOp::Intersect)],
+        };
+        assert!(filled.filled_bounds().is_none());
+    }
+
+    #[test]
     fn layers_of_one_color_are_budgeted_as_covers() {
         // geom N4, code N5: each counted as RGBA (18 times too much).
         let mut doc = Document::new(RgbaImage::from_pixel(800, 800, Rgba([255; 4])), None);
