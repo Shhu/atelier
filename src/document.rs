@@ -3,7 +3,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use image::{GrayImage, RgbaImage, imageops::FilterType};
 
@@ -57,6 +57,7 @@ pub use artboards::{
 };
 pub use color::{ProofSetup, to_cmyk};
 pub use measures::{ColorSampler, MAX_SAMPLERS, Measure, inner_size};
+pub use layers::MAX_GROUP_DEPTH;
 pub use file_io::MemoryUse;
 pub(crate) use file_io::Budget;
 #[cfg(test)]
@@ -1344,27 +1345,57 @@ impl Document {
     /// The file at `path`, if any, is only replaced once the new one is
     /// completely written. Returns what a Photoshop document could not keep.
     pub fn save(&mut self, path: &Path) -> Result<Vec<String>, FileError> {
+        let notes = self.write_file(path, &AtomicBool::new(false))?;
+        self.saved_as(path, &notes, self.state_id);
+        Ok(notes)
+    }
+
+    /// [`Self::save`] on another thread: the document is taken along (its
+    /// pixels shared, not copied) and written to `path`, stopped when
+    /// `cancel` is set (the file at `path` then stays as it was). Once
+    /// it is written, [`Self::saved_as`] with the state of now.
+    pub fn save_later(
+        &self,
+        path: &Path,
+    ) -> impl FnOnce(&AtomicBool) -> Result<Vec<String>, FileError> + Send + 'static {
+        let copy = self.duplicate();
+        let path = path.to_path_buf();
+        move |cancel| copy.write_file(&path, cancel)
+    }
+
+    /// The document written to `path` (see [`Self::save`]).
+    fn write_file(&self, path: &Path, cancel: &AtomicBool) -> Result<Vec<String>, FileError> {
         let mut notes = Vec::new();
         if is_psd(path) {
-            file_io::write_atomic(path, |out| {
+            file_io::write_atomic_until(path, cancel, |out| {
                 notes = psd::write(self, out, psd::is_psb(path))?;
                 Ok(())
             })?;
         } else {
             let folder = path.parent();
-            file_io::write_atomic(path, |out| native::write(self, out, folder))?;
+            file_io::write_atomic_until(path, cancel, |out| native::write(self, out, folder))?;
         }
+        Ok(notes)
+    }
+
+    /// The document of state `state` (see [`Self::state_id`]) is written
+    /// to `path`, holding all but `notes`: that file becomes its own, and
+    /// that state the one saved.
+    pub fn saved_as(&mut self, path: &Path, notes: &[String], state: u64) {
         self.path = Some(path.to_path_buf());
-        if notes.is_empty() {
-            self.mark_saved();
-            self.file_notes.clear();
-        } else {
+        if !notes.is_empty() {
             // The file holds less than the document: still to be saved,
             // whatever undo and redo come back to.
             self.saved_id = None;
             self.modified = true;
+            return;
         }
-        Ok(notes)
+        self.file_notes.clear();
+        match state == self.state_id {
+            true => self.mark_saved(),
+            // Changed since: undo comes back to what was saved.
+            false => self.saved_id = Some(state),
+        }
     }
 
     /// Export As: the flattened image, or a Photoshop document with its

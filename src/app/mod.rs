@@ -1157,6 +1157,8 @@ pub struct AtelierApp {
     open_anyway: Option<files::OpenAnyway>,
     /// A document being read off the UI thread (past a moment).
     opening: Option<files::Opening>,
+    /// The document being saved.
+    saving: Option<files::Saving>,
     /// "Discard hidden layers?" before Flatten Image.
     flatten_confirm: bool,
     /// Command palette (Ctrl+K).
@@ -1800,6 +1802,7 @@ impl AtelierApp {
             psd_ask: None,
             open_anyway: None,
             opening: None,
+            saving: None,
             flatten_confirm: false,
             palette: Default::default(),
             recent: crate::recent::Recent::load(),
@@ -3231,6 +3234,7 @@ impl AtelierApp {
             || self.confirm.is_some()
             || self.open_anyway.is_some()
             || self.opening.is_some()
+            || self.saving.is_some()
             || self.recovery.asking()
             || self.psd_ask.is_some()
             || self.flatten_confirm
@@ -4750,6 +4754,7 @@ impl AtelierApp {
         self.psd_ask_window(&ctx);
         self.open_anyway_window(&ctx);
         self.opening_window(&ctx);
+        self.saving_window(&ctx);
         self.flatten_confirm_window(&ctx);
         self.rasterize_confirm_window(&ctx);
         self.crop_confirm_window(&ctx);

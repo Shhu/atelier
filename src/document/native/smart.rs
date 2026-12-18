@@ -450,8 +450,8 @@ fn pdf_source(data: Vec<u8>, p: &PdfEntry) -> Option<crate::pdf::Source> {
     })
 }
 
-/// Read limit of a placed SVG.
-const MAX_SVG: u64 = 256 << 20;
+/// Read limit of a placed SVG: what Atelier reads of any SVG.
+const MAX_SVG: u64 = crate::svg::MAX_BYTES;
 
 /// Most a placed SVG's stored bytes may inflate (text compresses well;
 /// a .svgz is stored as it is).

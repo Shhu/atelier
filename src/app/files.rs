@@ -30,6 +30,18 @@ pub(super) struct Opening {
     job: vector_import::Job<(Result<crate::document::Opened, crate::document::FileError>, Duration)>,
 }
 
+/// A document being saved off the UI thread: the edits wait for it (it
+/// counts as a modal window).
+pub(super) struct Saving {
+    path: PathBuf,
+    /// The document saved, and its state then.
+    uid: u64,
+    state: u64,
+    /// The close that asked for the save, to go on once saved.
+    pub(super) then: Option<Confirm>,
+    job: vector_import::Job<Result<Vec<String>, crate::document::FileError>>,
+}
+
 /// A file whose opening needs more memory than is free: asked first.
 pub(super) struct OpenAnyway {
     pub(super) path: PathBuf,
@@ -385,16 +397,27 @@ impl AtelierApp {
         }
         let uid = self.doc.as_ref().map(Document::uid);
         let saved = if out.ok {
-            self.write_to(&ask.path)
+            let written = self.write_to(&ask.path);
+            // Still being written: the close waits for it.
+            if let Some(saving) = &mut self.saving {
+                saving.then = ask.then;
+                return;
+            }
+            written
         } else {
             self.save_as_dialog();
-            match &mut self.psd_ask {
+            match (&mut self.psd_ask, &mut self.saving) {
                 // A Photoshop file chosen again: asked again.
-                Some(again) => {
+                (Some(again), _) => {
                     again.then = ask.then;
                     false
                 }
-                None => self.doc.as_ref().is_some_and(|d| !d.modified),
+                // Still being written: the close waits for it.
+                (None, Some(saving)) => {
+                    saving.then = ask.then;
+                    false
+                }
+                (None, None) => self.doc.as_ref().is_some_and(|d| !d.modified),
             }
         };
         // The close that asked for the save goes on, for that document.
@@ -415,8 +438,10 @@ impl AtelierApp {
         }
     }
 
-    /// [`Self::save_to`], what a Photoshop file loses accepted. Whether
-    /// the file was written.
+    /// [`Self::save_to`], what a Photoshop file loses accepted: written on
+    /// another thread, waited for a moment (Batch: until done), else
+    /// shown with Cancel while the edits wait ([`Self::saving_window`]).
+    /// Whether the file was written, or is being written.
     fn write_to(&mut self, path: &Path) -> bool {
         // Photoshop refuses too: the other tab would show a file that is
         // no longer its own, and its Save would overwrite this one.
@@ -427,16 +452,92 @@ impl AtelierApp {
             ));
             return false;
         }
-        let Some(doc) = &mut self.doc else { return false };
-        let started = std::time::Instant::now();
-        let saved = doc.save(path);
-        crate::diag::record(format!("Save: {}", format_of(path)), started.elapsed());
+        let Some(doc) = &self.doc else { return false };
+        let (uid, state) = (doc.uid(), doc.state_id());
+        let write = doc.save_later(path);
+        let wait = match self.automate.running() {
+            true => vector_import::Wait::Done,
+            false => vector_import::Wait::Moment,
+        };
+        let format = format_of(path);
+        let work = move |cancel: &AtomicBool, _: &AtomicU32| {
+            let started = std::time::Instant::now();
+            let saved = write(cancel);
+            crate::diag::record(format!("Save: {format}"), started.elapsed());
+            saved
+        };
+        match vector_import::start(&self.ctx, file_name(path), wait, false, work) {
+            vector_import::Started::Done(saved) => self.document_written(path, uid, state, saved),
+            vector_import::Started::Running(job) => {
+                self.saving = Some(Saving {
+                    path: path.to_path_buf(),
+                    uid,
+                    state,
+                    then: None,
+                    job,
+                });
+                true
+            }
+        }
+    }
+
+    /// The document being saved: shown, cancellable (the file then stays
+    /// as it was); once written, saved, and the close that asked for it
+    /// goes on.
+    pub(super) fn saving_window(&mut self, ctx: &egui::Context) {
+        let Some(s) = &self.saving else { return };
+        match s.job.poll() {
+            Some(saved) => {
+                let Some(s) = self.saving.take() else { return };
+                let written = self.document_written(&s.path, s.uid, s.state, saved);
+                match s.then {
+                    Some(then) if written && self.doc.as_ref().map(Document::uid) == Some(s.uid) => {
+                        self.close_after_save(then);
+                    }
+                    // Failed: the close stops.
+                    Some(_) => self.close_stopped(),
+                    None => {}
+                }
+            }
+            None => {
+                if s.job.show(ctx, "saving_busy")
+                    && let Some(s) = self.saving.take()
+                {
+                    s.job.cancel();
+                    let name = s.job.name;
+                    self.status.set(t!("fix18-native-status-save-cancelled", name = name.as_str()));
+                    if s.then.is_some() {
+                        self.close_stopped();
+                    }
+                }
+            }
+        }
+    }
+
+    /// The document `uid` of state `state` written to `path` (`None`: the
+    /// writing failed to run): saved, or why not. Whether it was written.
+    fn document_written(
+        &mut self,
+        path: &Path,
+        uid: u64,
+        state: u64,
+        saved: Option<Result<Vec<String>, crate::document::FileError>>,
+    ) -> bool {
+        let saved = saved.unwrap_or_else(|| {
+            Err(crate::document::FileError::Io(std::io::Error::other(
+                "the save stopped unexpectedly",
+            )))
+        });
         let mut failed = None;
         self.status.set(match saved {
             Ok(notes) => {
-                // Saved as a file of its own: no longer a smart object's
-                // contents.
-                doc.embedded_in = None;
+                // The tabs can't change while it is written (a modal).
+                if let Some(doc) = self.doc.as_mut().filter(|d| d.uid() == uid) {
+                    doc.saved_as(path, &notes, state);
+                    // Saved as a file of its own: no longer a smart
+                    // object's contents.
+                    doc.embedded_in = None;
+                }
                 self.recent.add(path);
                 let shown = path.display().to_string();
                 if notes.is_empty() {
@@ -1052,6 +1153,62 @@ mod tests {
         harness.state_mut().save();
         assert!(harness.state().doc.as_ref().is_some_and(|d| !d.modified));
         assert_eq!(Document::open(&path).unwrap().doc.layers.len(), 2);
+    }
+
+    /// Ctrl+S writes on another thread: the window keeps drawing, the edits
+    /// wait (a modal), the save shows with Cancel, which leaves the file
+    /// as it was and the document unsaved; let through, the document is
+    /// saved, and a close that asked for the save goes on once written.
+    #[test]
+    fn saving_runs_off_the_ui_thread_and_can_be_cancelled() {
+        use super::super::vector_import::{TEST_HOLD, TEST_MOMENT};
+        use egui_kittest::kittest::Queryable;
+        crate::i18n::set_lang(crate::i18n::Lang::En);
+        let dir = folder("save-off-ui");
+        let path = dir.join("doc.atelier");
+        let mut doc = Document::new(image([0, 0, 255, 255]), None);
+        doc.save(&path).unwrap();
+        let before = std::fs::read(&path).unwrap();
+        doc.add_empty_layer();
+        let mut h = harness(vec![doc]);
+        TEST_MOMENT.set(Some(Duration::ZERO));
+        let hold = Arc::new(std::sync::Mutex::new(()));
+        TEST_HOLD.set(Some(Arc::clone(&hold)));
+        let guard = hold.lock().unwrap();
+        h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::S);
+        for _ in 0..30 {
+            h.step();
+        }
+        assert!(h.state().saving.is_some());
+        assert!(h.state().modal_open());
+        assert!(h.query_by_label("doc.atelier…").is_some());
+        h.key_press(egui::Key::Escape);
+        h.run_steps(2);
+        assert!(h.state().saving.is_none());
+        assert_eq!(h.state().status, "\"doc.atelier\" was not saved.");
+        drop(guard);
+        // The cancelled job runs on, and writes nothing.
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+        assert!(h.state().doc.as_ref().unwrap().modified);
+        // Again, let through, for a close that asked for it.
+        let guard = hold.lock().unwrap();
+        h.state_mut().save();
+        h.state_mut().saving.as_mut().unwrap().then = Some(Confirm::CloseDocument);
+        assert_eq!(h.state().tab_count(), 1);
+        drop(guard);
+        for () in crate::testing::patience() {
+            h.step();
+            if h.state().saving.is_none() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        TEST_MOMENT.set(None);
+        TEST_HOLD.set(None);
+        assert!(h.state().saving.is_none());
+        assert_eq!(Document::open(&path).unwrap().doc.layers.len(), 2);
+        assert!(h.state().doc.is_none());
     }
 
     #[test]
