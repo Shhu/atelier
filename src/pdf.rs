@@ -421,17 +421,21 @@ impl Source {
         // Decoded by the census, again by every tile.
         let content = page.page_stream().map_or(0, |c| c.len() as u64);
         // Function shadings: each tile short enough for a cancel to be
-        // seen soon, all of them within a bound.
-        let (most, total) = census.shaded(census::CELL);
+        // seen soon, all of them within a bound (a pattern's cell is
+        // computed by each tile it shows in: fewer, larger tiles may be).
+        let (_, total) = census.shaded(census::CELL);
         let ops = if total > 0.0 { streams::function_ops(pdf.objects()) as f64 } else { 0.0 };
-        if most * ops > census::MAX_TILE_SHADING || total * ops > census::MAX_SHADING {
-            return Err(Halt::TooComplex);
-        }
         let sizes: Vec<(u32, u32)> = TILES
             .into_iter()
-            .filter(|&s| s == census::CELL || census.shaded(s).0 * ops <= census::MAX_TILE_SHADING)
+            .filter(|&s| {
+                let (most, total) = census.shaded(s);
+                most * ops <= census::MAX_TILE_SHADING && total * ops <= census::MAX_SHADING
+            })
             .map(|s| (s, s))
             .collect();
+        if sizes.is_empty() {
+            return Err(Halt::TooComplex);
+        }
         let tiling = Tiling::fitting(&sizes, room, |s, _| {
             // The pixmap, the image made of it, the renderer's own, the
             // page's content decoded.

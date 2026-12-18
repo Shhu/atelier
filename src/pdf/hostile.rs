@@ -304,3 +304,164 @@ fn function_shadings_are_bounded() {
     assert!(census.shaded(tiling.w).0 * 1016.0 <= census::MAX_TILE_SHADING, "{tiling:?}");
     assert!(tiling.w < 2048);
 }
+
+/// A tiling pattern (6 0 R) with a cell `bbox` points wide and high,
+/// repeated every `step`, drawing `cell` (with `resources`), painting
+/// what `content` draws on a 2048-point page; `more` further objects (7
+/// 0 obj on).
+fn patterned(content: &[u8], (bbox, step): (u32, u32), cell: &[u8], resources: &str, more: &[(String, Vec<u8>)]) -> Source {
+    let pattern = format!(
+        "/Type /Pattern /PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 {bbox} {bbox}] \
+         /XStep {step} /YStep {step} /Resources << {resources} >> /Filter /FlateDecode"
+    );
+    let objects = [&[(pattern, deflate(cell))][..], more].concat();
+    let font = "/Font << /F << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> >>";
+    let resources = format!("/Resources << /Pattern << /P 6 0 R >> /XObject << /M 7 0 R >> {font} >>");
+    page_2048(content, &resources, &objects)
+}
+
+/// A cell 100 000 points wide on a 1-point step is drawn 10^10 times
+/// by each tile, which cannot stop midway (769 bytes kept a core busy
+/// past any cancel): refused at once, whatever the pattern paints (a
+/// fill, a stroke, a stencil mask, text), and counted per copy below
+/// that.
+#[test]
+fn tiling_pattern_copies_are_counted() {
+    let square = b"1 0 0 rg 0 0 1 1 re f";
+    let mask = (
+        "/Type /XObject /Subtype /Image /Width 64 /Height 64 /ImageMask true /BitsPerComponent 1".to_string(),
+        vec![0u8; 8 * 64],
+    );
+    let uses: [&[u8]; 4] = [
+        b"/Pattern cs /P scn 0 0 2048 2048 re f",
+        b"/Pattern CS /P SCN 20 w 100 100 m 1900 1900 l S",
+        b"/Pattern cs /P scn 2048 0 0 2048 0 0 cm /M Do",
+        b"/Pattern cs /P scn BT /F 200 Tf 100 1000 Td (Hello) Tj ET",
+    ];
+    for content in uses {
+        let bomb = patterned(content, (100_000, 1), square, "", std::slice::from_ref(&mask));
+        on_app_stacks(|| {
+            let started = Instant::now();
+            let drawn = bomb.render_checked((512, 512), Look::default(), None, None);
+            assert!(matches!(drawn, Err(Halt::TooComplex)), "{:?}", drawn.err());
+            assert!(started.elapsed() < Duration::from_secs(10), "{:?}", started.elapsed());
+        });
+    }
+    // 1000 × 1000 copies of a square and of the cell's clip: counted.
+    let page = patterned(uses[0], (1000, 1), square, "", &[]);
+    assert!(census_at(&page, 512).calls >= 2_000_000);
+    // 2000 × 2000: past what a page may draw.
+    let page = patterned(uses[0], (2000, 1), square, "", &[]);
+    let map = Affine::scale(0.25) * page.shown();
+    assert!(matches!(page.tiling(map, (512, 512), 4 << 30, None), Err(Halt::TooComplex)));
+}
+
+/// A 16 000² image in a pattern's cell is decoded by each tile the
+/// pattern shows in (20 000² of them were charged nothing, and aborted
+/// eight tiles at once): counted by its pixels, like one drawn directly.
+#[test]
+fn images_in_patterns_are_counted() {
+    let side = 16_000;
+    let image = (
+        format!(
+            "/Type /XObject /Subtype /Image /Width {side} /Height {side} /ColorSpace /DeviceGray \
+             /BitsPerComponent 1 /Filter /FlateDecode"
+        ),
+        deflate(&vec![0u8; side / 8 * side]),
+    );
+    let fill = b"/Pattern cs /P scn 0 0 2048 2048 re f";
+    let page = patterned(fill, (2048, 2048), b"2048 0 0 2048 0 0 cm /M Do", "/XObject << /M 7 0 R >>", &[image]);
+    let census = census_at(&page, 4096);
+    for s in [2048, 256] {
+        assert!(census.tile_cost(s) >= (side * side) as u64 * 4, "{s}");
+    }
+    fits(&page, 4096, 1 << 30);
+}
+
+/// Patterns drawing patterns, each cell ten steps wide: copies multiply
+/// (10^8 from 1.5 KB), refused. One cell per step, nested, is drawn.
+#[test]
+fn nested_patterns_are_counted() {
+    let nested = |levels: usize, bbox: u32, step: u32| {
+        let pattern = |i: usize| {
+            let next = match i + 1 < levels {
+                true => format!("/Pattern << /P {} 0 R >>", 7 + i),
+                false => String::new(),
+            };
+            format!(
+                "/Type /Pattern /PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 {bbox} {bbox}] \
+                 /XStep {step} /YStep {step} /Resources << {next} >>"
+            )
+        };
+        let body = |i: usize| match i + 1 < levels {
+            true => b"/Pattern cs /P scn 0 0 100 100 re f".to_vec(),
+            false => b"1 0 0 rg 0 0 100 100 re f".to_vec(),
+        };
+        let objects: Vec<(String, Vec<u8>)> = (0..levels).map(|i| (pattern(i), body(i))).collect();
+        page_2048(b"/Pattern cs /P scn 0 0 2048 2048 re f", "/Resources << /Pattern << /P 6 0 R >> >>", &objects)
+    };
+    on_app_stacks(|| {
+        let drawn = nested(4, 100, 10).render_checked((512, 512), Look::default(), None, None);
+        assert!(matches!(drawn, Err(Halt::TooComplex)), "{:?}", drawn.err());
+        let image = nested(3, 100, 100).render_checked((512, 512), Look::default(), None, None).unwrap();
+        assert_eq!(image.get_pixel(256, 256).0, [255, 0, 0, 255]);
+    });
+}
+
+/// A function shading in a pattern's cell is computed by each tile the
+/// pattern shows in, at the pixels of its domain: bounded like one
+/// drawn directly.
+#[test]
+fn shadings_in_patterns_are_bounded() {
+    let page = |ops: usize| {
+        let code = format!("{{ {}}}", "1 pop ".repeat(ops));
+        let function = (
+            "/FunctionType 4 /Domain [0 1 0 1] /Range [0 1 0 1 0 1] /Filter /FlateDecode".to_string(),
+            deflate(code.as_bytes()),
+        );
+        let shading = "/Shading << /Sh << /ShadingType 1 /ColorSpace /DeviceRGB /Domain [0 1 0 1] \
+                       /Matrix [256 0 0 256 0 0] /Function 7 0 R >> >>";
+        patterned(b"/Pattern cs /P scn 0 0 2048 2048 re f", (1024, 256), b"/Sh sh", shading, &[function])
+    };
+    on_app_stacks(|| {
+        let started = Instant::now();
+        let slow = page(50_000).render_checked((2048, 2048), Look::default(), None, None);
+        assert!(matches!(slow, Err(Halt::TooComplex)), "{:?}", slow.err());
+        assert!(started.elapsed() < Duration::from_secs(10), "{:?}", started.elapsed());
+        assert!(page(1000).render_checked((2048, 2048), Look::default(), None, None).is_ok());
+    });
+}
+
+/// A mesh shading is drawn into an image of the box it fills, held
+/// until the tile is drawn (2000 of them over a page took 5.4 GB and
+/// aborted): counted so.
+#[test]
+fn mesh_shadings_are_counted() {
+    let vertex = |x: u32, y: u32, c: [u8; 3]| [&[0u8][..], &x.to_be_bytes(), &y.to_be_bytes(), &c].concat();
+    let mesh = [
+        vertex(0, 0, [255, 0, 0]),
+        vertex(u32::MAX, 0, [0, 255, 0]),
+        vertex(0, u32::MAX, [0, 0, 255]),
+    ]
+    .concat();
+    let shading = "/ShadingType 4 /ColorSpace /DeviceRGB /BitsPerCoordinate 32 /BitsPerComponent 8 \
+                   /BitsPerFlag 8 /Decode [0 2048 0 2048 0 1 0 1 0 1]";
+    let fills = [&b"/Pattern cs /P scn "[..], &b"0 0 2048 2048 re f\n".repeat(200)].concat();
+    let page = page_2048(
+        &fills,
+        "/Resources << /Pattern << /P << /PatternType 2 /Shading 6 0 R >> >> >>",
+        &[(shading.into(), mesh)],
+    );
+    assert!(census_at(&page, 2048).tile_cost(2048) >= 200 * 2048 * 2048 * 4);
+    fits(&page, 2048, 1 << 30);
+}
+
+/// A plain pattern (red squares half its step): drawn, cheaply.
+#[test]
+fn plain_patterns_are_drawn() {
+    let page = patterned(b"/Pattern cs /P scn 0 0 2048 2048 re f", (16, 16), b"1 0 0 rg 0 0 8 8 re f", "", &[]);
+    assert!(census_at(&page, 2048).tile_cost(2048) < 64 << 20);
+    let image = page.render_checked((2048, 2048), Look::default(), None, None).unwrap();
+    assert_eq!(image.get_pixel(4, 2043).0, [255, 0, 0, 255]);
+    assert_eq!(image.get_pixel(12, 2035).0[3], 0);
+}
