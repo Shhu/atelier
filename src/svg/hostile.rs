@@ -782,3 +782,47 @@ fn images_within_resources_are_charged_their_decoding() {
     let t = photo.tiling(at(8192.0), (8192, 8192), room).unwrap();
     assert!(t.at_once >= 2, "{t:?}");
 }
+
+/// Style sheets are costed by the declarations they write and the
+/// attribute values they read, not only by their combinators (the
+/// security audit's files took minutes to parse): one `*` rule of 100 000
+/// declarations on 10 000 elements (the parser reads it in quadratic
+/// time), 2000 `[d~=…]` rules on long paths, refused at once. A style sheet as drawing programs write them (a class
+/// a style, each element of one class) reads.
+#[test]
+fn style_work_is_bounded() {
+    let rects = |n: usize| "<rect width=\"1\" height=\"1\"/>".repeat(n);
+    let decls = svg(
+        "10",
+        "10",
+        &format!("<style>* {{ {} }}</style>{}", "fill:red;".repeat(100_000), rects(10_000)),
+    );
+    let rules: String = (0..2000).map(|i| format!("[d~=z{i}]{{fill:url(#g)}}")).collect();
+    let d = format!("M0 0 {}", "L1 1 ".repeat(20_000));
+    let attrs = svg(
+        "10",
+        "10",
+        &format!("<style>{rules}</style><linearGradient id=\"g\"/>{}", format!("<path d=\"{d}\"/>").repeat(100)),
+    );
+    // Short enough to read, too many written.
+    let writes = svg(
+        "10",
+        "10",
+        &format!("<style>* {{ {} }}</style>{}", "fill:red;".repeat(2000), rects(10_000)),
+    );
+    for (name, data) in [("declarations", decls), ("attributes", attrs), ("writes", writes)] {
+        let started = Instant::now();
+        let read = Source::from_bytes(Arc::new(data), None);
+        assert!(matches!(read, Err(FileError::TooComplex)), "{name}: {:?}", read.err());
+        assert!(started.elapsed() < Duration::from_secs(5), "{name}: {:?}", started.elapsed());
+    }
+    let classes: String = (0..500)
+        .map(|i| format!(".st{i}{{fill:#{:06x};stroke:none;opacity:0.9}}", i * 997))
+        .collect();
+    let shapes: String = (0..20_000)
+        .map(|i| format!("<rect class=\"st{}\" x=\"{}\" width=\"1\" height=\"1\"/>", i % 500, i % 100))
+        .collect();
+    let honest = svg("100", "100", &format!("<style>{classes}</style>{shapes}"));
+    let s = Source::from_bytes(Arc::new(honest), None).unwrap();
+    assert_eq!(s.tree.root().children().len(), 20_000);
+}

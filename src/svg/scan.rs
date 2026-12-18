@@ -36,8 +36,13 @@ const MAX_KERNEL_SIDE: f64 = 32.0;
 
 /// Most work matching style rules: each rule tried on each element, a
 /// selector with descendant combinators on every way to pick its
-/// ancestors (the matcher backtracks).
+/// ancestors (the matcher backtracks), attribute values read, and
+/// declarations written on the elements matched.
 const MAX_STYLE_WORK: f64 = 1e8;
+
+/// Most bytes the style parser reads (see [`style_reading`]): about a
+/// second.
+const MAX_STYLE_READING: f64 = 2e9;
 
 /// Most references, once each element's references to an id are made
 /// references to each element with that id.
@@ -140,6 +145,10 @@ pub(super) fn scan(xml: &Document) -> Result<Scan, FileError> {
         .filter(|n| (n.attribute("type")).is_none_or(|t| t.is_empty() || t.eq_ignore_ascii_case("text/css")))
         .map(|n| n.children().filter_map(|c| c.text()).collect())
         .collect();
+    let styles = (xml.descendants().filter_map(|n| n.attribute("style"))).chain(texts.iter().map(String::as_str));
+    if styles.map(style_reading).sum::<f64>() > MAX_STYLE_READING {
+        return Err(FileError::TooComplex);
+    }
     let mut sheet = simplecss::StyleSheet::new();
     for t in &texts {
         sheet.parse_more(t);
@@ -173,17 +182,22 @@ pub(super) fn scan(xml: &Document) -> Result<Scan, FileError> {
 }
 
 /// Refuses style sheets whose matching would take longer than any
-/// drawing needs: the parser tries every rule on every element, and a
+/// drawing needs: the parser tries every rule on every element (a
 /// selector with `k` descendant combinators on every choice of `k` of
-/// the element's ancestors.
+/// the element's ancestors, an attribute selector reading the values of
+/// its attribute), then writes each declaration of a rule on every
+/// element it matches. Stopped once the job reading the file is
+/// cancelled.
 fn check_style(xml: &Document, rules: &[simplecss::Rule]) -> Result<(), FileError> {
     if rules.is_empty() {
         return Ok(());
     }
+    let elements: Vec<Node> = xml.descendants().filter(|n| n.is_element()).collect();
+    let count = elements.len().max(1) as f64;
     // Elements at each depth.
     let mut at_depth: Vec<f64> = Vec::new();
     let mut depth: Vec<usize> = Vec::new();
-    for n in xml.descendants().filter(|n| n.is_element()) {
+    for n in &elements {
         let d = n.parent_element().and_then(|p| depth.get(p.id().get_usize())).map_or(0, |d| d + 1);
         let i = n.id().get_usize();
         if depth.len() <= i {
@@ -195,23 +209,92 @@ fn check_style(xml: &Document, rules: &[simplecss::Rule]) -> Result<(), FileErro
         }
         at_depth[d] += 1.0;
     }
+    // Bytes of each attribute selectors read, over all elements.
+    let mut values: HashMap<String, f64> = HashMap::new();
     // Work of a selector with `k` descendant combinators.
     let mut by_k: HashMap<usize, f64> = HashMap::new();
     let mut work = 0.0;
+    // Declarations written, at most on every element: counted exactly
+    // (the matching known to be bounded) only if that is too much.
+    let mut writes: Vec<(&simplecss::Rule, f64)> = Vec::new();
     for rule in rules {
-        let k = format!("{:?}", rule.selector).matches("combinator: Descendant").count();
-        work += *by_k.entry(k).or_insert_with(|| {
+        let selector = format!("{:?}", rule.selector);
+        let k = selector.matches("combinator: Descendant").count();
+        let matching = *by_k.entry(k).or_insert_with(|| {
             let choices = |d: usize| -> f64 {
                 // d choose k, in floating point (it may be huge).
                 (0..k.min(d + 1)).fold(1.0, |c, i| c * (d - i) as f64 / (i + 1) as f64).max(1.0)
             };
             at_depth.iter().enumerate().map(|(d, n)| n * choices(d)).sum()
         });
+        // Each element's value of the attribute read (bar a mere
+        // presence), a step every few bytes.
+        let read: f64 = attribute_selectors(&selector)
+            .map(|name| {
+                *values.entry(name.to_owned()).or_insert_with(|| {
+                    elements.iter().filter_map(|n| n.attribute(name)).map(|v| v.len() as f64).sum()
+                })
+            })
+            .sum();
+        work += matching * (1.0 + read / VALUE_BYTES / count);
+        writes.push((rule, rule.declarations.len() as f64 * DECLARATION_WORK));
         if work > MAX_STYLE_WORK {
             return Err(FileError::TooComplex);
         }
+        cancelled()?;
+    }
+    // At most: the rules not counted yet on every element.
+    let mut rest: f64 = writes.iter().map(|(_, w)| w * count).sum();
+    // The costliest counted first, until the rest fits.
+    writes.sort_by(|a, b| b.1.total_cmp(&a.1));
+    for (rule, per) in writes {
+        if work + rest <= MAX_STYLE_WORK {
+            break;
+        }
+        rest -= per * count;
+        for chunk in elements.chunks(4096) {
+            cancelled()?;
+            work += per * chunk.iter().filter(|&&n| rule.selector.matches(&Element(n))).count() as f64;
+            if work > MAX_STYLE_WORK {
+                return Err(FileError::TooComplex);
+            }
+        }
     }
     Ok(())
+}
+
+/// Bytes of an attribute's value an attribute selector reads in a step
+/// of matching.
+const VALUE_BYTES: f64 = 16.0;
+
+/// Steps of matching a declaration written on an element is worth (its
+/// value copied, the element's attributes searched).
+const DECLARATION_WORK: f64 = 20.0;
+
+/// The attributes whose values a selector (as debug printed) compares.
+fn attribute_selectors(selector: &str) -> impl Iterator<Item = &str> {
+    selector.split("Attribute(\"").skip(1).filter_map(|rest| {
+        let (name, rest) = rest.split_once('"')?;
+        (!rest.starts_with(", Exists")).then_some(name)
+    })
+}
+
+/// Refused (as an interrupted read) once the job reading the file is
+/// cancelled.
+fn cancelled() -> Result<(), FileError> {
+    if crate::vector_import::job_cancelled() {
+        return Err(FileError::Io(std::io::ErrorKind::Interrupted.into()));
+    }
+    Ok(())
+}
+
+/// Bytes the style parser reads on `text` (a style sheet or a `style`
+/// attribute): at the end of each declaration's value (and after a
+/// number without a unit) it measures the line it is at from the start
+/// of the text, quadratic in the declarations.
+fn style_reading(text: &str) -> f64 {
+    let declarations = text.bytes().enumerate().filter(|&(_, b)| b == b':');
+    declarations.map(|(at, _)| 2.0 * at as f64).sum::<f64>() + text.len() as f64
 }
 
 /// The element `n`'s references (its markers inherited from its parent's
@@ -569,5 +652,27 @@ impl simplecss::Element for Element<'_, '_> {
 
     fn pseudo_class_matches(&self, class: simplecss::PseudoClass) -> bool {
         matches!(class, simplecss::PseudoClass::FirstChild) && self.prev_sibling_element().is_none()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+    use std::sync::atomic::AtomicBool;
+
+    use super::*;
+
+    /// A style sheet's costing stops once the job reading the file is
+    /// cancelled.
+    #[test]
+    fn style_costing_stops_on_cancel() {
+        let body = format!("<style>*{{fill:red}}</style>{}", "<g/>".repeat(100));
+        let text = String::from_utf8(crate::svg::tests::svg("10", "10", &body)).unwrap();
+        let xml = Document::parse(&text).unwrap();
+        assert!(scan(&xml).is_ok());
+        let cancel = Arc::new(AtomicBool::new(true));
+        let read = crate::vector_import::as_job(cancel, crate::vector_import::group(), || scan(&xml));
+        let interrupted = |e: &FileError| matches!(e, FileError::Io(e) if e.kind() == std::io::ErrorKind::Interrupted);
+        assert!(read.as_ref().err().is_some_and(interrupted), "{:?}", read.err());
     }
 }
