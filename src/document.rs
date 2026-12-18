@@ -1227,6 +1227,8 @@ pub struct Document {
     /// The redo list a step's recording dropped, with that step's number:
     /// given back if the step is discarded (it changed nothing).
     dropped_redo: Option<(u64, Vec<Step>)>,
+    /// The bytes of the history's tiles (see `history_tiles`).
+    tile_bytes: history_tiles::TileBytes,
     /// What Edit › Fade can fade (see [`fade`]).
     fade_mark: Option<fade::FadeMark>,
     /// Identifies the current state (see `State::id`), and the one saved.
@@ -1304,6 +1306,7 @@ impl Document {
             evicted: Vec::new(),
             forgotten: false,
             dropped_redo: None,
+            tile_bytes: Default::default(),
             fade_mark: None,
             state_id: 0,
             saved_id: Some(0),
@@ -1531,6 +1534,7 @@ impl Document {
             evicted: Vec::new(),
             forgotten: false,
             dropped_redo: None,
+            tile_bytes: Default::default(),
             fade_mark: None,
             state_id: 0,
             saved_id: (!self.modified).then_some(0),
@@ -1686,11 +1690,28 @@ impl Document {
     /// Replaces the current state with `s` and returns the old one (without
     /// copy). A mask being edited is given its place back first: what it
     /// was painting is replaced too.
-    fn restore(&mut self, mut s: State) -> State {
+    fn restore(&mut self, s: State) -> State {
+        let (previous, packed) = self.exchange(s);
+        self.unpack_restored(packed, &previous);
+        previous
+    }
+
+    /// [`Self::restore`] for an undo or a redo, `s` coming from the history
+    /// and the state returned going to it: their pixels change places
+    /// rather than being copied (see [`Self::swap_pixels`]).
+    fn swap_state(&mut self, s: State) -> State {
+        let (mut previous, packed) = self.exchange(s);
+        self.swap_pixels(packed, &mut previous);
+        previous
+    }
+
+    /// [`Self::restore`] but for the pixels `s` keeps packed: given back
+    /// with the layers (by index) that lack them.
+    fn exchange(&mut self, mut s: State) -> (State, Vec<Option<Arc<history_tiles::Packed>>>) {
         if let Some(real) = self.swapped.take() {
             self.layers[self.active] = *real;
         }
-        s.unpack(&self.layers);
+        let packed = std::mem::take(&mut s.packed);
         // Folding a group is not a step: the groups stay as they are shown.
         let folds: Vec<(u64, bool)> = self
             .layers
@@ -1732,7 +1753,7 @@ impl Document {
         self.canvas = s.canvas;
         self.quick_mask_rev = next_rev();
         self.modified = self.saved_id != Some(self.state_id);
-        previous
+        (previous, packed)
     }
 
     /// Records the current state before a modification named `name` (the
@@ -1748,7 +1769,7 @@ impl Document {
             l.shed();
         }
         if let Some(prev) = self.undo.back() {
-            state.pack(&prev.state.near());
+            state.pack(&prev.state.near(), &self.tile_bytes);
         }
         self.seq += 1;
         self.undo.push_back(Step {
@@ -1794,23 +1815,31 @@ impl Document {
     /// channels, quick mask) counts once, however many states share it.
     /// The redo list a step dropped (kept in case it is discarded) counts too.
     pub fn history_bytes(&self) -> usize {
+        // The tiles only the history holds are counted as they come and go.
+        self.history_walk(false) + self.tile_bytes.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// [`Self::history_bytes`] going over every buffer (`tiles`: the
+    /// tiles' too).
+    fn history_walk(&self, tiles: bool) -> usize {
         let mut seen = std::collections::HashSet::new();
-        self.state_buffers(&mut seen, None);
+        self.state_buffers(&mut seen, None, tiles);
         let mut total = 0;
         let dropped = self.dropped_redo.iter().flat_map(|(_, steps)| steps);
         let evicted = self.evicted.iter().map(|(_, step, _)| step);
         for state in self.redo.iter().chain(&self.undo).chain(dropped).chain(evicted) {
-            total += self.state_buffers(&mut seen, Some(&state.state));
+            total += self.state_buffers(&mut seen, Some(&state.state), tiles);
         }
         total
     }
 
     /// Bytes of the buffers of `state` (the current one with `None`) not
-    /// yet `seen`.
+    /// yet `seen`; `tiles`: its tiles' too.
     fn state_buffers(
         &self,
         seen: &mut std::collections::HashSet<usize>,
         state: Option<&State>,
+        tiles: bool,
     ) -> usize {
         let mut buffers = Vec::new();
         let (layers, channels, quick_mask, selection) = match state {
@@ -1825,7 +1854,7 @@ impl Document {
         for l in layers {
             l.buffers(&mut buffers);
         }
-        for p in state.iter().flat_map(|s| s.packed.iter().flatten()) {
+        for p in state.iter().filter(|_| tiles).flat_map(|s| s.packed.iter().flatten()) {
             p.buffers(&mut buffers);
         }
         if state.is_none()
@@ -1847,22 +1876,26 @@ impl Document {
     /// [`Self::history_bytes`]). The last step is always kept. A dropped
     /// redo list goes first: it only comes back if a step changes nothing.
     pub fn trim_history(&mut self, budget: usize) {
-        if (self.dropped_redo.is_some() || !self.evicted.is_empty())
-            && self.history_bytes() > budget
-        {
+        if self.history_bytes() <= budget {
+            return;
+        }
+        if self.dropped_redo.is_some() || !self.evicted.is_empty() {
             self.dropped_redo = None;
             self.evicted.clear();
+            if self.history_bytes() <= budget {
+                return;
+            }
         }
         let mut seen = std::collections::HashSet::new();
-        self.state_buffers(&mut seen, None);
+        self.state_buffers(&mut seen, None, true);
         let mut total = 0;
         for step in &self.redo {
-            total += self.state_buffers(&mut seen, Some(&step.state));
+            total += self.state_buffers(&mut seen, Some(&step.state), true);
         }
         // From the most recent step back: the first one is always kept.
         let mut keep = 0;
         for step in self.undo.iter().rev() {
-            total += self.state_buffers(&mut seen, Some(&step.state));
+            total += self.state_buffers(&mut seen, Some(&step.state), true);
             if keep > 0 && total > budget {
                 break;
             }
@@ -2023,33 +2056,68 @@ impl Document {
     }
 
     pub fn undo(&mut self) -> bool {
-        let Some(prev) = self.undo.pop_back() else {
-            return false;
-        };
-        let near = prev.state.near();
-        let mut state = self.restore(prev.state);
-        state.pack(&near);
-        self.redo.push(Step { state, ..prev });
-        self.dropped_redo = None;
-        self.evicted.clear();
-        self.step += 1;
-        self.history_moved();
-        true
+        self.go_back(1)
     }
 
     pub fn redo(&mut self) -> bool {
-        let Some(next) = self.redo.pop() else {
+        self.go_forward(1)
+    }
+
+    /// Undoes `n` steps at once: only the state reached is restored, the
+    /// ones in between move to the redo list as they are.
+    fn go_back(&mut self, n: usize) -> bool {
+        let n = n.min(self.undo.len());
+        if n == 0 {
             return false;
-        };
-        let near = next.state.near();
-        let mut state = self.restore(next.state);
-        state.pack(&near);
-        self.undo.push_back(Step { state, ..next });
+        }
+        let steps: Vec<Step> = (0..n).filter_map(|_| self.undo.pop_back()).collect();
+        self.jump(steps, true);
+        true
+    }
+
+    /// Redoes `n` steps at once (see [`Self::go_back`]).
+    fn go_forward(&mut self, n: usize) -> bool {
+        let n = n.min(self.redo.len());
+        if n == 0 {
+            return false;
+        }
+        let steps: Vec<Step> = (0..n).filter_map(|_| self.redo.pop()).collect();
+        self.jump(steps, false);
+        true
+    }
+
+    /// Goes to the state of the last of `steps` (taken from one end of the
+    /// history, nearest first) and puts them at the other end (the redo
+    /// list when going `back`): each state moves to the step one further,
+    /// the state left to the first one. The states in between are in the
+    /// history while it changes (see [`Self::swap_pixels`]).
+    fn jump(&mut self, steps: Vec<Step>, back: bool) {
+        let at = if back { self.redo.len() } else { self.undo.len() };
+        let (mut states, mut labels): (Vec<State>, Vec<(String, u64)>) = steps
+            .into_iter()
+            .map(|s| (s.state, (s.name, s.seq)))
+            .unzip();
+        let target = states.pop().expect("one step at least");
+        let (name, seq) = labels.remove(0);
+        let between = states.into_iter().zip(labels);
+        let between = between.map(|(state, (name, seq))| Step { state, name, seq });
+        if back {
+            self.redo.extend(between);
+        } else {
+            self.undo.extend(between);
+        }
+        let state = self.swap_state(target);
+        let left = Step { state, name, seq };
+        if back {
+            self.redo.insert(at, left);
+        } else {
+            self.undo.insert(at, left);
+        }
         self.dropped_redo = None;
         self.evicted.clear();
         self.step += 1;
         self.history_moved();
-        true
+        self.trim_history(history_budget());
     }
 
     /// Names of the steps of the history, oldest first, and how many of
@@ -2070,14 +2138,12 @@ impl Document {
     /// Undoes or redoes steps until `done` of them are done (a click in the
     /// History panel). Returns whether the state changed.
     pub fn go_to_step(&mut self, done: usize) -> bool {
-        let mut moved = false;
-        while self.undo.len() > done && self.undo() {
-            moved = true;
+        let at = self.undo.len();
+        match done.cmp(&at) {
+            std::cmp::Ordering::Less => self.go_back(at - done),
+            std::cmp::Ordering::Greater => self.go_forward(done - at),
+            std::cmp::Ordering::Equal => false,
         }
-        while self.undo.len() < done && self.redo() {
-            moved = true;
-        }
-        moved
     }
 
     // ------------------------------------------------------------ selection

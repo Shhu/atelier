@@ -269,3 +269,195 @@ fn the_history_budget_follows_the_memory() {
     let (one, all) = history_budgets(file_io::ram());
     assert!(one >= 512 << 20 && all >= one);
 }
+
+/// A change of every pixel of the active layer, as a filter makes it.
+fn whole(doc: &mut Document, seed: u32) {
+    doc.checkpoint("whole".into());
+    let (w, h) = doc.active_layer().size();
+    let n = noise(w, h, seed);
+    doc.active_layer_mut()
+        .pixels_mut()
+        .copy_from_slice(n.as_raw());
+}
+
+/// Where the active layer's pixels are.
+fn buffer(doc: &Document) -> usize {
+    doc.active_layer().image().as_raw().as_ptr() as usize
+}
+
+fn tile_bytes(doc: &Document) -> usize {
+    doc.tile_bytes.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Undoing a change of a whole layer then redoing it, again and again,
+/// moves the buffers: the pixels are neither copied nor packed, whether
+/// the state before was kept whole (the layer's first change) or packed
+/// (it was changed before).
+#[test]
+fn undo_and_redo_of_a_whole_layer_change_copy_nothing() {
+    let layer = 2000 * 1500 * 4;
+    for changed_before in [false, true] {
+        let mut doc = Document::new(noise(2000, 1500, 1), None);
+        if changed_before {
+            whole(&mut doc, 2);
+            dab(&mut doc, (10, 10), 20, [1, 2, 3, 255]);
+        }
+        let before = snapshot(&doc);
+        whole(&mut doc, 3);
+        let after = snapshot(&doc);
+        let shown = buffer(&doc);
+        // The state left is kept: packed the first time if it must be.
+        let (mut tiles, mut bytes) = (None, None);
+        for round in 0..3 {
+            assert!(doc.undo());
+            assert!(snapshot(&doc) == before, "{changed_before} {round}");
+            let undone = buffer(&doc);
+            assert!(doc.redo());
+            assert!(snapshot(&doc) == after, "{changed_before} {round}");
+            // The very buffer shown before: nothing unpacked.
+            assert_eq!(buffer(&doc), shown, "{changed_before} {round}");
+            assert!(doc.undo());
+            assert_eq!(buffer(&doc), undone, "{changed_before} {round}");
+            assert!(doc.redo());
+            // Then no tile made, none copied: the history keeps what it kept.
+            let now = (tile_bytes(&doc), doc.history_bytes());
+            assert_eq!(*tiles.get_or_insert(now.0), now.0, "{changed_before} {round}");
+            assert_eq!(*bytes.get_or_insert(now.1), now.1, "{changed_before} {round}");
+        }
+        // The states before the change, and the one changed.
+        let kept = if changed_before { 3 } else { 1 };
+        assert!(doc.history_bytes() <= kept * tiled(2000, 1500) + layer / 8);
+    }
+}
+
+/// The bytes of a layer of `w` × `h` in tiles.
+fn tiled(w: u32, h: u32) -> usize {
+    let t = history_tiles::TILE;
+    (w.div_ceil(t) * t * h.div_ceil(t) * t * 4) as usize
+}
+
+/// Undoing a dab on a large layer packed before writes back only the
+/// tiles it changed, in the buffer shown: no layer is allocated.
+#[test]
+fn undoing_a_dab_writes_back_only_its_tiles() {
+    let mut doc = Document::new(noise(3000, 2000, 1), None);
+    for i in 0..4 {
+        dab(&mut doc, (100 * i, 50), 30, [9, 9, i as u8, 255]);
+    }
+    let states: Vec<Snapshot> = {
+        let mut s = vec![snapshot(&doc)];
+        for i in 0..3 {
+            dab(&mut doc, (1000 + 200 * i, 900), 40, [200, i as u8, 9, 255]);
+            s.push(snapshot(&doc));
+        }
+        s
+    };
+    let tiles = tile_bytes(&doc);
+    // Each step: a few tiles at most (a 40 px dab touches up to 4).
+    let few = 3 * 4 * (history_tiles::TILE * history_tiles::TILE * 4) as usize;
+    let shown = buffer(&doc);
+    for j in (0..3).rev() {
+        assert!(doc.undo());
+        assert!(snapshot(&doc) == states[j], "undone to {j}");
+    }
+    for (j, state) in states.iter().enumerate().skip(1) {
+        assert!(doc.redo());
+        assert!(snapshot(&doc) == *state, "redone to {j}");
+    }
+    // Some undo found its state packed: written in the same buffer.
+    assert!(doc.undo() && doc.undo());
+    assert!(snapshot(&doc) == states[1]);
+    assert!(doc.go_to_step(doc.history().0.len()));
+    assert!(snapshot(&doc) == states[3]);
+    assert_eq!(buffer(&doc), shown, "the layer was never copied");
+    assert!(tile_bytes(&doc) <= tiles + few, "{} > {} + {few}", tile_bytes(&doc), tiles);
+}
+
+/// After undo, redo and jumps, the history keeps each state it holds
+/// once, and no second copy of the pixels shown (QA17).
+#[test]
+fn the_history_keeps_no_second_copy_of_the_pixels_shown() {
+    // A little more than the two states besides the one shown.
+    let bound = 2 * tiled(2000, 1500) + 2000 * 1500 * 4 / 16;
+    for extra_steps in [0usize, 3] {
+        let mut doc = Document::new(noise(2000, 1500, 1), None);
+        // Steps that keep the first pixels (a selection, say).
+        for _ in 0..extra_steps {
+            doc.checkpoint("select".into());
+            doc.selection = None;
+        }
+        whole(&mut doc, 2);
+        whole(&mut doc, 3);
+        let n = doc.history().0.len();
+        let check = |doc: &Document, what: &str| {
+            // A step packs the pixels shown, to be changed in place: then
+            // the history holds three states.
+            let bound = if what == "a step" { bound + tiled(2000, 1500) } else { bound };
+            let bytes = doc.history_bytes();
+            assert!(bytes <= bound, "{extra_steps} {what}: {bytes} > {bound}");
+            assert_eq!(bytes, doc.history_walk(true), "{extra_steps} {what}");
+        };
+        check(&doc, "2 changes");
+        type Move = fn(&mut Document, usize) -> bool;
+        let moves: [(&str, Move); 6] = [
+            ("undo", |d, _| d.undo()),
+            ("undo 2", |d, _| d.undo()),
+            ("redo", |d, _| d.redo()),
+            ("redo 2", |d, _| d.redo()),
+            ("go to 0", |d, _| d.go_to_step(0)),
+            ("go to last", |d, n| d.go_to_step(n)),
+        ];
+        for (what, step) in moves {
+            assert!(step(&mut doc, n), "{what}");
+            check(&doc, what);
+        }
+        doc.checkpoint("x".into());
+        check(&doc, "a step");
+    }
+}
+
+/// Jumps in the History panel give back each state exactly, whatever
+/// the distance and the direction.
+#[test]
+fn jumps_give_back_every_state_exactly() {
+    let mut doc = Document::new(noise(1500, 1000, 3), None);
+    let mut states = vec![snapshot(&doc)];
+    for i in 0..10u32 {
+        match i % 3 {
+            0 => whole(&mut doc, 10 + i),
+            1 => dab(&mut doc, (40 * i as i64, 300), 50, [i as u8, 1, 2, 255]),
+            _ => {
+                doc.checkpoint("move".into());
+                doc.active_layer_mut().translate(7, 3);
+            }
+        }
+        states.push(snapshot(&doc));
+    }
+    for &to in &[3usize, 9, 0, 10, 5, 6, 1, 10, 2] {
+        assert!(doc.go_to_step(to));
+        assert!(snapshot(&doc) == states[to], "at {to}");
+        assert_eq!(doc.history().1, to);
+        assert_eq!(doc.history_bytes(), doc.history_walk(true), "at {to}");
+    }
+}
+
+/// The history's memory is known without going over its tiles while
+/// under its budget, and is the same as counted over every buffer.
+#[test]
+fn the_history_memory_is_known_without_counting_tiles() {
+    let mut doc = Document::new(noise(3000, 2000, 1), None);
+    for i in 0..12 {
+        dab(&mut doc, (200 * i, 100 * i), 40, [i as u8, 3, 3, 255]);
+    }
+    let counted = || history_tiles::TILES_COUNTED.with(std::cell::Cell::get);
+    let before = counted();
+    let bytes = doc.history_bytes();
+    dab(&mut doc, (5, 5), 40, [1, 1, 1, 255]);
+    doc.trim_history(history_budget());
+    assert_eq!(counted(), before, "tiles gone over");
+    assert!(bytes > 0);
+    assert_eq!(doc.history_bytes(), doc.history_walk(true));
+    doc.undo();
+    doc.undo();
+    assert_eq!(doc.history_bytes(), doc.history_walk(true));
+}
