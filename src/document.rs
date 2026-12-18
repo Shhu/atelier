@@ -222,6 +222,28 @@ impl PixelRect {
     }
 }
 
+/// Puts the pixels of cover `c` in `out`, their corner at `at` (as
+/// `image::imageops::replace`), row by row, without making its image.
+pub fn cover_into(c: &Cover, out: &mut RgbaImage, at: (i64, i64)) {
+    let (w, h) = (i64::from(c.width()), i64::from(c.height()));
+    let (ow, oh) = (i64::from(out.width()), i64::from(out.height()));
+    let (x0, x1) = (at.0.max(0), (at.0 + w).min(ow));
+    let (y0, y1) = (at.1.max(0), (at.1 + h).min(oh));
+    if x0 >= x1 || y0 >= y1 {
+        return;
+    }
+    let row = ow as usize * 4;
+    use rayon::prelude::*;
+    out.par_chunks_exact_mut(row)
+        .skip(y0 as usize)
+        .take((y1 - y0) as usize)
+        .enumerate()
+        .for_each(|(i, line)| {
+            let px = &mut line[x0 as usize * 4..x1 as usize * 4];
+            c.rgba_row((y0 + i as i64 - at.1) as u32, (x0 - at.0) as u32, px);
+        });
+}
+
 /// What a layer is.
 // The settings of curves weigh a few hundred bytes: nothing next to a
 // layer's pixels.
@@ -441,23 +463,36 @@ impl Layer {
         if let Some(i) = made.get() {
             return image::imageops::replace(out, &**i, at.0, at.1);
         }
-        let (w, h) = (i64::from(c.width()), i64::from(c.height()));
-        let (ow, oh) = (i64::from(out.width()), i64::from(out.height()));
-        let (x0, x1) = (at.0.max(0), (at.0 + w).min(ow));
-        let (y0, y1) = (at.1.max(0), (at.1 + h).min(oh));
-        if x0 >= x1 || y0 >= y1 {
-            return;
-        }
-        let row = ow as usize * 4;
+        cover_into(c, out, at);
+    }
+
+    /// Its opacity, pixel by pixel, on all the cores: a cover's coverage,
+    /// without making its image.
+    pub fn alpha(&self) -> image::GrayImage {
+        use crate::compose::cover::Span;
         use rayon::prelude::*;
-        out.par_chunks_exact_mut(row)
-            .skip(y0 as usize)
-            .take((y1 - y0) as usize)
-            .enumerate()
-            .for_each(|(i, line)| {
-                let px = &mut line[x0 as usize * 4..x1 as usize * 4];
-                c.rgba_row((y0 + i as i64 - at.1) as u32, (x0 - at.0) as u32, px);
-            });
+        let (w, h) = self.size();
+        let mut out = image::GrayImage::new(w, h);
+        if w == 0 || h == 0 {
+            return out;
+        }
+        let lines = out.par_chunks_exact_mut(w as usize);
+        match &self.pixels {
+            Pixels::Cover(c, _) => lines.enumerate().for_each(|(y, line)| {
+                c.row(y as u32, 0, w, |x, n, span| {
+                    let px = &mut line[x as usize..(x + n) as usize];
+                    match span {
+                        Span::Empty => px.fill(0),
+                        Span::Full => px.fill(255),
+                        Span::Pixels(v) => px.iter_mut().zip(v).for_each(|(p, &a)| *p = a),
+                    }
+                });
+            }),
+            Pixels::Image(i) => lines.zip(i.as_raw().par_chunks_exact(w as usize * 4)).for_each(|(line, src)| {
+                line.iter_mut().zip(src.chunks_exact(4)).for_each(|(a, p)| *a = p[3]);
+            }),
+        }
+        out
     }
 
     /// Which of its pixels show (opacity above 0), row by row.

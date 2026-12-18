@@ -289,8 +289,15 @@ fn smooth(mask: &mut GrayImage, radius: f32) {
 }
 
 /// Feather: a Gaussian blur, the soft edge reaching about `radius` px either
-/// side of the contour.
+/// side of the contour. Up to a few pixels (the Magic Wand's anti-alias,
+/// most feathers), by bands of rows, each with the rows the blur reaches
+/// around it: a few rows of numbers at a time rather than three copies of
+/// the whole (the same values).
 fn feather(mask: &mut GrayImage, radius: f32) {
+    let pass = Pass::new(radius / 2.0);
+    if radius > 0.0 && pass.reach() <= BAND_ROWS {
+        return feather_in_bands(mask, &pass);
+    }
     let (w, h) = (mask.width() as usize, mask.height() as usize);
     let mut v: Vec<f32> = mask.as_raw().iter().map(|&c| c as f32).collect();
     gaussian(&mut v, w, h, radius / 2.0);
@@ -299,6 +306,37 @@ fn feather(mask: &mut GrayImage, radius: f32) {
         let start = y0 * w;
         for (i, o) in band.iter_mut().enumerate() {
             *o = v[start + i].clamp(0.0, 255.0).round() as u8;
+        }
+    });
+}
+
+/// Rows of a band of [`feather_in_bands`] (the rows around it aside).
+const BAND_ROWS: usize = 32;
+
+/// [`feather`] by bands of [`BAND_ROWS`] rows: each band blurred with the
+/// rows `pass` reaches around it, as [`gaussian`] blurs the whole.
+fn feather_in_bands(mask: &mut GrayImage, pass: &Pass) {
+    let (w, h) = (mask.width() as usize, mask.height() as usize);
+    if w == 0 || h == 0 {
+        return;
+    }
+    let reach = pass.reach();
+    let source = mask.clone();
+    let src = source.as_raw();
+    mask.as_mut().par_chunks_mut(BAND_ROWS * w).enumerate().for_each(|(i, band)| {
+        let y0 = i * BAND_ROWS;
+        let rows = band.len() / w;
+        // The rows read: the band's and those around it (to the edges).
+        let (a, b) = (y0.saturating_sub(reach), (y0 + rows + reach).min(h));
+        let mut v: Vec<f32> = src[a * w..b * w].iter().map(|&c| f32::from(c)).collect();
+        let mut tmp = vec![0.0f32; w];
+        for line in v.chunks_exact_mut(w) {
+            pass.line(line, &mut tmp);
+        }
+        pass.columns(&mut v, w);
+        let first = (y0 - a) * w;
+        for (o, x) in band.iter_mut().zip(&v[first..first + rows * w]) {
+            *o = x.clamp(0.0, 255.0).round() as u8;
         }
     });
 }
@@ -355,6 +393,64 @@ impl Pass {
             let width = if i < m { lower } else { upper };
             ((width - 1) / 2).max(0) as usize
         }))
+    }
+
+    /// How far a value reaches (each way).
+    fn reach(&self) -> usize {
+        match self {
+            Pass::Kernel(k) => k.len() / 2,
+            Pass::Boxes(radii) => radii.iter().sum(),
+        }
+    }
+
+    /// [`Self::line`] down every column of the `w`-wide `values` at once,
+    /// row by row (the same sums, in the same order).
+    fn columns(&self, values: &mut [f32], w: usize) {
+        let n = values.len() / w;
+        let row = |i: isize| i.clamp(0, n as isize - 1) as usize * w;
+        let mut out = vec![0.0f32; values.len()];
+        match self {
+            Pass::Kernel(k) => {
+                let r = (k.len() / 2) as isize;
+                for i in 0..n {
+                    let o = &mut out[i * w..(i + 1) * w];
+                    // As `Iterator::sum` folds: from -0.0, in order.
+                    o.fill(-0.0);
+                    for (j, weight) in k.iter().enumerate() {
+                        let at = row(i as isize + j as isize - r);
+                        for (o, v) in o.iter_mut().zip(&values[at..at + w]) {
+                            *o += weight * v;
+                        }
+                    }
+                }
+                values.copy_from_slice(&out);
+            }
+            Pass::Boxes(radii) => {
+                let mut sum = vec![0.0f32; w];
+                for &r in radii {
+                    let r = r as isize;
+                    let width = (2 * r + 1) as f32;
+                    sum.fill(-0.0);
+                    for i in -r..=r {
+                        let at = row(i);
+                        for (s, v) in sum.iter_mut().zip(&values[at..at + w]) {
+                            *s += v;
+                        }
+                    }
+                    for i in 0..n as isize {
+                        let o = &mut out[i as usize * w..(i as usize + 1) * w];
+                        for (o, s) in o.iter_mut().zip(&sum) {
+                            *o = s / width;
+                        }
+                        let (add, sub) = (row(i + r + 1), row(i - r));
+                        for (x, s) in sum.iter_mut().enumerate() {
+                            *s += values[add + x] - values[sub + x];
+                        }
+                    }
+                    values.copy_from_slice(&out);
+                }
+            }
+        }
     }
 
     fn line(&self, line: &mut [f32], tmp: &mut [f32]) {
@@ -956,6 +1052,72 @@ mod tests {
         for (i, x) in (30..80).enumerate() {
             let (was, now) = (before[i] as i32, at(&m, x, 30) as i32);
             assert!((was - now).abs() <= 12, "x {x}: {now}, expected {was}");
+        }
+    }
+
+    /// Feathering by bands gives what blurring the whole gave, edges
+    /// and band seams included (the Magic Wand's 1 px, larger radii).
+    #[test]
+    fn feathering_by_bands_is_the_whole_blur() {
+        let mut seed = 11u32;
+        let mut next = move || {
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            seed
+        };
+        for (w, h) in [(1, 1), (7, 3), (50, 33), (97, 140)] {
+            let mut m = GrayImage::new(w, h);
+            for _ in 0..(w * h / 7).max(1) {
+                let (x, y) = (next() % w, next() % h);
+                let (bw, bh) = (next() % 12 + 1, next() % 12 + 1);
+                for yy in y..(y + bh).min(h) {
+                    for xx in x..(x + bw).min(w) {
+                        m.put_pixel(xx, yy, image::Luma([(next() % 2 * 255) as u8]));
+                    }
+                }
+            }
+            for radius in [0.3, 1.0, 2.5, 6.0, 20.0] {
+                let pass = Pass::new(radius / 2.0);
+                assert!(pass.reach() <= BAND_ROWS);
+                let mut whole: Vec<f32> = m.as_raw().iter().map(|&c| f32::from(c)).collect();
+                gaussian(&mut whole, w as usize, h as usize, radius / 2.0);
+                let whole: Vec<u8> = whole.iter().map(|v| v.clamp(0.0, 255.0).round() as u8).collect();
+                let mut banded = m.clone();
+                feather_in_bands(&mut banded, &pass);
+                assert_eq!(banded.as_raw(), &whole, "{w} x {h}, radius {radius}");
+            }
+        }
+    }
+
+    /// Heavy: the memory a 1 px feather of a 24 MP mask (the Magic Wand's
+    /// anti-alias over a whole canvas) takes at its peak, by bands and
+    /// whole, printed (QA19 mem M4: +320 MB a click). Run alone:
+    /// `cargo test --release -- --ignored feather_peak_at_24_mp --nocapture`.
+    #[test]
+    #[ignore = "heavy: 24 MP, reads the process's peak"]
+    #[cfg(target_os = "linux")]
+    fn feather_peak_at_24_mp() {
+        let kb = |key: &str| {
+            let s = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
+            let line = s.lines().find(|l| l.starts_with(key)).unwrap_or_default().to_owned();
+            line.split_whitespace().nth(1).and_then(|v| v.parse::<u64>().ok()).unwrap_or(0)
+        };
+        let m = rect_mask(6000, 4000, 300, 200, 5700, 3800);
+        for banded in [true, false] {
+            let mut copy = m.clone();
+            let _ = std::fs::write("/proc/self/clear_refs", "5");
+            let rss = kb("VmRSS:");
+            if banded {
+                feather(&mut copy, 1.0);
+            } else {
+                let (w, h) = (6000, 4000);
+                let mut v: Vec<f32> = copy.as_raw().iter().map(|&c| f32::from(c)).collect();
+                gaussian(&mut v, w, h, 0.5);
+                copy.iter_mut().zip(v).for_each(|(o, v)| *o = v.clamp(0.0, 255.0).round() as u8);
+            }
+            let peak = kb("VmHWM:").saturating_sub(rss) / 1024;
+            println!("FEATHER 24 MP 1 px, {}: peak +{peak} MB", if banded { "bands" } else { "whole" });
         }
     }
 

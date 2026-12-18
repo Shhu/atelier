@@ -855,7 +855,16 @@ impl AtelierApp {
         }
         let canvas = doc.full_rect();
         let layer = doc.active_layer();
-        let (pixels, offset) = (layer.shared_image(), layer.offset);
+        let offset = layer.offset;
+        // A shape's coverage: its pixels made there, straight on the canvas.
+        if let Some(cover) = layer.cover().map(Arc::clone) {
+            return Some(Box::new(move || {
+                let mut out = RgbaImage::new(canvas.w, canvas.h);
+                crate::document::cover_into(&cover, &mut out, offset);
+                std::sync::Arc::new(out)
+            }));
+        }
+        let pixels = layer.shared_image();
         Some(Box::new(move || {
             if offset == (0, 0) && pixels.dimensions() == (canvas.w, canvas.h) {
                 return pixels;
