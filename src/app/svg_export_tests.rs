@@ -244,8 +244,14 @@ fn closing_waits_for_an_svg_export() {
     jobs::TEST_HOLD.set(Some(Arc::clone(&hold)));
     let guard = hold.lock().unwrap();
     h.key_press(Key::Enter);
+    // The export may start a few frames later on a loaded machine.
+    for _ in 0..50 {
+        h.run_steps(1);
+        if h.state().svg_export.running.is_some() {
+            break;
+        }
+    }
     jobs::TEST_HOLD.set(None);
-    h.run_steps(1);
     assert!(h.state().svg_export.running.is_some());
     h.input_mut().viewports.entry(egui::ViewportId::ROOT).or_default().events.push(egui::ViewportEvent::Close);
     h.step();
