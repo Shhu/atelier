@@ -3918,3 +3918,14 @@ shp-hint-skew-radial-lines = skew the radial lines
 
 ## Export As SVG: what the file could not hold (in its status note)
 svg-note-stroke-gradients = the gradient strokes of { $names } (as images)
+
+## Edit › Copy and Cut without a selection: the layers themselves
+fix18-clip-status-copied-layers = { $count ->
+    [one] { $count } layer copied
+   *[other] { $count } layers copied
+}
+fix18-clip-status-pasted-layers = { $count ->
+    [one] { $count } layer pasted
+   *[other] { $count } layers pasted
+}
+fix18-clip-status-cut-last-layer = Could not cut: a document keeps at least one layer.

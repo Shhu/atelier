@@ -3923,3 +3923,14 @@ shp-hint-skew-radial-lines = incliner les rayons
 
 ## Export As SVG: what the file could not hold (in its status note)
 svg-note-stroke-gradients = les contours en dégradé de { $names } (sous forme d'images)
+
+## Edit › Copy and Cut without a selection: the layers themselves
+fix18-clip-status-copied-layers = { $count ->
+    [one] { $count } calque copié
+   *[other] { $count } calques copiés
+}
+fix18-clip-status-pasted-layers = { $count ->
+    [one] { $count } calque collé
+   *[other] { $count } calques collés
+}
+fix18-clip-status-cut-last-layer = Coupe impossible : un document garde au moins un calque.
