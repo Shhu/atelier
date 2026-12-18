@@ -603,6 +603,8 @@ pub enum FileError {
     Invalid,
     /// Made by a newer Atelier.
     Newer(u32),
+    /// Larger than any actions file (the limit, in bytes).
+    TooLarge(u64),
 }
 
 impl std::fmt::Display for FileError {
@@ -611,6 +613,10 @@ impl std::fmt::Display for FileError {
             FileError::Io(e) => f.write_str(&crate::i18n::io_error(e)),
             FileError::Invalid => f.write_str(&t!("actions-error-not-actions")),
             FileError::Newer(v) => f.write_str(&t!("file-error-newer-version", version = *v)),
+            FileError::TooLarge(limit) => f.write_str(&t!(
+                "fix18-native-error-file-too-large",
+                size = crate::i18n::memory(*limit)
+            )),
         }
     }
 }
@@ -826,11 +832,34 @@ fn library_file() -> PathBuf {
     crate::config::dir().join("actions.json")
 }
 
-/// The sets of an actions file.
+/// Largest actions file read: sets of thousands of steps, Liquify meshes
+/// and color profiles within, take a few megabytes.
+const MAX_FILE_BYTES: u64 = 32_000_000;
+
+/// The sets of an actions file: refused past [`MAX_FILE_BYTES`] before
+/// it is read whole, read straight into its sets (not a tree of values
+/// first, many times its size).
 pub fn read(path: &Path) -> Result<Vec<Set>, FileError> {
-    let json = std::fs::read(path).map_err(FileError::Io)?;
-    let value: serde_json::Value = serde_json::from_slice(&json).map_err(|_| FileError::Invalid)?;
-    sets_of(&value)
+    use std::io::Read as _;
+    let file = std::fs::File::open(path).map_err(FileError::Io)?;
+    let mut json = Vec::new();
+    file.take(MAX_FILE_BYTES + 1).read_to_end(&mut json).map_err(FileError::Io)?;
+    if json.len() as u64 > MAX_FILE_BYTES {
+        return Err(FileError::TooLarge(MAX_FILE_BYTES));
+    }
+    /// The version alone (the rest skipped).
+    #[derive(Deserialize)]
+    struct Version {
+        version: Option<u64>,
+    }
+    let version: Version = serde_json::from_slice(&json).map_err(|_| FileError::Invalid)?;
+    match version.version {
+        Some(v) if v > VERSION as u64 => Err(FileError::Newer(v as u32)),
+        Some(_) => serde_json::from_slice::<File>(&json)
+            .map(|f| f.sets)
+            .map_err(|_| FileError::Invalid),
+        None => Err(FileError::Invalid),
+    }
 }
 
 /// The library's file: JSON, the actions this version reads written as it
@@ -1154,6 +1183,26 @@ mod tests {
         assert!(matches!(read(&path), Err(FileError::Newer(9))));
         std::fs::write(&path, r#"{"layers": []}"#).unwrap();
         assert!(matches!(read(&path), Err(FileError::Invalid)));
+    }
+
+    /// A crafted file far larger than any actions file (a tree of values
+    /// many times its size once parsed) is refused before it is read
+    /// whole, saying why.
+    #[test]
+    fn huge_files_are_refused() {
+        let dir = crate::testing::test_dir("actions-huge");
+        let path = dir.join("huge.json");
+        let mut json = String::from("{\"version\": 1, \"sets\": [");
+        json += &"0,".repeat((MAX_FILE_BYTES / 2) as usize);
+        json += "0]}";
+        std::fs::write(&path, json).unwrap();
+        let refused = read(&path);
+        assert!(matches!(refused, Err(FileError::TooLarge(MAX_FILE_BYTES))), "{refused:?}");
+        crate::i18n::set_lang(crate::i18n::Lang::En);
+        assert_eq!(refused.unwrap_err().to_string(), "the file is too large (more than 32\u{a0}MB)");
+        // Large but under it: read.
+        std::fs::write(&path, format!("{{\"version\": 1, \"sets\": []}}{}", " ".repeat(1 << 20))).unwrap();
+        assert!(matches!(read(&path), Ok(sets) if sets.is_empty()));
     }
 
     #[test]
