@@ -257,7 +257,7 @@ impl ImportWindow {
         let full = ui.available_width();
         let (rect, _) = ui.allocate_exact_size(vec2(full, PREVIEW), Sense::hover());
         let painter = ui.painter();
-        painter.rect_filled(rect, 8.0, ui_kit::color::BG1);
+        painter.rect_filled(rect, 8.0, ui_kit::color::BG0);
         let Some((_, texture)) = self.shown.as_ref().filter(|(p, _)| *p == self.page) else {
             painter.text(
                 rect.center(),

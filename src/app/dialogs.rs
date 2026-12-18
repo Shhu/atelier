@@ -1491,7 +1491,7 @@ pub(super) fn floating_dialog(
         } else {
             // A body that scrolls shows it (its last lines aren't just cut).
             ui.spacing_mut().scroll.dormant_handle_opacity = 0.6;
-            egui::ScrollArea::vertical()
+            let _scrolled = egui::ScrollArea::vertical()
                 .max_height(body_max)
                 .auto_shrink([false, true])
                 .show(ui, |ui| {
@@ -1502,6 +1502,12 @@ pub(super) fn floating_dialog(
                             body(ui);
                         });
                 });
+            // How much of the body is out of sight (scrolls), for tests.
+            #[cfg(test)]
+            ui.ctx().data_mut(|d| {
+                let hidden = _scrolled.content_size.y - _scrolled.inner_rect.height();
+                d.insert_temp(id.with("hidden-body"), hidden);
+            });
         }
 
         // Footer.
@@ -1653,17 +1659,19 @@ pub(super) fn floating_dialog(
     out
 }
 
-/// Height of a dialog's body when it takes all the window's (a workspace),
-/// its margins aside.
-pub(super) fn dialog_body_height(ctx: &egui::Context) -> f32 {
-    let screen = ctx.content_rect().shrink(DIALOG_MARGIN);
-    (screen.height() - DIALOG_HEADER - DIALOG_FOOTER - 18.0 - 34.0).max(0.0)
-}
-
-/// Height of a dialog's body before it has to scroll, its margins aside.
+/// Height of a dialog's body before it has to scroll, its margins aside:
+/// all a workspace (Liquify, Camera Raw) takes, so that it never scrolls.
 pub(super) fn dialog_body_room(ctx: &egui::Context) -> f32 {
     let screen = dialog_bounds(ctx);
     (screen.height() - DIALOG_HEADER - DIALOG_FOOTER - 18.0 - 34.0).max(0.0)
+}
+
+/// How much of the body of dialog `id` was out of sight (it scrolled) at
+/// the last frame.
+#[cfg(test)]
+pub(super) fn hidden_body(ctx: &egui::Context, id: &str) -> f32 {
+    ctx.data(|d| d.get_temp(egui::Id::new(id).with("hidden-body")))
+        .unwrap_or(0.0)
 }
 
 /// Room kept around dialogs, within the window.
@@ -2102,9 +2110,10 @@ fn slider_row_mapped(
                 font,
                 color::MUTED,
             );
-            Rect::from_center_size(head.center(), vec2(field_w, 26.0))
+            Rect::from_center_size(head.center(), vec2(field_w, ui_kit::CONTROL_HEIGHT))
         } else {
-            Rect::from_min_size(head.right_top() - vec2(field_w, 0.0), vec2(field_w, 26.0))
+            let center = pos2(head.right() - field_w / 2.0, head.center().y);
+            Rect::from_center_size(center, vec2(field_w, ui_kit::CONTROL_HEIGHT))
         };
         // Named by its row for screen readers ("Cyan / Red" for a pair).
         let name = right.map_or_else(|| label.to_owned(), |right| format!("{label} / {right}"));
@@ -2195,7 +2204,7 @@ fn slider_row_mapped(
     *value != before
 }
 
-/// Compact value field of a slider (64 × 26): Geist Mono, unit in grey
+/// Compact value field of a slider (64 × 24, like the kit's fields): Geist Mono, unit in grey
 /// right after the value (`unit` carries its own space: " px", "°"), "+"
 /// before positive values of a two-sided range.
 #[allow(clippy::too_many_arguments)]
@@ -2211,6 +2220,8 @@ fn value_field(
 ) {
     let painter = ui.painter().clone();
     let frame = painter.add(egui::Shape::Noop);
+    // A click on the frame beside the value (on its unit) edits it too.
+    let around = ui.interact(rect, ui.id().with(("value-frame", name)), Sense::click());
     let unit_w = if unit.is_empty() {
         0.0
     } else {
@@ -2228,21 +2239,18 @@ fn value_field(
         rect.min + vec2(6.0, 1.0),
         rect.max - vec2(8.0 + unit_w, 1.0),
     );
-    let layout = if centered {
-        egui::Layout::centered_and_justified(egui::Direction::LeftToRight)
+    // The value ends against the unit (or is centered for a pair), and
+    // the whole field takes the clicks, not only its digits.
+    let align = if centered {
+        egui::Align::Center
     } else {
-        egui::Layout::right_to_left(egui::Align::Center)
+        egui::Align::Max
     };
+    let layout = egui::Layout::right_to_left(egui::Align::Center).with_main_align(align);
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(value_rect).layout(layout));
-    // As wide as its text: the value ends against the unit.
-    child.spacing_mut().interact_size.x = 0.0;
+    ui_kit::frameless(&mut child);
+    child.spacing_mut().interact_size = value_rect.size();
     child.spacing_mut().button_padding.x = 0.0;
-    let w = &mut child.visuals_mut().widgets;
-    for state in [&mut w.inactive, &mut w.hovered, &mut w.active, &mut w.open] {
-        state.bg_fill = Color32::TRANSPARENT;
-        state.weak_bg_fill = Color32::TRANSPARENT;
-        state.bg_stroke = UiStroke::NONE;
-    }
     let response = child.add(
         ui_kit::bounded_drag(value, range)
             .speed(if decimals > 0 { 0.1 } else { 0.5 })
@@ -2263,11 +2271,15 @@ fn value_field(
             }),
     );
     ui_kit::claim_first_field(&child, response.id);
+    ui_kit::tab_stop(&child, response.id, response.id);
+    if around.clicked() {
+        response.request_focus();
+    }
     ui.ctx()
         .accesskit_node_builder(response.id, |node| node.set_label(name));
     let border = if response.has_focus() {
         color::ACCENT
-    } else if response.hovered() {
+    } else if response.hovered() || around.hovered() {
         color::LINE_HOVER
     } else {
         color::LINE
@@ -2276,7 +2288,7 @@ fn value_field(
         frame,
         egui::epaint::RectShape::new(
             rect,
-            6.0,
+            5.0,
             color::BG0,
             UiStroke::new(1.0, border),
             StrokeKind::Inside,
@@ -2346,11 +2358,11 @@ fn levels_editor(ui: &mut egui::Ui, ch: &mut LevelsChannel, hist: &[u32; 256], t
     ui.horizontal(|ui| {
         let w = (ui.available_width() - 2.0 * ui.spacing().item_spacing.x) / 3.0;
         let mut black = ch.in_black;
-        let field = ui.add_sized([w, 26.0], egui::DragValue::new(&mut black).range(0..=254));
+        let field = ui.add_sized([w, ui_kit::CONTROL_HEIGHT], egui::DragValue::new(&mut black).range(0..=254));
         ui_kit::claim_first_field(ui, field.id);
         named(ui, &field, &t!("ui6-levels-input-black"));
         let field = ui.add_sized(
-            [w, 26.0],
+            [w, ui_kit::CONTROL_HEIGHT],
             ui_kit::bounded_drag(
                 &mut ch.gamma,
                 crate::pixel_ops::MIN_GAMMA..=crate::pixel_ops::MAX_GAMMA,
@@ -2361,7 +2373,7 @@ fn levels_editor(ui: &mut egui::Ui, ch: &mut LevelsChannel, hist: &[u32; 256], t
         );
         named(ui, &field, &t!("ui6-levels-input-gamma"));
         let mut white = ch.in_white;
-        let field = ui.add_sized([w, 26.0], egui::DragValue::new(&mut white).range(1..=255));
+        let field = ui.add_sized([w, ui_kit::CONTROL_HEIGHT], egui::DragValue::new(&mut white).range(1..=255));
         named(ui, &field, &t!("ui6-levels-input-white"));
         ch.in_black = black.min(white.saturating_sub(1));
         ch.in_white = white.max(ch.in_black.saturating_add(1));
@@ -2382,12 +2394,12 @@ fn levels_editor(ui: &mut egui::Ui, ch: &mut LevelsChannel, hist: &[u32; 256], t
     ui.horizontal(|ui| {
         let w = (ui.available_width() - ui.spacing().item_spacing.x) / 2.0;
         let field = ui.add_sized(
-            [w, 26.0],
+            [w, ui_kit::CONTROL_HEIGHT],
             ui_kit::bounded_drag(&mut ch.out_black, 0..=255),
         );
         named(ui, &field, &t!("ui6-levels-output-black"));
         let field = ui.add_sized(
-            [w, 26.0],
+            [w, ui_kit::CONTROL_HEIGHT],
             ui_kit::bounded_drag(&mut ch.out_white, 0..=255),
         );
         named(ui, &field, &t!("ui6-levels-output-white"));
@@ -2396,6 +2408,7 @@ fn levels_editor(ui: &mut egui::Ui, ch: &mut LevelsChannel, hist: &[u32; 256], t
 
 /// Names a Levels field for screen readers (they show only numbers).
 fn named(ui: &egui::Ui, field: &egui::Response, name: &str) {
+    ui_kit::tab_stop(ui, field.id, field.id);
     ui.ctx()
         .accesskit_node_builder(field.id, |node| node.set_label(name));
 }

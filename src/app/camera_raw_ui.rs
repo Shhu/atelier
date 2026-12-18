@@ -12,7 +12,7 @@ use image::RgbaImage;
 
 use super::actions_panel::Stopped;
 use super::dialogs::{
-    DialogSpec, Steps, Track, block, channel_selector, curves_editor, dialog_body_height,
+    DialogSpec, Steps, Track, block, channel_selector, curves_editor, dialog_body_room,
     floating_dialog, full_segmented, gap_between_blocks, help, level_track, slider_row_steps,
 };
 use super::*;
@@ -1129,7 +1129,7 @@ impl RawWindow {
         presets: &mut camera_raw::Presets,
         status: &mut Option<String>,
     ) {
-        let height = dialog_body_height(ui.ctx());
+        let height = dialog_body_room(ui.ctx());
         ui.horizontal_top(|ui| {
             let preview_w = (ui.available_width() - SIDE - 16.0).max(200.0);
             ui.vertical(|ui| {
@@ -1163,7 +1163,7 @@ impl RawWindow {
         let ppp = ctx.pixels_per_point();
         let (rect, response) = ui.allocate_exact_size(size, Sense::click_and_drag());
         let painter = ui.painter_at(rect);
-        painter.rect_filled(rect, 4.0, color::BG0);
+        painter.rect_filled(rect, 8.0, color::BG0);
         let panes: Vec<(usize, Rect)> = if self.view.side_by_side {
             let half = (rect.width() - 4.0) / 2.0;
             vec![
@@ -1384,7 +1384,7 @@ impl RawWindow {
     fn histogram(&mut self, ui: &mut egui::Ui) {
         let (rect, _) = ui.allocate_exact_size(vec2(SIDE, 110.0), Sense::hover());
         let painter = ui.painter_at(rect);
-        painter.rect_filled(rect, 6.0, color::BG0);
+        painter.rect_filled(rect, 8.0, color::BG0);
         if let Some(h) = &self.preview.histogram {
             // Square root: a peak does not flatten the rest.
             let max = h

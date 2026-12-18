@@ -2574,8 +2574,8 @@ diag-kind-text = { $count ->
    *[other] { $count } calques de texte
 }
 diag-kind-shape = { $count ->
-    [one] { $count } forme
-   *[other] { $count } formes
+    [one] { $count } forme créée
+   *[other] { $count } formes créées
 }
 diag-kind-smart = { $count ->
     [one] { $count } objet dynamique
@@ -3633,7 +3633,7 @@ shp-length-y = Longueur de l'axe Y
 shp-type = Type
 shp-open = Ouvert
 shp-closed = Fermé
-shp-base-along = Base sur
+shp-base-along = Basé sur
 shp-x-axis = Axe X
 shp-y-axis = Axe Y
 shp-slope = Pente
@@ -3664,7 +3664,7 @@ shp-hint-exact = valeurs précises
 shp-hint-points = plus / moins de branches
 shp-hint-inner-radius = garder le rayon intérieur
 shp-hint-shoulders = aligner les épaules
-shp-hint-upright = droite
+shp-hint-upright = pointe en haut
 shp-hint-segments = plus / moins de segments
 shp-hint-decay = modifier la décroissance
 shp-hint-slope = pente
@@ -3676,8 +3676,6 @@ shp-hint-rows = plus / moins de rangées
 shp-hint-columns = plus / moins de colonnes
 shp-hint-concentric = plus / moins de cercles
 shp-hint-radial = plus / moins de rayons
-shp-hint-skew-first = incliner les rangées ou les cercles
-shp-hint-skew-second = incliner les colonnes ou les rayons
 shp-hint-scissors = couper le tracé
 shp-hint-knife = découper
 shp-hint-knife-straight = découpe droite
@@ -3727,7 +3725,7 @@ svg-ids-layer-names = Noms des calques
 svg-ids-minimal = Minimal
 svg-ids-unique = Unique
 svg-export-decimals = Décimales
-svg-export-minify = Minimiser
+svg-export-minify = Minifier
 svg-export-responsive = Responsive
 svg-export-paths = Inclure les tracés
 ## Export As SVG: what the file could not hold
@@ -3782,8 +3780,8 @@ vop-radius = Rayon
 vop-reverse-overlap = Inverser le chevauchement
 vop-columns = Colonnes
 vop-rows = Rangées
-vop-spacing-h = Espacement horizontal
-vop-spacing-v = Espacement vertical
+vop-spacing-h = Écart horizontal
+vop-spacing-v = Écart vertical
 vop-axis = Axe
 ## Mirror repeat: distance between the shapes and their reflection
 vop-gap = Espacement
@@ -3806,12 +3804,12 @@ vop-status-two-shapes = Sélectionnez au moins deux calques de forme pour créer
 vop-status-no-stroke = Aucune des formes sélectionnées n'a de contour.
 vop-status-nothing = { $what } : rien à créer avec ces réglages.
 vop-status-done = { $what } : { $count ->
-    [one] { $count } forme
-   *[other] { $count } formes
+    [one] { $count } forme créée
+   *[other] { $count } formes créées
 }
 vop-status-blend = { $count ->
-    [one] Dégradé de formes créé : { $count } pas.
-   *[other] Dégradé de formes créé : { $count } pas.
+    [one] Dégradé de formes créé : { $count } pas
+   *[other] Dégradé de formes créé : { $count } pas
 }
 
 ## Image Trace (Layer menu)
@@ -3914,3 +3912,11 @@ vop-status-too-large = { $what } : les nouveaux calques demanderaient environ {
 
 ## Vector files refused: references nested too deeply, too many operations
 fix16-sec-error-too-complex = le fichier demande bien plus de calculs qu'aucun dessin n'en exige
+
+
+## Figure tools: status bar hints of the grids (one per kind)
+
+shp-hint-skew-rows = incliner les rangées
+shp-hint-skew-columns = incliner les colonnes
+shp-hint-skew-circles = incliner les cercles
+shp-hint-skew-radial-lines = incliner les rayons

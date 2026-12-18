@@ -458,7 +458,8 @@ impl TraceWindow {
                     75.0,
                 );
                 let mut noise = s.noise as f32;
-                let px = t!("trc-px");
+                // Units carry their own space ("25 px").
+                let px = format!(" {}", t!("trc-px"));
                 let range = 1.0..=MAX_NOISE as f32;
                 let label = t!("trc-noise");
                 if slider_row(

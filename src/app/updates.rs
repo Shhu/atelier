@@ -474,7 +474,7 @@ fn notes(ui: &mut egui::Ui, text: &str) {
     }
     gap_between_blocks(ui);
     egui::Frame::new()
-        .fill(ui_kit::color::BG1)
+        .fill(ui_kit::color::BG0)
         .stroke(egui::Stroke::new(1.0, ui_kit::color::LINE))
         .corner_radius(8)
         .inner_margin(egui::Margin::same(10))

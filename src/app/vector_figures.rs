@@ -178,6 +178,8 @@ struct FigureDrag {
     /// Ctrl held: the star's inner radius, or the spiral's decay and
     /// radius, kept from when it was pressed.
     ctrl: Option<(f32, f32)>,
+    /// Esc: dropped, until the pointer is released.
+    cancelled: bool,
 }
 
 /// A figure's dialog (a click on the canvas): its settings being edited,
@@ -421,6 +423,7 @@ impl AtelierApp {
             last: p,
             made: None,
             ctrl: None,
+            cancelled: false,
         });
     }
 
@@ -428,6 +431,22 @@ impl AtelierApp {
         let Some(mut drag) = self.vector.figures.drag.take() else {
             return;
         };
+        // Esc gives the figure up, as if never drawn.
+        let escape = self
+            .ctx
+            .input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape));
+        if escape && !drag.cancelled {
+            drag.cancelled = true;
+            if drag.made.take().is_some()
+                && let Some(doc) = &mut self.doc
+            {
+                doc.discard_step();
+            }
+        }
+        if drag.cancelled {
+            self.vector.figures.drag = Some(drag);
+            return;
+        }
         let (space, keys) = self.ctx.input(|i| {
             let k = |key| i.key_pressed(key);
             (
@@ -478,6 +497,9 @@ impl AtelierApp {
         let Some(drag) = self.vector.figures.drag.take() else {
             return;
         };
+        if drag.cancelled {
+            return;
+        }
         match drag.made {
             None => {
                 self.vector.figures.dialog = Some(FigureDialog {
@@ -600,15 +622,17 @@ impl AtelierApp {
                 (ctrl, t!("shp-hint-decay")),
                 (shift, t!("paint-hint-45")),
             ],
+            // The modifiers first: the status bar drops the last hints
+            // that don't fit.
             Tool::Shape(ShapeTool::Arc) => vec![
                 draw,
                 exact,
+                (shift, t!("shp-hint-equal")),
+                (alt, t!("hint-from-center")),
                 (up_down, t!("shp-hint-slope")),
                 (keys::key(Key::X), t!("shp-hint-concave")),
                 (keys::key(Key::C), t!("shp-hint-closed")),
                 (keys::key(Key::F), t!("shp-hint-flip")),
-                (shift, t!("shp-hint-equal")),
-                (alt, t!("hint-from-center")),
             ],
             Tool::Shape(ShapeTool::RectGrid | ShapeTool::PolarGrid) => {
                 let polar = self.tool == Tool::Shape(ShapeTool::PolarGrid);
@@ -618,19 +642,25 @@ impl AtelierApp {
                     (t!("shp-hint-rows"), t!("shp-hint-columns"))
                 };
                 let (skew1, skew2) = if polar {
-                    (pair(Key::X, Key::C), pair(Key::F, Key::V))
+                    (
+                        (pair(Key::X, Key::C), t!("shp-hint-skew-circles")),
+                        (pair(Key::F, Key::V), t!("shp-hint-skew-radial-lines")),
+                    )
                 } else {
-                    (pair(Key::F, Key::V), pair(Key::X, Key::C))
+                    (
+                        (pair(Key::F, Key::V), t!("shp-hint-skew-rows")),
+                        (pair(Key::X, Key::C), t!("shp-hint-skew-columns")),
+                    )
                 };
                 vec![
                     draw,
                     exact,
-                    (up_down, first),
-                    (left_right, second),
-                    (skew1, t!("shp-hint-skew-first")),
-                    (skew2, t!("shp-hint-skew-second")),
                     (shift, t!("vector-hint-square")),
                     (alt, t!("hint-from-center")),
+                    (up_down, first),
+                    (left_right, second),
+                    skew1,
+                    skew2,
                 ]
             }
             Tool::Pen(super::vector_tools::PenTool::Scissors) => {

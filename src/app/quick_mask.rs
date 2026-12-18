@@ -183,7 +183,7 @@ impl AtelierApp {
     /// in Quick Mask Mode.
     pub(super) fn quick_mask_button(&mut self, ui: &mut egui::Ui) {
         let on = self.doc.as_ref().is_some_and(|d| d.quick_mask().is_some());
-        let (rect, response) = ui.allocate_exact_size(vec2(26.0, 20.0), Sense::click());
+        let (rect, response) = ui.allocate_exact_size(vec2(26.0, 22.0), Sense::click());
         let enabled = self.doc.is_some();
         let painter = ui.painter();
         let hovered = enabled && response.hovered();

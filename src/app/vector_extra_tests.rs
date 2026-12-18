@@ -459,14 +459,16 @@ fn the_cutting_tools_share_the_erasers_slot_and_keep_e() {
     let eraser = Tool::Eraser.group();
     assert_eq!(Tool::Pen(PenTool::Scissors).group(), eraser);
     assert_eq!(Tool::Pen(PenTool::Knife).group(), eraser);
-    assert_eq!(
+    // The figures have a slot of their own (Shift+U keeps the shapes).
+    assert_ne!(
         Tool::Shape(ShapeTool::Star).group(),
         Tool::Shape(ShapeTool::Rectangle).group()
     );
+    // E gives the slot's last tool, Shift+E the next one, round.
     h.state_mut().set_tool(Tool::Pen(PenTool::Knife));
     h.key_press(Key::E);
     h.run_steps(2);
-    assert!(h.state().tool == Tool::Eraser);
+    assert!(h.state().tool == Tool::Pen(PenTool::Knife));
     h.key_press_modifiers(Modifiers::SHIFT, Key::E);
     h.run_steps(2);
     assert!(h.state().tool == Tool::Eraser);
@@ -627,4 +629,19 @@ fn a_large_path_all_selected_stays_cheap_to_show() {
     // The commands' states: known (Join of a closed path: no).
     assert!(!h.state().path_edit_enabled(Command::Join));
     assert!(h.state().path_edit_enabled(Command::Average));
+}
+
+/// Esc during a figure's drag gives it up: no layer, no step, no dialog
+/// on release; the next drag draws again.
+#[test]
+fn esc_gives_up_a_figure_being_drawn() {
+    let mut h = app(Tool::Shape(ShapeTool::Star));
+    let layers = doc(&h).layers.len();
+    let steps = doc(&h).history().0.len();
+    drag_keys(&mut h, (20.0, 20.0), (60.0, 60.0), &[Key::Escape], (80.0, 80.0), Modifiers::NONE);
+    assert_eq!(doc(&h).layers.len(), layers);
+    assert_eq!(doc(&h).history().0.len(), steps);
+    assert!(h.state().vector.figures.dialog.is_none());
+    drag(&mut h, (20.0, 20.0), (80.0, 80.0), Modifiers::NONE);
+    assert_eq!(doc(&h).layers.len(), layers + 1);
 }

@@ -457,7 +457,7 @@ pub(super) fn unused_path(folder: &Path, stem: &str, ext: &str) -> PathBuf {
 fn export_preview(ui: &mut egui::Ui, d: &ExportDialog, canvas: (u32, u32)) {
     let (rect, _) = ui.allocate_exact_size(Vec2::splat(PREVIEW), Sense::hover());
     let painter = ui.painter();
-    painter.rect_filled(rect, 8.0, ui_kit::color::BG1);
+    painter.rect_filled(rect, 8.0, ui_kit::color::BG0);
     let busy = d.job.is_some() || d.flat.is_none();
     if let Some((_, texture, _)) = &d.shown {
         let size = texture.size_vec2();
