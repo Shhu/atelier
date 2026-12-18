@@ -606,33 +606,33 @@ impl AtelierApp {
         let pair = |a: Key, b: Key| format!("{} {}", keys::key(a), keys::key(b));
         let draw = (drag.clone(), t!("vector-hint-draw-shape"));
         let exact = (click.clone(), t!("shp-hint-exact"));
+        // The keys first, drag and click (which go without saying) last:
+        // the status bar leaves out the hints that don't fit.
         Some(match self.tool {
             Tool::Shape(ShapeTool::Star) => vec![
-                draw,
-                exact,
                 (up_down, t!("shp-hint-points")),
+                (shift, t!("shp-hint-upright")),
                 (ctrl, t!("shp-hint-inner-radius")),
                 (alt, t!("shp-hint-shoulders")),
-                (shift, t!("shp-hint-upright")),
-            ],
-            Tool::Shape(ShapeTool::Spiral) => vec![
                 draw,
                 exact,
+            ],
+            Tool::Shape(ShapeTool::Spiral) => vec![
                 (up_down, t!("shp-hint-segments")),
                 (ctrl, t!("shp-hint-decay")),
                 (shift, t!("paint-hint-45")),
-            ],
-            // The modifiers first: the status bar drops the last hints
-            // that don't fit.
-            Tool::Shape(ShapeTool::Arc) => vec![
                 draw,
                 exact,
+            ],
+            Tool::Shape(ShapeTool::Arc) => vec![
                 (shift, t!("shp-hint-equal")),
                 (alt, t!("hint-from-center")),
                 (up_down, t!("shp-hint-slope")),
                 (keys::key(Key::X), t!("shp-hint-concave")),
                 (keys::key(Key::C), t!("shp-hint-closed")),
                 (keys::key(Key::F), t!("shp-hint-flip")),
+                draw,
+                exact,
             ],
             Tool::Shape(ShapeTool::RectGrid | ShapeTool::PolarGrid) => {
                 let polar = self.tool == Tool::Shape(ShapeTool::PolarGrid);
@@ -653,14 +653,14 @@ impl AtelierApp {
                     )
                 };
                 vec![
-                    draw,
-                    exact,
                     (shift, t!("vector-hint-square")),
                     (alt, t!("hint-from-center")),
                     (up_down, first),
                     (left_right, second),
                     skew1,
                     skew2,
+                    draw,
+                    exact,
                 ]
             }
             Tool::Pen(super::vector_tools::PenTool::Scissors) => {

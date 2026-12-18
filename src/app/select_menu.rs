@@ -935,7 +935,8 @@ impl AtelierApp {
                         ui.label(t!("sel-op-new-channel"));
                     } else {
                         for op in ChannelOp::ALL {
-                            ui.radio_value(&mut d.op, op, op.label());
+                            let radio = ui.radio_value(&mut d.op, op, op.label());
+                            ui_kit::tab_control(ui, &radio);
                         }
                     }
                 });
@@ -1041,7 +1042,8 @@ impl AtelierApp {
                     ];
                     for (mode, label) in modes {
                         if mode == SelectMode::Replace || has_sel {
-                            ui.radio_value(&mut d.mode, mode, label);
+                            let radio = ui.radio_value(&mut d.mode, mode, label);
+                            ui_kit::tab_control(ui, &radio);
                         }
                     }
                 });

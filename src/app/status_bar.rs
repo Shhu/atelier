@@ -167,7 +167,8 @@ impl AtelierApp {
                     message_text(ui, s, color);
                     return;
                 }
-                // As many hints as fit, whole.
+                // The hints that fit, whole (a long one left out, the
+                // next ones may still fit).
                 for (key, what) in hints {
                     let font = egui::FontId::proportional(11.0);
                     let painter = ui.painter();
@@ -181,7 +182,7 @@ impl AtelierApp {
                             .x
                         + 16.0;
                     if width > ui.available_width() {
-                        break;
+                        continue;
                     }
                     ui.scope(|ui| {
                         ui.spacing_mut().item_spacing.x = 6.0;

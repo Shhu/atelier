@@ -648,7 +648,8 @@ impl AtelierApp {
                             for (mode, label) in modes {
                                 let enabled = has_selection || mode == SelectMode::Replace;
                                 ui.add_enabled_ui(enabled, |ui| {
-                                    ui.radio_value(&mut s.mode, mode, label);
+                                    let radio = ui.radio_value(&mut s.mode, mode, label);
+                                    ui_kit::tab_control(ui, &radio);
                                 });
                             }
                         });

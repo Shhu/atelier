@@ -2307,11 +2307,12 @@ impl AtelierApp {
                     allow_continue,
                 } => {
                     ui_kit::field_label(ui, &t!("actions-stop-message"));
-                    ui.add(
+                    let field = ui.add(
                         egui::TextEdit::multiline(message)
                             .desired_rows(3)
                             .desired_width(f32::INFINITY),
                     );
+                    ui_kit::tab_stop(ui, field.id, field.id);
                     gap_between_blocks(ui);
                     ui_kit::checkbox(ui, allow_continue, &t!("actions-allow-continue"));
                 }

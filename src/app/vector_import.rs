@@ -250,7 +250,7 @@ impl AtelierApp {
         };
         r.job.cancel();
         let name = r.job.name;
-        self.status.set(t!("retouch-status-cancelled", name = name.as_str()));
+        self.status.set(t!("files6-status-open-cancelled", name = name.as_str()));
     }
 
     /// A drawing rendered: a new document; one that could not be read or

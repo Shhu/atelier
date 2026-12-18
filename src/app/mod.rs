@@ -3547,12 +3547,12 @@ impl AtelierApp {
         }
     }
 
-    /// Keyboard focus is for text fields only: Tab or the arrows must not
-    /// leave it on a button (the shortcuts would stop, Space would press
-    /// it). A clicked number field gets it a frame before its text field
-    /// shows. Tab (Shift+Tab) goes on to the next (previous) text field,
-    /// past the checkboxes and drop-downs, one widget a frame. Then
-    /// remembers whether a text field has the keyboard.
+    /// The keyboard, as in the dialogs of desktop systems: Tab (Shift+Tab)
+    /// goes to the next (previous) control of the window in reading order,
+    /// wrapping round: every control in a dialog, the fields elsewhere. A
+    /// text field keeps the keyboard; another control keeps it only when
+    /// Tab gave it (a clicked one gives it up: Space and the shortcuts stay
+    /// the app's). Then remembers whether something has the keyboard.
     fn keep_focus_on_text(&mut self, ctx: &egui::Context) {
         let tab = ctx.input(|i| {
             i.events.iter().rev().find_map(|e| match e {
@@ -3565,67 +3565,52 @@ impl AtelierApp {
                 _ => None,
             })
         });
-        let mut hunt = focus_hunt(ctx);
-        // From a text field, or in a dialog (elsewhere Tab hides the panels,
-        // and a text typed on the canvas keeps it).
-        // From a field of the kit: straight to the next of its window.
+        let modal = self.modal_open();
+        let top = ctx.memory(|m| m.top_modal_layer()).filter(|_| modal);
+        // A click leaves no control with the keyboard (nor its ring).
+        if ctx.input(|i| i.pointer.any_pressed()) {
+            ui_kit::set_keyboard_focus(ctx, None);
+        }
+        // From a field, or in a dialog (elsewhere Tab hides the panels, and
+        // a text typed on the canvas keeps it).
         let stop = tab
-            .filter(|_| self.typing || self.modal_open())
-            .and_then(|back| ui_kit::next_tab_stop(ctx, self.focus_at_end?, back));
-        if let Some(stop) = stop {
-            ctx.memory_mut(|m| m.request_focus(stop));
-            set_focus_hunt(ctx, None);
+            .filter(|_| self.typing || modal)
+            .and_then(|back| ui_kit::next_tab_stop(ctx, self.focus_at_end, top, back));
+        if let Some((stop, _)) = stop {
+            ui_kit::tab_to(ctx, stop);
+            ctx.request_repaint();
             self.focus_at_end = Some(stop);
             self.typing = true;
             return;
         }
-        if let Some(back) = tab.filter(|_| self.typing || self.modal_open()) {
-            hunt = Some(FocusHunt {
-                back,
-                tries: 0,
-                from: self.focus_at_end,
-                last: self.focus_at_end,
-                first: None,
-                dialog: self.modal_open(),
-            });
-        }
-        // Its dialog closed (OK at once): no further.
-        if hunt.is_some_and(|h| h.dialog && !self.modal_open()) {
-            hunt = None;
+        // A modal opened without a field of the kit: its first field.
+        if ctx.data_mut(|d| d.remove_temp::<bool>(first_field_id()).is_some())
+            && ctx.memory(|m| m.focused()).is_none()
+            && let Some(field) = top.and_then(|layer| ui_kit::first_field(ctx, layer))
+        {
+            ctx.memory_mut(|m| m.request_focus(field));
         }
         let text = ctx.text_edit_focused();
         let focused = ctx.memory(|m| m.focused());
-        if let Some(h) = &mut hunt {
-            h.tries += 1;
-            // Shift+Tab moves the focus a frame late: the field it leaves
-            // is still focused at first. Back round to it: no other field.
-            let arrived = text && (focused != h.from || h.tries > 2);
-            let round = !text && focused.is_some() && h.first == focused && h.tries > 2;
-            if arrived || round || h.tries > FOCUS_HUNT_TRIES {
-                hunt = None;
-            } else {
-                h.last = focused;
-                if h.first.is_none() {
-                    h.first = focused;
-                }
-                ctx.request_repaint();
-            }
-        }
+        let keyboard = ui_kit::keyboard_focus(ctx);
         self.focus_at_end = focused;
-        // A number field given the keyboard as its dialog opened: its text
-        // field shows next frame.
+        // A number field given the keyboard as its dialog opened, or
+        // clicked: its text field shows next frame.
         let claimed = focused.is_some() && ui_kit::claimed_first_field(ctx) == focused;
-        if hunt.is_none()
-            && !claimed
-            && let Some(id) = ctx.memory(|m| m.focused())
+        if let Some(id) = focused
             && !text
+            && !claimed
+            && keyboard != Some(id)
             && !ctx.input(|i| i.pointer.any_click())
         {
             ctx.memory_mut(|m| m.surrender_focus(id));
         }
-        set_focus_hunt(ctx, hunt);
-        // Not while passing over a checkbox.
-        self.typing = ctx.egui_wants_keyboard_input() && (text || hunt.is_none());
+        if let Some(id) = keyboard {
+            // Tab and the arrows stay its own.
+            ctx.memory_mut(|m| m.set_focus_lock_filter(id, ui_kit::ARROWS_STAY));
+        }
+        ui_kit::ring_keyboard_focus(ctx);
+        self.typing = ctx.egui_wants_keyboard_input();
     }
 
     /// The topmost of the open tool windows: they leave the keyboard to the
@@ -4089,60 +4074,14 @@ impl PasteChord {
     }
 }
 
-/// The keyboard focus on its way to a text field (Tab, or a dialog just
-/// opened): egui moves it one widget a frame (see `keep_focus_on_text`).
-#[derive(Clone, Copy)]
-struct FocusHunt {
-    /// Shift+Tab: to the previous one.
-    back: bool,
-    tries: u8,
-    /// The field it started from, and the focus at the end of the last
-    /// frame.
-    from: Option<egui::Id>,
-    last: Option<egui::Id>,
-    /// The first widget it passed: back round to it, there is no text
-    /// field.
-    first: Option<egui::Id>,
-    /// Within a dialog: over when it closes.
-    dialog: bool,
+fn first_field_id() -> egui::Id {
+    egui::Id::new("first-field-of-modal")
 }
 
-/// Widgets passed over at most, looking for a text field.
-const FOCUS_HUNT_TRIES: u8 = 40;
-
-fn focus_hunt_id() -> egui::Id {
-    egui::Id::new("focus-hunt")
-}
-
-fn focus_hunt(ctx: &egui::Context) -> Option<FocusHunt> {
-    ctx.data(|d| d.get_temp::<FocusHunt>(focus_hunt_id()))
-}
-
-fn set_focus_hunt(ctx: &egui::Context, hunt: Option<FocusHunt>) {
-    ctx.data_mut(|d| match hunt {
-        Some(h) => {
-            d.insert_temp(focus_hunt_id(), h);
-        }
-        None => {
-            d.remove::<FocusHunt>(focus_hunt_id());
-        }
-    });
-}
-
-/// A dialog opened: its first text field gets the keyboard, as soon as
-/// nothing else has it.
+/// A modal opened without a field of the kit: its first text field gets the
+/// keyboard, at the end of the frame, if nothing else has it.
 fn focus_first_field(ctx: &egui::Context) {
-    if focus_hunt(ctx).is_none() && ctx.memory(|m| m.focused()).is_none() {
-        let hunt = FocusHunt {
-            back: false,
-            tries: 0,
-            from: None,
-            last: None,
-            first: None,
-            dialog: true,
-        };
-        set_focus_hunt(ctx, Some(hunt));
-    }
+    ctx.data_mut(|d| d.insert_temp(first_field_id(), true));
 }
 
 /// Clipboard shortcut of this frame: Ctrl+C, Ctrl+X, or Ctrl+V (`paste`:
@@ -4534,26 +4473,11 @@ impl AtelierApp {
         } else if !ctx.input(|i| i.pointer.any_down()) {
             self.popup_press = false;
         }
-        // The keyboard focus on its way to a text field: one more step.
-        // (Backwards, egui gives it a frame late: not again before it is seen.)
-        // Enter or Space on the way is the dialog's (OK), not that of a
-        // button passed over: the hunt stops and lets the focus go.
-        if focus_hunt(&ctx).is_some()
-            && ctx.input(|i| i.key_pressed(Key::Enter) || i.key_pressed(Key::Space))
-        {
-            set_focus_hunt(&ctx, None);
-            if let Some(id) = ctx.memory(|m| m.focused()) {
-                ctx.memory_mut(|m| m.surrender_focus(id));
-            }
-        } else if let Some(h) = focus_hunt(&ctx)
-            && !(h.back && ctx.memory(|m| m.focused()) != h.last)
-        {
-            let direction = match h.back {
-                true => egui::FocusDirection::Previous,
-                false => egui::FocusDirection::Next,
-            };
-            ctx.memory_mut(|m| m.move_focus(direction));
-        }
+        // Enter on a control that has the keyboard (not a button) is the
+        // dialog's OK.
+        ui_kit::enter_to_dialog(&ctx);
+        // Where Tab sent the keyboard in the last frame.
+        ui_kit::focus_tab_target(&ctx);
         // Input while a stroke or a transform is computed aside waits for
         // it, then applies to its result.
         self.wait_stroke_job(&ctx);
@@ -4783,6 +4707,9 @@ impl AtelierApp {
 
 #[cfg(test)]
 mod doc_tests;
+
+#[cfg(test)]
+mod ui18_tests;
 
 #[cfg(test)]
 mod tests {

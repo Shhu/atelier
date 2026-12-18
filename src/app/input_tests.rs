@@ -1375,33 +1375,6 @@ fn escape_closes_keyboard_shortcuts_and_diagnostics() {
 }
 
 #[test]
-fn tab_goes_from_field_to_field_in_a_dialog() {
-    let mut h = with_logo();
-    h.state_mut().run(Action::ImageSize);
-    h.run_steps(8);
-    // Open, its first field has the keyboard.
-    assert!(h.ctx.text_edit_focused(), "first field focused");
-    let first = h.ctx.memory(|m| m.focused());
-    let mut seen = vec![first];
-    // Tab goes on to the other fields, past the checkboxes and drop-downs,
-    // and comes back round.
-    for _ in 0..6 {
-        h.key_press(Key::Tab);
-        h.run_steps(FOCUS_HUNT_TRIES as usize);
-        assert!(h.ctx.text_edit_focused(), "a field has the keyboard");
-        seen.push(h.ctx.memory(|m| m.focused()));
-    }
-    assert_ne!(seen[1], first, "moved on");
-    assert!(seen[1..].contains(&first), "came back round: {seen:?}");
-    // Shift+Tab goes back.
-    let now = h.ctx.memory(|m| m.focused());
-    h.key_press_modifiers(Modifiers::SHIFT, Key::Tab);
-    h.run_steps(FOCUS_HUNT_TRIES as usize);
-    assert!(h.ctx.text_edit_focused());
-    assert_ne!(h.ctx.memory(|m| m.focused()), now);
-}
-
-#[test]
 fn shift_pressed_again_constrains_an_added_marquee() {
     let mut h = with_logo();
     h.state_mut().set_tool(Tool::Select);
@@ -1510,33 +1483,6 @@ fn dialogs_give_the_keyboard_to_their_first_field() {
         assert!(h.state().modal_open(), "{action:?} open");
         assert_eq!(h.ctx.text_edit_focused(), focused, "{action:?}");
     }
-}
-
-#[test]
-fn enter_while_the_focus_goes_to_the_first_field_is_not_a_buttons() {
-    let mut h = with_logo();
-    h.state_mut()
-        .run(Action::Filter(crate::filters::FilterKind::GaussianBlur));
-    h.run_steps(1);
-    // The focus on its way (a field not drawn by the app's own widgets),
-    // over the preview and its zoom buttons.
-    h.ctx.memory_mut(|m| {
-        if let Some(id) = m.focused() {
-            m.surrender_focus(id);
-        }
-    });
-    focus_first_field(&h.ctx);
-    h.run_steps(2);
-    assert!(focus_hunt(&h.ctx).is_some(), "on its way");
-    // Enter then: the focus stops and is let go, so no button takes it
-    // (the dialog's OK does).
-    h.key_press(Key::Enter);
-    h.run_steps(1);
-    assert!(focus_hunt(&h.ctx).is_none(), "stopped");
-    assert!(
-        !h.state().modal_open() || h.ctx.memory(|m| m.focused()).is_none(),
-        "no button focused"
-    );
 }
 
 #[test]
@@ -1764,7 +1710,6 @@ fn a_dialog_gives_its_first_field_the_keyboard_at_once() {
         // sizes it): digits typed right away reach it.
         h.run_steps(3);
         assert!(h.ctx.text_edit_focused(), "{action:?}: field focused");
-        assert!(focus_hunt(&h.ctx).is_none(), "{action:?}: no hunt");
         h.key_press_modifiers(Modifiers::COMMAND, Key::A);
         type_digits(&mut h, "37");
         h.run_steps(3);

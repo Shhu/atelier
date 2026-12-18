@@ -261,7 +261,7 @@ impl AtelierApp {
         };
         r.cancel.store(true, Ordering::Relaxed);
         let name = files::file_name(&r.path);
-        self.status.set(t!("retouch-status-cancelled", name = name.as_str()));
+        self.status.set(t!("file-status-export-cancelled", name = name.as_str()));
     }
 }
 

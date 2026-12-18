@@ -415,48 +415,54 @@ impl AtelierApp {
             (
                 t!("menu-layer"),
                 vec![
-                    Item(
-                        t!("menu-layer-new"),
-                        has_doc,
-                        Some(&SHORTCUT_NEW_LAYER),
-                        Action::NewLayer,
-                    ),
-                    Item(
-                        t!("menu-layer-via-copy"),
-                        has_doc,
-                        Some(&SHORTCUT_DUPLICATE),
-                        Action::LayerFromSelection,
-                    ),
-                    Item(
-                        t!("input6-menu-layer-via-cut"),
-                        has_doc && self.selection.is_some(),
-                        Some(&SHORTCUT_LAYER_VIA_CUT),
-                        Action::LayerViaCut,
-                    ),
-                    Item(t!("core-menu-new-group"), has_doc, None, Action::NewGroup),
-                    Item(
-                        t!("artboard-menu-new"),
-                        has_doc,
-                        None,
-                        Action::Artboard(artboard_tool::Command::New),
-                    ),
-                    Item(
-                        t!("artboard-menu-from-group"),
-                        layer.is_some_and(|l| l.is_group() && l.artboard.is_none() && l.depth == 0),
-                        None,
-                        Action::Artboard(artboard_tool::Command::FromGroup),
-                    ),
-                    Item(
-                        t!("artboard-menu-from-layers"),
-                        layer.is_some_and(|l| l.artboard.is_none()),
-                        None,
-                        Action::Artboard(artboard_tool::Command::FromLayers),
+                    // New layers, groups and artboards: a submenu, so that
+                    // the menu fits in a 720 px high window.
+                    Submenu(
+                        t!("menu-layer-new-submenu"),
+                        vec![
+                            Item(
+                                t!("menu-layer-new"),
+                                has_doc,
+                                Some(&SHORTCUT_NEW_LAYER),
+                                Action::NewLayer,
+                            ),
+                            Item(
+                                t!("menu-layer-via-copy"),
+                                has_doc,
+                                Some(&SHORTCUT_DUPLICATE),
+                                Action::LayerFromSelection,
+                            ),
+                            Item(
+                                t!("input6-menu-layer-via-cut"),
+                                has_doc && self.selection.is_some(),
+                                Some(&SHORTCUT_LAYER_VIA_CUT),
+                                Action::LayerViaCut,
+                            ),
+                            Item(t!("core-menu-new-group"), has_doc, None, Action::NewGroup),
+                            Separator,
+                            Item(
+                                t!("artboard-menu-new"),
+                                has_doc,
+                                None,
+                                Action::Artboard(artboard_tool::Command::New),
+                            ),
+                            Item(
+                                t!("artboard-menu-from-group"),
+                                layer.is_some_and(|l| l.is_group() && l.artboard.is_none() && l.depth == 0),
+                                None,
+                                Action::Artboard(artboard_tool::Command::FromGroup),
+                            ),
+                            Item(
+                                t!("artboard-menu-from-layers"),
+                                layer.is_some_and(|l| l.artboard.is_none()),
+                                None,
+                                Action::Artboard(artboard_tool::Command::FromLayers),
+                            ),
+                        ],
                     ),
                     Item(t!("menu-layer-duplicate"), has_doc, None, Action::Duplicate),
                     Item(t!("menu-layer-delete"), has_doc, None, Action::Delete),
-                    Separator,
                     Submenu(t!("core-menu-layer-style"), self.style_menu()),
-                    Separator,
                     Submenu(t!("core-menu-new-fill-layer"), self.new_fill_menu()),
                     Submenu(
                         t!("core-menu-new-adjustment-layer"),
@@ -502,19 +508,23 @@ impl AtelierApp {
                         Some(&SHORTCUT_GROUP),
                         Action::GroupLayers,
                     ),
-                    Item(
-                        t!("core-menu-ungroup-layers"),
-                        layer.is_some_and(Layer::is_group),
-                        Some(&SHORTCUT_UNGROUP),
-                        Action::Ungroup,
-                    ),
-                    Item(
-                        t!("artboard-menu-ungroup"),
-                        layer.is_some_and(|l| l.artboard.is_some()),
-                        None,
-                        Action::Artboard(artboard_tool::Command::Ungroup),
-                    ),
-                    Separator,
+                    // An artboard: Ungroup Artboards in its place (one row
+                    // less, for the menu to fit in 720 px).
+                    if layer.is_some_and(|l| l.artboard.is_some()) {
+                        Item(
+                            t!("artboard-menu-ungroup"),
+                            true,
+                            None,
+                            Action::Artboard(artboard_tool::Command::Ungroup),
+                        )
+                    } else {
+                        Item(
+                            t!("core-menu-ungroup-layers"),
+                            layer.is_some_and(Layer::is_group),
+                            Some(&SHORTCUT_UNGROUP),
+                            Action::Ungroup,
+                        )
+                    },
                     Submenu(
                         t!("menu-layer-arrange"),
                         vec![
@@ -558,11 +568,8 @@ impl AtelierApp {
                             align(t!("tools6-menu-align-left"), AlignOp::Left),
                             align(t!("tools6-menu-align-center-h"), AlignOp::CenterH),
                             align(t!("tools6-menu-align-right"), AlignOp::Right),
-                        ],
-                    ),
-                    Submenu(
-                        t!("tools6-menu-distribute"),
-                        vec![
+                            // Distribute, with them (a row less in the menu).
+                            Separator,
                             Item(
                                 t!("tools6-menu-distribute-h"),
                                 picked >= 3,
@@ -587,13 +594,20 @@ impl AtelierApp {
                         Some(&SHORTCUT_HIDE_LAYERS),
                         Action::ToggleVisibility,
                     ),
-                    Item(
-                        t!("menu-layer-toggle-lock"),
-                        has_doc,
-                        Some(&SHORTCUT_TOGGLE_LOCK),
-                        Action::ToggleLock,
-                    ),
-                    Submenu(t!("layers8-menu-lock"), self.lock_menu()),
+                    Submenu(t!("layers8-menu-lock"), {
+                        // Lock All first (a row less in the menu).
+                        let mut lock = vec![
+                            Item(
+                                t!("menu-layer-toggle-lock"),
+                                has_doc,
+                                Some(&SHORTCUT_TOGGLE_LOCK),
+                                Action::ToggleLock,
+                            ),
+                            Separator,
+                        ];
+                        lock.extend(self.lock_menu());
+                        lock
+                    }),
                     Separator,
                     Item(
                         if layer.is_some_and(Layer::is_group) {
@@ -611,12 +625,8 @@ impl AtelierApp {
                         Some(&SHORTCUT_MERGE_VISIBLE),
                         Action::MergeVisible,
                     ),
-                    Item(
-                        t!("input6-menu-stamp-visible"),
-                        has_doc,
-                        Some(&SHORTCUT_STAMP_VISIBLE),
-                        Action::StampVisible,
-                    ),
+                    // Stamp Visible: its shortcut only, as in other
+                    // editors (the menu fits in 720 px).
                     Item(
                         t!("menu-layer-flatten"),
                         has_doc,
@@ -877,7 +887,8 @@ pub(super) fn explained_menu_entries(
     for entry in entries {
         match entry {
             MenuEntry::Separator => {
-                ui.separator();
+                // Tighter than egui's: the Layer menu fits in 720 px.
+                ui.add(egui::Separator::default().spacing(2.0));
             }
             MenuEntry::Submenu(label, sub) => {
                 // Aligned with the items next to options, like them.
@@ -905,7 +916,8 @@ pub(super) fn explained_menu_entries(
                     });
                     // The arrow no brighter than its greyed label.
                     let arrow = egui::RichText::new("⏵").color(ui_kit::color::DISABLED);
-                    let response = ui.add_enabled(false, egui::Button::new(text).right_text(arrow));
+                    let text = greyed(label, indent);
+                    let response = add_greyed(ui, egui::Button::new(text).right_text(arrow));
                     let name = format!("{label} ⏵");
                     response.widget_info(|| {
                         egui::WidgetInfo::labeled(egui::WidgetType::Button, false, &name)
@@ -931,7 +943,9 @@ pub(super) fn explained_menu_entries(
                 }
             }
             MenuEntry::Item(label, enabled, shortcut, act) => {
-                let mut button = if indent {
+                let mut button = if !*enabled {
+                    egui::Button::new(greyed(label, indent))
+                } else if indent {
                     let mut text = egui::text::LayoutJob::default();
                     let font = egui::TextStyle::Button.resolve(ui.style());
                     let format = |color| egui::TextFormat::simple(font.clone(), color);
@@ -943,9 +957,13 @@ pub(super) fn explained_menu_entries(
                 };
                 let key = shortcut.map(|s| keys::shortcut(ui.ctx(), s));
                 if let Some(key) = &key {
-                    button = button.shortcut_text(key.as_str());
+                    button = button.shortcut_text(shortcut_text(key, *enabled));
                 }
-                let response = ui.add_enabled(*enabled, button);
+                let response = if *enabled {
+                    ui.add(button)
+                } else {
+                    add_greyed(ui, button)
+                };
                 if indent {
                     // Named without the room left for the mark (and with
                     // its keys, as egui names a button).
@@ -971,13 +989,7 @@ pub(super) fn explained_menu_entries(
             }
             MenuEntry::Unavailable(label, why) => {
                 // Aligned with the options around it.
-                let mut text = egui::text::LayoutJob::default();
-                let font = egui::TextStyle::Button.resolve(ui.style());
-                let format = |color| egui::TextFormat::simple(font.clone(), color);
-                text.append(icon::CHECK, 0.0, format(Color32::TRANSPARENT));
-                text.append(label, 6.0, format(Color32::PLACEHOLDER));
-                let button = egui::Button::new(text);
-                let response = ui.add_enabled(false, button);
+                let response = add_greyed(ui, egui::Button::new(greyed(label, true)));
                 // Named without the room left for the mark.
                 response.widget_info(|| {
                     egui::WidgetInfo::labeled(egui::WidgetType::Button, false, label)
@@ -994,14 +1006,28 @@ pub(super) fn explained_menu_entries(
                     Color32::TRANSPARENT
                 };
                 let format = |color| egui::TextFormat::simple(font.clone(), color);
+                let color = if *enabled {
+                    Color32::PLACEHOLDER
+                } else {
+                    ui_kit::color::DISABLED
+                };
+                let mark = if *checked && !*enabled {
+                    ui_kit::color::DISABLED
+                } else {
+                    mark
+                };
                 text.append(icon::CHECK, 0.0, format(mark));
-                text.append(label, 6.0, format(Color32::PLACEHOLDER));
+                text.append(label, 6.0, format(color));
                 let mut button = egui::Button::new(text);
                 let key = shortcut.map(|s| keys::shortcut(ui.ctx(), s));
                 if let Some(key) = &key {
-                    button = button.shortcut_text(key.as_str());
+                    button = button.shortcut_text(shortcut_text(key, *enabled));
                 }
-                let response = ui.add_enabled(*enabled, button);
+                let response = if *enabled {
+                    ui.add(button)
+                } else {
+                    add_greyed(ui, button)
+                };
                 // An option, on or off, named without its mark (and with its
                 // keys, as egui names a button).
                 let name = match &key {
@@ -1020,6 +1046,39 @@ pub(super) fn explained_menu_entries(
             }
         }
     }
+}
+
+/// A greyed item's label, in [`ui_kit::color::DISABLED`] (`indent`: with
+/// the room of a check mark).
+fn greyed(label: &str, indent: bool) -> egui::text::LayoutJob {
+    let mut text = egui::text::LayoutJob::default();
+    let font = egui::FontId::proportional(ui_kit::TEXT_SIZE);
+    let format = |color| egui::TextFormat::simple(font.clone(), color);
+    if indent {
+        text.append(icon::CHECK, 0.0, format(Color32::TRANSPARENT));
+    }
+    text.append(label, if indent { 6.0 } else { 0.0 }, format(ui_kit::color::DISABLED));
+    text
+}
+
+/// A shortcut beside an item, greyed with it.
+fn shortcut_text(key: &str, enabled: bool) -> egui::RichText {
+    let text = egui::RichText::new(key);
+    if enabled {
+        text
+    } else {
+        text.color(ui_kit::color::DISABLED)
+    }
+}
+
+/// A greyed item: its own colors (DISABLED, 5:1 on the menu) rather than
+/// faded, which left it nearly as bright as the others.
+fn add_greyed(ui: &mut egui::Ui, button: egui::Button<'_>) -> egui::Response {
+    ui.scope(|ui| {
+        ui.visuals_mut().disabled_alpha = 1.0;
+        ui.add_enabled(false, button)
+    })
+    .inner
 }
 
 /// Height of the strips that say a clipped menu goes on.
@@ -1074,8 +1133,11 @@ pub(super) fn scrolling_menu(
                 egui::Id::new(("menu-more", salt, glyph)),
                 Sense::hover(),
             );
-            ui.painter()
-                .rect_filled(rect, 0.0, ui.visuals().window_fill);
+            // A pixel past it, toward the rows: no sliver of a row's text
+            // or highlight shows against the strip (its edge falls between
+            // pixels).
+            let cover = rect.expand2(egui::vec2(0.0, 1.0)).intersect(view);
+            ui.painter().rect_filled(cover, 0.0, ui.visuals().window_fill);
             ui.painter().text(
                 rect.center(),
                 egui::Align2::CENTER_CENTER,

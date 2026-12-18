@@ -2569,8 +2569,8 @@ diag-kind-text = { $count ->
    *[other] { $count } type layers
 }
 diag-kind-shape = { $count ->
-    [one] { $count } shape made
-   *[other] { $count } shapes made
+    [one] { $count } shape layer
+   *[other] { $count } shape layers
 }
 diag-kind-smart = { $count ->
     [one] { $count } smart object
@@ -2807,7 +2807,7 @@ hist5-delete-layers = Delete Layers
 ## Files too large to save or to open
 
 files5-error-layer-too-large = the layer "{ $name }" is too large to be saved ({ $width } × { $height } px): crop it or make it smaller
-files5-error-out-of-memory = opening it would take more memory than this computer has ({ $memory } GB)
+files5-error-out-of-memory = opening it would take more memory than this computer has ({ $memory })
 
 ## What saving over a file in its format would lose
 
@@ -2895,9 +2895,9 @@ hist6-subject-searching-again = The image changed during the search: finding the
 
 ## Files needing more memory than is free
 
-files6-error-low-memory = opening it needs more memory than is free now (about { $free } GB)
+files6-error-low-memory = opening it needs more memory than is free now (about { $free })
 files6-open-anyway-title = Open Anyway?
-files6-open-anyway-text = "{ $name }" needs more memory than is free now (about { $free } GB). Opening it may slow the computer down while other programs give memory back, and may fail if they can't.
+files6-open-anyway-text = "{ $name }" needs more memory than is free now (about { $free }). Opening it may slow the computer down while other programs give memory back, and may fail if they can't.
 files6-open-anyway-ok = Open Anyway
 files6-status-open-cancelled = "{ $name }" was not opened.
 
@@ -2947,9 +2947,8 @@ tools6-menu-align-bottom = Bottom Edges
 tools6-menu-align-left = Left Edges
 tools6-menu-align-center-h = Horizontal Centers
 tools6-menu-align-right = Right Edges
-tools6-menu-distribute = Distribute
-tools6-menu-distribute-h = Horizontally
-tools6-menu-distribute-v = Vertically
+tools6-menu-distribute-h = Distribute Horizontally
+tools6-menu-distribute-v = Distribute Vertically
 tools6-side-align-to-selection = Align to selection
 
 ## Command palette: entries only the palette lists
@@ -3656,21 +3655,21 @@ shp-knife-hint = Drag through closed paths to cut them
 
 ## Vector figures, Scissors and Knife: status bar hints
 shp-hint-exact = exact values
-shp-hint-points = more / fewer points
+shp-hint-points = ± points
 shp-hint-inner-radius = keep the inner radius
 shp-hint-shoulders = align the shoulders
 shp-hint-upright = upright
-shp-hint-segments = more / fewer segments
+shp-hint-segments = ± segments
 shp-hint-decay = change the decay
 shp-hint-slope = slope
 shp-hint-concave = concave / convex
 shp-hint-closed = open / closed
 shp-hint-flip = flip
 shp-hint-equal = equal lengths
-shp-hint-rows = more / fewer rows
-shp-hint-columns = more / fewer columns
-shp-hint-concentric = more / fewer circles
-shp-hint-radial = more / fewer radial lines
+shp-hint-rows = ± rows
+shp-hint-columns = ± columns
+shp-hint-concentric = ± circles
+shp-hint-radial = ± radial lines
 shp-hint-scissors = cut the path
 shp-hint-knife = cut through
 shp-hint-knife-straight = straight cut
@@ -3732,6 +3731,7 @@ svg-note-blend = the blend modes of { $names }
 svg-note-adjustments = the adjustment layers { $names }
 svg-note-patterns = the Pattern Fills { $names }
 svg-note-gradients = the exact gradients of { $names } (angle and diamond gradients are approximated)
+svg-note-stroke-gradients = the gradient strokes of { $names } (written as images)
 
 ## Vector operations: Layer › Path, Repeat and Blend submenus, Edit › Transform › Transform Each
 vop-menu-offset-path = Offset Path…
@@ -3895,18 +3895,14 @@ dock-menu-workspace = Workspace
 
 ## Image Trace: a tracing that failed, layers that would need more memory
 ## than is free, and the command palette's keywords.
-trc-failed = These settings could not be traced.
-trc-status-low-memory = The traced layers would need more memory than is free now (about { $memory } GB): try fewer colors.
+trc-failed = The image could not be traced with these settings.
+trc-status-low-memory = The traced layers would need about { $memory }, more memory than is free now: try fewer colors.
 trc-palette-keywords = vectorize vectorise trace bitmap autotrace
 
 
 ## Vector operations: too much to make ($what: the command's name)
 vop-status-too-many = { $what }: { $count } copies, more than the { $max } allowed.
-vop-status-too-large = { $what }: the new layers would need about { $size } GB, more memory than is free.
-
-
-## Vector files refused: references nested too deeply, too many operations
-fix16-sec-error-too-complex = the file asks for far more work than any drawing needs
+vop-status-too-large = { $what }: the new layers would need about { $size }, more memory than is free.
 
 
 ## Figure tools: status bar hints of the grids (one per kind)
@@ -3915,6 +3911,3 @@ shp-hint-skew-rows = skew the rows
 shp-hint-skew-columns = skew the columns
 shp-hint-skew-circles = skew the circles
 shp-hint-skew-radial-lines = skew the radial lines
-
-## Export As SVG: what the file could not hold (in its status note)
-svg-note-stroke-gradients = the gradient strokes of { $names } (as images)

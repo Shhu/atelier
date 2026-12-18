@@ -286,7 +286,8 @@ impl AtelierApp {
                             (Axis::Vertical, t!("shp-vertical-axis")),
                             (Axis::Both, t!("shp-both-axes")),
                         ] {
-                            ui.radio_value(axis, a, label);
+                            let radio = ui.radio_value(axis, a, label);
+                            ui_kit::tab_control(ui, &radio);
                         }
                     }
                     EditDialog::Corners(kind, radius) => {
@@ -296,7 +297,8 @@ impl AtelierApp {
                             (CornerKind::Inverted, t!("shp-corner-inverted")),
                             (CornerKind::Chamfer, t!("shp-corner-chamfer")),
                         ] {
-                            ui.radio_value(kind, k, label);
+                            let radio = ui.radio_value(kind, k, label);
+                            ui_kit::tab_control(ui, &radio);
                         }
                         let label = t!("shp-radius");
                         ui_kit::number_field(ui, &label, radius, 0.0..=10_000.0, " px", width);

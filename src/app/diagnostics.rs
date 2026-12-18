@@ -218,6 +218,12 @@ pub(super) fn static_operation(name: &str) -> Option<String> {
         "Fade preview" => t!("words14-op-fade-preview"),
         "Make Transparent preview" => t!("words14-op-transparent-preview"),
         "Linked file: look" => t!("words14-op-linked-look"),
+        "Vector operation" => t!("diag-op-vector"),
+        "Rasterize SVG: preview" => t!("diag-op-svg-preview"),
+        "Import PDF: preview" => t!("diag-op-pdf-preview"),
+        "Recovery" => t!("diag-op-recovery"),
+        "Update check" => t!("diag-op-update-check"),
+        "Update" => t!("diag-op-update"),
         // F and Shift+F, not in a menu.
         "Workspace(CycleScreenMode(false))" | "Workspace(CycleScreenMode(true))" => {
             t!("panels8-menu-screen-mode")
@@ -2040,6 +2046,39 @@ mod tests {
         assert!(report.contains("| New Layer (`NewLayer`)"), "{report}");
         assert!(report.contains("Could not open plage.psd"), "{report}");
         assert!(!report.contains(" 1 warnings") && !report.contains(" 1 errors"));
+    }
+
+    /// Every job the app runs aside (named with `diag::job` in the sources) is
+    /// named in French in the window, not by its English name.
+    #[test]
+    fn every_job_is_named_in_the_language() {
+        let mut jobs = Vec::new();
+        let mut dirs = vec![std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src")];
+        while let Some(dir) = dirs.pop() {
+            for entry in std::fs::read_dir(dir).unwrap().flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    dirs.push(path);
+                } else if path.extension().is_some_and(|e| e == "rs") {
+                    let text = std::fs::read_to_string(&path).unwrap();
+                    for part in text.split("diag::job(\"").skip(1) {
+                        if let Some(end) = part.find('"') {
+                            jobs.push(part[..end].to_owned());
+                        }
+                    }
+                }
+            }
+        }
+        assert!(jobs.len() > 20, "{jobs:?}");
+        let h = app(None);
+        i18n::set_lang(Lang::Fr);
+        let names = h.state().names();
+        let shown: Vec<(String, String)> =
+            jobs.iter().map(|j| (j.clone(), names.operation(j))).collect();
+        i18n::set_lang(Lang::En);
+        for (job, fr) in shown {
+            assert_ne!(fr, job, "{job} has no French name");
+        }
     }
 
     /// The preview jobs measured on every adjustment or filter preview are

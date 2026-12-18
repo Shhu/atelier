@@ -170,7 +170,7 @@ fn the_export_runs_aside_and_can_be_cancelled() {
     h.run_steps(1);
     assert!(h.state().svg_export.running.is_none());
     let name = files::file_name(&file);
-    assert_eq!(h.state().status, t!("retouch-status-cancelled", name = name.as_str()));
+    assert_eq!(h.state().status, t!("file-status-export-cancelled", name = name.as_str()));
     // The thread stops without writing.
     std::thread::sleep(std::time::Duration::from_millis(500));
     h.run_steps(2);

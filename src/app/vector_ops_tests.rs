@@ -129,6 +129,10 @@ fn transform_each_previews_cancels_and_applies_in_one_step() {
     assert!(h.state().vop.dialog.is_none());
     assert_eq!(steps_of(&h), steps + 1);
     assert!((shape_box(&h, 1).width() - 20.0).abs() < 0.01);
+    // Without Copy: the shapes are transformed, no copy is made (it said
+    // "2 copies made").
+    let what = t!("vop-each-title");
+    assert_eq!(h.state().status, t!("vop-status-transformed", what = what.as_str(), count = 2));
     press(&mut h, Modifiers::COMMAND, Key::Z);
     assert_eq!((shape_box(&h, 1), shape_box(&h, 2)), before);
 }
@@ -465,6 +469,7 @@ fn a_blend_too_large_is_refused_with_its_reason() {
     assert_eq!(steps_of(&h), steps);
     assert_eq!(doc(&h).layers.len(), 5);
     let what = t!("vop-hist-blend");
-    let why = t!("vop-status-too-many", what = what.as_str(), count = 3000, max = 2000);
+    // Grouped thousands ("3,000"; "3 000" in French).
+    let why = t!("vop-status-too-many", what = what.as_str(), count = "3,000", max = "2,000");
     assert_eq!(h.state().status, why);
 }

@@ -66,8 +66,9 @@ fn assert_named(h: &H, what: &str) {
     assert!(bad.is_empty(), "{what}: {bad:#?}");
 }
 
-/// Tab in a dialog goes from text field to text field: Stroke like Fill,
-/// which it was checked against (Keyboard focus is for text fields only).
+/// Tab in a dialog goes through all its controls, Stroke like Fill, which
+/// it was checked against: fields, the color, drop-downs, the buttons,
+/// back to the first.
 #[test]
 fn tab_in_the_stroke_dialog_goes_like_in_older_dialogs() {
     let visits = |action| {
@@ -75,21 +76,25 @@ fn tab_in_the_stroke_dialog_goes_like_in_older_dialogs() {
         h.state_mut().run(action);
         h.run_steps(6);
         let mut seen = vec![focused(&h)];
-        for _ in 0..3 {
+        for _ in 0..14 {
             tab(&mut h);
             seen.push(focused(&h));
         }
         seen
     };
-    let stroke = visits(Action::Stroke);
-    let fill = visits(Action::FillDialog);
-    let width = "SpinButton Width".to_owned();
-    let opacity = "SpinButton Opacity".to_owned();
-    assert_eq!(
-        stroke,
-        [width.clone(), opacity.clone(), width, opacity.clone()]
-    );
-    assert!(fill.iter().all(|f| f == &opacity), "{fill:?}");
+    for (stroke, wanted) in [
+        (visits(Action::Stroke), &["SpinButton Width", "ColorWell Stroke color", "SpinButton Opacity"][..]),
+        (visits(Action::FillDialog), &["SpinButton Opacity"][..]),
+    ] {
+        for w in wanted.iter().chain(&["Button Cancel", "Button OK"]) {
+            assert!(stroke.iter().any(|f| f == w), "{w}: {stroke:?}");
+        }
+        // Round: the first one again after OK.
+        let ok = stroke.iter().position(|f| f == "Button OK").unwrap();
+        let first = stroke.iter().position(|f| f == wanted[0]).unwrap();
+        let again = stroke[ok..].iter().position(|f| f == wanted[0]);
+        assert!(first < ok && again.is_some(), "{stroke:?}");
+    }
 }
 
 /// The Layer menu at 660×500: its last rows are out of the window, an arrow
@@ -105,7 +110,7 @@ fn a_clipped_menu_says_it_goes_on_and_scrolls_under_the_pointer() {
     assert!(bottom(&h) > screen.bottom(), "the menu is clipped");
     let lowest_row = bottom(&h);
     // The pointer on the strip at the bottom of the menu (see `titlebar`).
-    let new_layer = t!("menu-layer-new");
+    let new_layer = t!("menu-layer-new-submenu");
     let top = |h: &H| {
         h.query_all_by_label_contains(&new_layer)
             .map(|n| n.rect())
