@@ -8,7 +8,6 @@
 //! history step undone when the settings change or on Cancel).
 
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::sync::mpsc;
 
 use rayon::prelude::*;
 
@@ -149,10 +148,16 @@ impl VectorOps {
         self.dialog.is_some() || self.running.is_some()
     }
 
+    /// A command being applied for good (the window's close waits for
+    /// it).
+    pub(super) fn applying(&self) -> bool {
+        self.running.as_ref().is_some_and(|r| r.commit)
+    }
+
     /// Stops the computation under way (it ends on its own).
     fn stop(&mut self) {
         if let Some(r) = self.running.take() {
-            r.job.cancel.store(true, Ordering::Relaxed);
+            r.task.cancel();
         }
     }
 }
@@ -212,9 +217,7 @@ type Task = (Option<Dialog>, bool);
 /// A command computed on another thread.
 struct Running {
     key: Task,
-    job: Arc<Job>,
-    rx: mpsc::Receiver<Result<Made<RenderedShape>, Refusal>>,
-    started: f64,
+    task: jobs::Task<Result<Made<RenderedShape>, Refusal>>,
     /// Applied for good once done (else previewed).
     commit: bool,
 }
@@ -222,8 +225,8 @@ struct Running {
 /// Progress (per mille) and cancellation of a computation.
 #[derive(Default)]
 struct Job {
-    progress: AtomicU32,
-    cancel: AtomicBool,
+    progress: Arc<AtomicU32>,
+    cancel: Arc<AtomicBool>,
 }
 
 impl Job {
@@ -879,24 +882,17 @@ impl AtelierApp {
     fn vop_start(&mut self, key: Task, commit: bool) {
         let Some(doc) = &self.doc else { return };
         self.vop.stop();
-        let job = Arc::new(Job::default());
-        let (tx, rx) = mpsc::channel();
-        let (sources, limit, flag) = (Arc::clone(&self.vop.sources), doc.shape_limit(), Arc::clone(&job));
-        let ctx = self.ctx.clone();
-        std::thread::spawn(move || {
-            let _job = crate::diag::job("Vector operation");
+        let job = Job::default();
+        let flags = (Arc::clone(&job.cancel), Some(Arc::clone(&job.progress)));
+        let (sources, limit) = (Arc::clone(&self.vop.sources), doc.shape_limit());
+        // On the background pool: the frame never waits for its shapes.
+        let work = move || {
             let budget = crate::document::free_memory();
-            let made = make(&sources, key, limit, budget, &flag);
-            let _ = tx.send(made);
-            ctx.request_repaint();
-        });
-        self.vop.running = Some(Running {
-            key,
-            job,
-            rx,
-            started: self.ctx.input(|i| i.time),
-            commit,
-        });
+            make(&sources, key, limit, budget, &job)
+        };
+        let name = command_name(key.0);
+        let task = jobs::Task::start_with(&self.ctx, name, "Vector operation", jobs::Runner::Background, flags, work);
+        self.vop.running = Some(Running { key, task, commit });
     }
 
     /// The computation under way: its result previewed or applied, its
@@ -905,14 +901,13 @@ impl AtelierApp {
         let Some(r) = &self.vop.running else {
             return;
         };
-        let out = match r.rx.try_recv() {
-            Ok(out) => out,
-            Err(mpsc::TryRecvError::Disconnected) => Err(Refusal::Cancelled),
-            Err(mpsc::TryRecvError::Empty) => {
+        let out = match r.task.poll() {
+            Some(Ok(out)) => Ok(out),
+            Some(Err(jobs::Failed)) => Err(jobs::Failed),
+            None => {
                 if r.commit {
-                    let name = command_name(r.key.0);
-                    let fraction = r.job.progress.load(Ordering::Relaxed) as f32 / 1000.0;
-                    if filters_ui::cancellable_indicator(ctx, "vop_busy", &name, r.started, Some(fraction)) {
+                    if r.task.show(ctx, "vop_busy") {
+                        let name = r.task.name.clone();
                         self.vop.stop();
                         self.status
                             .set(t!("retouch-status-cancelled", name = name.as_str()));
@@ -924,6 +919,17 @@ impl AtelierApp {
             }
         };
         let Some(Running { key, commit, .. }) = self.vop.running.take() else {
+            return;
+        };
+        let Ok(out) = out else {
+            // Failed: said, applied or previewed (the preview stays off).
+            if commit {
+                self.task_failed(&command_name(key.0));
+            } else if let Some(d) = key.0.filter(|d| self.vop.dialog == Some(*d)) {
+                self.vop.tried = Some(d);
+                self.drop_vop_preview();
+                self.task_failed(&command_name(key.0));
+            }
             return;
         };
         if commit {
@@ -970,7 +976,12 @@ impl AtelierApp {
     fn vop_apply(&mut self, key: Task, out: Result<Made<RenderedShape>, Refusal>) {
         let made = match out {
             Ok(made) if self.vop_base_holds() => made,
-            Ok(_) => return,
+            Ok(_) => {
+                // The document changed meanwhile: said, nothing made.
+                let what = command_name(key.0);
+                self.status_cannot(t!("fix18-jobs-document-changed", name = what.as_str()));
+                return;
+            }
             Err(Refusal::Cancelled) => return,
             Err(why) => {
                 if why == Refusal::Nothing {
@@ -1151,7 +1162,7 @@ impl AtelierApp {
         // once it has, and the settings have stayed a moment.
         match &self.vop.running {
             Some(r) if r.key.0 == Some(d) => {}
-            Some(r) => r.job.cancel.store(true, Ordering::Relaxed),
+            Some(r) => r.task.cancel(),
             None => {
                 let since = self.vop.settled.map_or(now, |(_, t)| t);
                 if now - since >= SETTLE {

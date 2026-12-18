@@ -75,6 +75,12 @@ impl AtelierApp {
             self.open_svg(path, memory);
             return;
         }
+        // Another file being read: this one in turn (none is dropped).
+        if self.read_going_on() {
+            let later = path.to_path_buf();
+            self.reads_queued.push_back(Box::new(move |app| app.open_path_within(&later, memory)));
+            return;
+        }
         // Read off the UI thread: a large or crafted file leaves the
         // window responsive, and can be cancelled (Batch waits).
         let wait = match self.automate.running() {
@@ -87,7 +93,8 @@ impl AtelierApp {
             (Document::open_within(&file, memory), started.elapsed())
         };
         match vector_import::start(&self.ctx, file_name(path), wait, false, work) {
-            vector_import::Started::Done(read) => self.document_read(path, read),
+            vector_import::Started::Done(Ok(read)) => self.document_read(path, read),
+            vector_import::Started::Done(Err(_)) => self.task_failed(&file_name(path)),
             vector_import::Started::Running(job) => {
                 self.opening = Some(Opening {
                     path: path.to_path_buf(),
@@ -97,13 +104,35 @@ impl AtelierApp {
         }
     }
 
+    /// A file is being read to be opened or placed.
+    pub(super) fn read_going_on(&self) -> bool {
+        self.opening.is_some() || self.smart.reading_going_on()
+    }
+
+    /// The next file waiting to be opened or placed, once nothing is read
+    /// and no window is up.
+    fn next_read(&mut self) {
+        if !self.reads_queued.is_empty()
+            && !self.modal_open()
+            && !self.read_going_on()
+            && let Some(next) = self.reads_queued.pop_front()
+        {
+            next(self);
+        }
+    }
+
     /// The document being read: shown, cancellable; opened once read.
+    /// Then the next file waiting.
     pub(super) fn opening_window(&mut self, ctx: &egui::Context) {
+        self.next_read();
         let Some(o) = &self.opening else { return };
         match o.job.poll() {
             Some(read) => {
                 if let Some(o) = self.opening.take() {
-                    self.document_read(&o.path, read);
+                    match read {
+                        Ok(read) => self.document_read(&o.path, read),
+                        Err(jobs::Failed) => self.task_failed(&o.job.name),
+                    }
                 }
             }
             None => {
@@ -111,21 +140,19 @@ impl AtelierApp {
                     && let Some(o) = self.opening.take()
                 {
                     o.job.cancel();
-                    let name = o.job.name;
-                    self.status.set(t!("files6-status-open-cancelled", name = name.as_str()));
+                    let name = o.job.name.as_str();
+                    self.status.set(t!("files6-status-open-cancelled", name = name));
                 }
             }
         }
     }
 
-    /// The document at `path` read (`None`: the reading failed to run):
-    /// a new tab, or why not.
+    /// The document at `path` read: a new tab, or why not.
     fn document_read(
         &mut self,
         path: &Path,
-        read: Option<(Result<crate::document::Opened, crate::document::FileError>, Duration)>,
+        (opened, took): (Result<crate::document::Opened, crate::document::FileError>, Duration),
     ) {
-        let (opened, took) = read.unwrap_or((Err(crate::document::FileError::Damaged), Duration::ZERO));
         let shown = path.display().to_string();
         crate::diag::record(format!("Open: {}", format_of(path)), took);
         match opened {

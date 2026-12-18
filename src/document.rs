@@ -79,10 +79,12 @@ pub use psd::is_psd;
 pub use shared_composite::{forget_shared_composite, note_painted};
 #[cfg(test)]
 pub use shared_composite::{shared_composite_kept, shared_painted};
+#[cfg(test)]
+pub use smart::VECTOR_DRAWS;
 pub use smart::{
     Contents, ContentsUpdate, EmbeddedIn, Link, LinkFresh, LinkRead, LinkReport, SmartFilter,
     SmartFilterKind,
-    SmartObject, SmartRender,
+    SmartObject, SmartRender, PlacedLayer,
 };
 pub use styles_jobs::{
     styles_area_with, styles_of, styles_pending, styles_with, watch_styles_only,

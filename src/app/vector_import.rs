@@ -5,8 +5,7 @@
 //! vector files (Import PDF, Rasterize SVG) share their file read, their
 //! drawing rendered as asked, and what a failure says.
 
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::sync::mpsc;
+use std::sync::atomic::{AtomicBool, AtomicU32};
 use std::time::Duration;
 
 use super::*;
@@ -23,14 +22,11 @@ thread_local! {
         const { std::cell::Cell::new(None) };
 }
 
+/// Tests: jobs started on this thread wait for this lock first.
 #[cfg(test)]
-thread_local! {
-    /// Tests: jobs started on this thread wait for this lock first (held
-    /// by the test, to see them going on).
-    pub(super) static TEST_HOLD: std::cell::RefCell<Option<Arc<std::sync::Mutex<()>>>> =
-        const { std::cell::RefCell::new(None) };
-}
+pub(super) use super::jobs::TEST_HOLD;
 
+/// How long a job is waited for (`None`: until done).
 fn moment() -> Option<Duration> {
     #[cfg(test)]
     return TEST_MOMENT.get();
@@ -50,18 +46,11 @@ pub(super) enum Wait {
 }
 
 /// Work going on on another thread.
-pub(super) struct Job<T> {
-    /// What it is about (the file's name).
-    pub(super) name: String,
-    started: f64,
-    cancel: Arc<AtomicBool>,
-    progress: Option<Arc<AtomicU32>>,
-    rx: mpsc::Receiver<T>,
-}
+pub(super) type Job<T> = jobs::Task<T>;
 
-/// A job started: done already (`None` if it failed to run), or going on.
+/// A job started: done already (`Err` if it failed to run), or going on.
 pub(super) enum Started<T> {
-    Done(Option<T>),
+    Done(Result<T, jobs::Failed>),
     Running(Job<T>),
 }
 
@@ -74,64 +63,23 @@ pub(super) fn start<T: Send + 'static>(
     progress: bool,
     work: impl FnOnce(&AtomicBool, &AtomicU32) -> T + Send + 'static,
 ) -> Started<T> {
-    let cancel = Arc::new(AtomicBool::new(false));
-    let done = Arc::new(AtomicU32::new(0));
-    let (tx, rx) = mpsc::channel();
-    let (flag, count, c) = (Arc::clone(&cancel), Arc::clone(&done), ctx.clone());
-    let label = name.clone();
     #[cfg(test)]
-    let (hold, free) = (TEST_HOLD.with_borrow(Clone::clone), crate::document::test_free_memory());
-    crate::vector_import::spawn(move || {
-        #[cfg(test)]
-        let _held = hold.as_ref().map(|h| h.lock());
+    let free = crate::document::test_free_memory();
+    let label = name.clone();
+    let work = move |cancel: &AtomicBool, done: &AtomicU32| {
         #[cfg(test)]
         crate::document::set_test_free_memory(free);
-        let _job = crate::diag::job(label);
-        let _ = tx.send(work(&flag, &count));
-        c.request_repaint();
-    });
+        work(cancel, done)
+    };
+    let job = jobs::Task::start(ctx, name, label, jobs::Runner::BigStack, progress, work);
     let waited = match wait {
-        Wait::Never => Ok(None),
-        Wait::Moment => match moment() {
-            Some(d) => rx.recv_timeout(d).map(Some),
-            None => rx.recv().map(Some).map_err(|_| mpsc::RecvTimeoutError::Disconnected),
-        },
-        Wait::Done => rx.recv().map(Some).map_err(|_| mpsc::RecvTimeoutError::Disconnected),
+        Wait::Never => None,
+        Wait::Moment => job.wait(moment()),
+        Wait::Done => job.wait(None),
     };
     match waited {
-        Ok(Some(t)) => Started::Done(Some(t)),
-        Err(mpsc::RecvTimeoutError::Disconnected) => Started::Done(None),
-        Ok(None) | Err(mpsc::RecvTimeoutError::Timeout) => Started::Running(Job {
-            name,
-            started: ctx.input(|i| i.time),
-            cancel,
-            progress: progress.then_some(done),
-            rx,
-        }),
-    }
-}
-
-impl<T> Job<T> {
-    /// Its result once done (`Some(None)`: it failed to run).
-    pub(super) fn poll(&self) -> Option<Option<T>> {
-        match self.rx.try_recv() {
-            Ok(t) => Some(Some(t)),
-            Err(mpsc::TryRecvError::Empty) => None,
-            Err(mpsc::TryRecvError::Disconnected) => Some(None),
-        }
-    }
-
-    /// Its progress and Cancel (Esc too), after a moment; true when
-    /// cancelled.
-    pub(super) fn show(&self, ctx: &egui::Context, id: &str) -> bool {
-        let fraction = (self.progress.as_ref()).map(|p| p.load(Ordering::Relaxed) as f32 / 1000.0);
-        filters_ui::cancellable_indicator(ctx, id, &self.name, self.started, fraction)
-    }
-
-    /// Tells the work to stop (it stops at its next check; what it gives
-    /// is dropped).
-    pub(super) fn cancel(&self) {
-        self.cancel.store(true, Ordering::Relaxed);
+        Some(done) => Started::Done(done),
+        None => Started::Running(job),
     }
 }
 
@@ -158,9 +106,9 @@ pub(super) fn read<F: Send + 'static>(
     memory: MemoryUse,
     read: impl FnOnce(&Path, &mut Budget) -> Result<F, FileError> + Send + 'static,
 ) -> Reading<F> {
-    let mut budget = memory.budget();
     let file = path.to_path_buf();
-    let work = move |_: &AtomicBool, _: &AtomicU32| read(&file, &mut budget);
+    // Taken there: what other reads going on took counts.
+    let work = move |_: &AtomicBool, _: &AtomicU32| read(&file, &mut memory.budget());
     let job = match start(ctx, files::file_name(path), Wait::Never, false, work) {
         Started::Running(job) => job,
         Started::Done(_) => unreachable!("never waited for"),
@@ -183,8 +131,9 @@ pub(super) fn render<A>(
     + Send
     + 'static,
 ) -> Rendering<A> {
-    let mut budget = memory.budget();
-    let work = move |cancel: &AtomicBool, progress: &AtomicU32| render(&mut budget, cancel, progress);
+    let work = move |cancel: &AtomicBool, progress: &AtomicU32| {
+        render(&mut memory.budget(), cancel, progress)
+    };
     let job = match start(ctx, files::file_name(&path), Wait::Never, true, work) {
         Started::Running(job) => job,
         Started::Done(_) => unreachable!("never waited for"),
@@ -203,17 +152,22 @@ impl AtelierApp {
     ) -> Option<(PathBuf, MemoryUse, Result<F, FileError>)> {
         let r = slot(self).as_ref()?;
         match r.job.poll() {
-            Some(done) => {
+            Some(Ok(done)) => {
                 let r = slot(self).take()?;
-                Some((r.path, r.memory, done.unwrap_or(Err(FileError::Damaged))))
+                Some((r.path, r.memory, done))
+            }
+            Some(Err(jobs::Failed)) => {
+                let r = slot(self).take()?;
+                self.task_failed(&r.job.name);
+                None
             }
             None => {
                 if r.job.show(ctx, id)
                     && let Some(r) = slot(self).take()
                 {
                     r.job.cancel();
-                    let name = r.job.name;
-                    self.status.set(t!("files6-status-open-cancelled", name = name.as_str()));
+                    let name = r.job.name.as_str();
+                    self.status.set(t!("files6-status-open-cancelled", name = name));
                 }
                 None
             }
@@ -230,9 +184,14 @@ impl AtelierApp {
     ) -> Option<(PathBuf, A, Result<Option<Document>, FileError>)> {
         let r = slot(self).as_ref()?;
         match r.job.poll() {
-            Some(done) => {
+            Some(Ok(done)) => {
                 let r = slot(self).take()?;
-                Some((r.path, r.asked, done.unwrap_or(Err(FileError::Damaged))))
+                Some((r.path, r.asked, done))
+            }
+            Some(Err(jobs::Failed)) => {
+                let r = slot(self).take()?;
+                self.task_failed(&r.job.name);
+                None
             }
             None => {
                 if r.job.show(ctx, id) {
@@ -249,8 +208,8 @@ impl AtelierApp {
             return;
         };
         r.job.cancel();
-        let name = r.job.name;
-        self.status.set(t!("retouch-status-cancelled", name = name.as_str()));
+        let name = r.job.name.as_str();
+        self.status.set(t!("retouch-status-cancelled", name = name));
     }
 
     /// A drawing rendered: a new document; one that could not be read or
@@ -427,5 +386,121 @@ mod tests {
         released();
         h.run_steps(3);
         assert!(h.state().svg_import.window.is_none());
+    }
+
+    /// Cancel reaches the read: what it takes is refused from then on
+    /// (it stops, not only its result dropped).
+    #[test]
+    fn a_cancelled_read_stops() {
+        let h = app();
+        let path = png("cancelled.png");
+        let hold = held();
+        let guard = hold.lock().unwrap();
+        let work = move |_: &AtomicBool, _: &AtomicU32| {
+            Document::open_within(&path, crate::document::MemoryUse::Free).map(|o| o.doc.width())
+        };
+        let Started::Running(job) = start(&h.ctx, "cancelled.png".into(), Wait::Never, false, work) else {
+            panic!("never waited for");
+        };
+        job.cancel();
+        drop(guard);
+        released();
+        let read = job.wait(None).unwrap().unwrap();
+        assert!(
+            matches!(&read, Err(FileError::Io(e)) if e.kind() == std::io::ErrorKind::Interrupted),
+            "{read:?}"
+        );
+    }
+
+    /// What a read going on took counts against the budget of another
+    /// started meanwhile (a cancelled one still finishing too).
+    #[test]
+    fn reads_share_the_free_memory() {
+        crate::document::set_test_free_memory(Some(10 << 30));
+        let alone = Budget::new().left();
+        let (took, done) = (std::sync::mpsc::channel(), std::sync::mpsc::channel::<()>());
+        let (took_tx, took_rx) = took;
+        let (done_tx, done_rx) = done;
+        let group = crate::vector_import::group();
+        let reader = std::thread::spawn(move || {
+            crate::document::set_test_free_memory(Some(10 << 30));
+            crate::vector_import::as_job(Arc::default(), group, || {
+                let mut budget = Budget::new();
+                budget.take_bytes(1 << 30).unwrap();
+                took_tx.send(()).unwrap();
+                done_rx.recv().unwrap();
+            });
+        });
+        took_rx.recv().unwrap();
+        assert_eq!(Budget::new().left(), alone - (1 << 30));
+        done_tx.send(()).unwrap();
+        reader.join().unwrap();
+        assert_eq!(Budget::new().left(), alone);
+        crate::document::set_test_free_memory(None);
+    }
+
+    fn big_svg(name: &str) -> PathBuf {
+        let path = crate::testing::test_dir(&format!("place-off-ui-{name}")).join(name);
+        let body = r##"<rect x="10" y="10" width="700" height="500" fill="#0a0"/>"##;
+        let svg = format!(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="800" height="600" viewBox="0 0 800 600">{body}</svg>"#
+        );
+        std::fs::write(&path, svg).unwrap();
+        path
+    }
+
+    /// A placed SVG larger than the canvas (drawn again at the size it
+    /// shows) is drawn on the read's thread, never on the UI thread; its
+    /// Free Transform applied draws it aside too.
+    #[test]
+    fn placed_drawings_render_off_the_ui_thread() {
+        let mut h = app();
+        let path = big_svg("big.svg");
+        let drawn = crate::document::VECTOR_DRAWS.get();
+        h.state_mut().place_path(&path, false);
+        h.run_steps(2);
+        let doc = h.state().doc.as_ref().unwrap();
+        assert_eq!(doc.layers.len(), 2);
+        assert!(doc.layers[1].size().0 > 0, "rendered");
+        assert_eq!(crate::document::VECTOR_DRAWS.get(), drawn, "drawn on the UI thread");
+        assert!(h.state().transform_pending());
+        // Its transform's rendering: the kind computed aside.
+        let job = doc.smart_job(1).unwrap();
+        assert!(job.has_filters());
+    }
+
+    /// Several files dropped or opened at once, each slow: all open, all
+    /// place (in turn), none dropped.
+    #[test]
+    fn several_slow_files_all_open_and_place() {
+        let mut h = app();
+        let (a, b, c) = (png("qa-a.png"), png("qa-b.png"), png("qa-c.png"));
+        let hold = held();
+        let guard = hold.lock().unwrap();
+        let tabs = h.state().tab_count();
+        h.state_mut().open_path(&a);
+        h.state_mut().open_path(&b);
+        drop(guard);
+        let settled = |h: &mut H| {
+            for () in crate::testing::patience() {
+                h.step();
+                let s = h.state();
+                if !s.read_going_on() && s.reads_queued.is_empty() {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            h.run_steps(3);
+        };
+        settled(&mut h);
+        assert_eq!(h.state().tab_count(), tabs + 2);
+        let guard = hold.lock().unwrap();
+        let layers = h.state().doc.as_ref().unwrap().layers.len();
+        h.state_mut().place_path(&b, false);
+        h.state_mut().place_path(&c, false);
+        drop(guard);
+        settled(&mut h);
+        released();
+        assert_eq!(h.state().doc.as_ref().unwrap().layers.len(), layers + 2);
     }
 }
