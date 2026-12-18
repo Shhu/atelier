@@ -505,7 +505,7 @@ impl TraceWindow {
                     "trc-info",
                     paths = t.path_count(),
                     colors = t.colors.len(),
-                    anchors = t.anchor_count()
+                    anchors = i18n::grouped(t.anchor_count() as u64)
                 ),
                 _ if self.pending.is_some() => t!("trc-tracing"),
                 _ if self.failed == Some(self.settings) => t!("trc-failed"),
@@ -758,7 +758,7 @@ impl AtelierApp {
             "trc-status-done",
             name = window.name.as_str(),
             colors = traced.colors.len(),
-            anchors = traced.anchor_count()
+            anchors = i18n::grouped(traced.anchor_count() as u64)
         ));
     }
 }

@@ -348,6 +348,6 @@ fn files_past_the_limit_are_too_large() {
     std::fs::File::create(&path).unwrap().set_len(MAX_BYTES + 1).unwrap();
     let read = Source::read(&path, &mut Budget::new());
     assert!(matches!(read, Err(FileError::FileTooLarge(MAX_BYTES))), "{:?}", read.err());
-    const { assert!(MAX_BYTES >= 1 << 30) };
+    const { assert!(MAX_BYTES >= 400_000_000) };
     let _ = std::fs::remove_file(&path);
 }

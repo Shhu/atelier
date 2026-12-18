@@ -91,6 +91,7 @@ impl From<ImageError> for FileError {
 
 impl std::fmt::Display for FileError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        use crate::i18n::grouped;
         let text = match self {
             FileError::Io(e) => crate::i18n::io_error(e),
             FileError::Image(ImageError::Unsupported(_)) => t!("file-error-unsupported"),
@@ -98,9 +99,9 @@ impl std::fmt::Display for FileError {
             FileError::Image(e) => e.to_string(),
             FileError::TooLarge(w, h) => t!(
                 "file-error-too-large",
-                width = *w,
-                height = *h,
-                max = MAX_DIMENSION
+                width = grouped((*w).into()),
+                height = grouped((*h).into()),
+                max = grouped(MAX_DIMENSION.into())
             ),
             FileError::PsdOver4Gb => t!("psd14-error-psd-over-4gb"),
             FileError::Empty => t!("file-error-empty"),
@@ -112,14 +113,14 @@ impl std::fmt::Display for FileError {
                 t!(
                     "file-error-format-limit",
                     format = format.name(),
-                    max = *max
+                    max = grouped((*max).into())
                 )
             }
             FileError::LayerTooLarge(name, w, h) => t!(
                 "files5-error-layer-too-large",
                 name = name.as_str(),
-                width = *w,
-                height = *h
+                width = grouped((*w).into()),
+                height = grouped((*h).into())
             ),
             FileError::OutOfMemory(memory) => t!(
                 "files5-error-out-of-memory",

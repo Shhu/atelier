@@ -420,3 +420,22 @@ fn trace_applying_holds_the_close_and_says_its_command() {
     assert_eq!(h.state().status, t!("retouch-status-cancelled", name = name.as_str()));
     assert_eq!(doc(&h).layers.len(), 1);
 }
+
+/// Traces reach millions of anchor points: the window and the status say
+/// them with their thousands grouped ("12,345").
+#[test]
+fn anchor_counts_have_their_thousands_grouped() {
+    let mut h = app(noisy(300, 200), false);
+    h.state_mut().run(Action::ImageTrace);
+    settle(&mut h, traced_shown);
+    let anchors = window(&h).done.as_ref().unwrap().1.anchor_count();
+    assert!(anchors >= 1000, "{anchors} anchors");
+    let grouped = i18n::grouped(anchors as u64);
+    assert!(grouped.contains(','));
+    // The window's line ends with the count, grouped.
+    h.get_by_label_contains(&format!("Anchors: {grouped}"));
+    h.key_press(egui::Key::Enter);
+    settle(&mut h, |a| !a.image_trace.busy());
+    let status = h.state().status.to_string();
+    assert!(status.contains(&format!("{grouped} anchor points")), "{status}");
+}

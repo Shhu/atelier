@@ -1592,7 +1592,8 @@ impl AtelierApp {
         layers.dedup();
         let result = doc.transformed_bounds(&layers, &t);
         if result.is_some_and(|r| r.w > MAX_DIMENSION || r.h > MAX_DIMENSION) {
-            self.status_cannot(t!("select-element-too-large", max = MAX_DIMENSION));
+            let max = i18n::grouped(MAX_DIMENSION.into());
+            self.status_cannot(t!("select-element-too-large", max = max));
             self.reset_transform();
             return true;
         }

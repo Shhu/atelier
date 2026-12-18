@@ -227,7 +227,7 @@ fn notes(doc: &Document, layers: &[Layer], kept: usize, cmyk: bool, big: bool) -
         notes.push(t!(
             "psd14-psd-note-cropped",
             names = cropped.join(", "),
-            max = PSD_SIDE
+            max = crate::i18n::grouped(PSD_SIDE.into())
         ));
     }
     if kept < doc.channels.len() {

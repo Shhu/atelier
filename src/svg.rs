@@ -37,7 +37,7 @@ pub const DEFAULT_RESOLUTION: f64 = crate::pdf::POINTS;
 
 /// Largest file read, and largest SVG once a .svgz is inflated (the
 /// reading's budget bounds the memory: [`TREE_RATIO`] per byte).
-pub(crate) const MAX_BYTES: u64 = 1 << 30;
+pub(crate) const MAX_BYTES: u64 = 1_000_000_000;
 
 /// Most XML nodes, and most elements once `<use>` copies and markers are
 /// made.
@@ -51,7 +51,7 @@ const MAX_DEPTH: u32 = 1024;
 const MAX_IMAGE_PIXELS: u64 = 1 << 28;
 
 /// Most bytes of an image the file links to.
-const MAX_LINKED_BYTES: u64 = 256 << 20;
+const MAX_LINKED_BYTES: u64 = 256_000_000;
 
 /// Most SVGs within SVGs (as `<image>`).
 const MAX_NESTING: u32 = 4;

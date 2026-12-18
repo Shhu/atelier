@@ -9,7 +9,7 @@ use image::RgbaImage;
 use super::dialogs::{DialogSpec, block, floating_dialog, gap_between_blocks, help};
 use super::keys;
 use super::paint_tools::grow_dirty;
-use super::models_window::{self, AfterDownload};
+use super::models_window::AfterDownload;
 use super::*;
 use crate::ai::models::Model;
 use crate::compose;
@@ -1331,7 +1331,7 @@ impl AtelierApp {
                 } else {
                     t!(
                         "retouch-use-ai-download",
-                        size = models_window::size_text(Model::Inpaint.size())
+                        size = crate::i18n::size(Model::Inpaint.size())
                     )
                 };
                 ui_kit::checkbox(ui, &mut settings.ai, &ai);

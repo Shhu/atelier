@@ -206,7 +206,7 @@ impl AtelierApp {
                     "models-prompt-text",
                     feature = then.feature(),
                     name = model.name(),
-                    size = size_text(model.size())
+                    size = crate::i18n::size(model.size())
                 ));
                 gap_between_blocks(ui);
                 if model == Model::Inpaint {
@@ -265,7 +265,7 @@ impl AtelierApp {
                 ok: t!("dialog-close-tip"),
                 other: Some(t!("models-open-folder")),
                 cancel: false,
-                note: Some(t!("models-total", size = size_text(total))),
+                note: Some(t!("models-total", size = crate::i18n::size(total))),
                 ..DialogSpec::new("ai_models", t!("models-title"), center)
             },
             |ui| {
@@ -416,12 +416,12 @@ impl AtelierApp {
 
                 // Details, in columns.
                 let on_disk_text = if on_disk > 0 {
-                    size_text(on_disk)
+                    crate::i18n::size(on_disk)
                 } else {
                     "—".to_owned()
                 };
                 let details = [
-                    (t!("models-download-size"), size_text(model.size()), 0.22),
+                    (t!("models-download-size"), crate::i18n::size(model.size()), 0.22),
                     (t!("models-on-disk"), on_disk_text, 0.22),
                     (t!("models-runs-on"), device_text(model), 0.34),
                     (t!("models-license"), model.license().to_owned(), 0.22),
@@ -460,7 +460,7 @@ impl AtelierApp {
                 ui.label(t!(
                     "models-delete-text",
                     name = model.name(),
-                    size = size_text(model.size_on_disk())
+                    size = crate::i18n::size(model.size_on_disk())
                 ));
                 gap_between_blocks(ui);
                 help(ui, &t!("models-delete-hint", feature = model.purpose()));
@@ -484,24 +484,6 @@ impl AtelierApp {
         {
             w.confirm_delete = None;
         }
-    }
-}
-
-/// Size in MB (GB from 1000 MB), decimal units like the download sizes.
-pub(super) fn size_text(bytes: u64) -> String {
-    let mb = bytes as f64 / 1e6;
-    let (value, decimals) = if mb >= 1000.0 {
-        (mb / 1000.0, 1)
-    } else if mb >= 10.0 || bytes == 0 {
-        (mb, 0)
-    } else {
-        (mb, 1)
-    };
-    let number = crate::i18n::decimal(value, decimals);
-    if mb >= 1000.0 {
-        t!("models-size-gb", size = number)
-    } else {
-        t!("models-size-mb", size = number)
     }
 }
 

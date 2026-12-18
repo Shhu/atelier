@@ -264,10 +264,12 @@ fn a_layer_cut_to_its_content_shows_the_same() {
 #[test]
 fn the_history_budget_follows_the_memory() {
     let gib = 1u64 << 30;
-    assert_eq!(history_budgets(2 * gib), (512 << 20, 1 << 30));
-    assert_eq!(history_budgets(16 * gib), (4 << 30, 6 << 30));
+    assert_eq!(history_budgets(2 * gib), (500_000_000, 1_000_000_000));
+    // Round in decimal units: "4.2 GB" and "6.4 GB", as shown.
+    assert_eq!(history_budgets(16 * gib), (4_200_000_000, 6_400_000_000));
     let (one, all) = history_budgets(file_io::ram());
-    assert!(one >= 512 << 20 && all >= one);
+    assert!(one >= 500_000_000 && all >= one);
+    assert_eq!(one % 100_000_000, 0);
 }
 
 /// A change of every pixel of the active layer, as a filter makes it.

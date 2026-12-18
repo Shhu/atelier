@@ -2402,7 +2402,7 @@ ui3-menu-open-recent = Ouvrir les fichiers récents
 ui3-menu-clear-recent = Effacer la liste des fichiers récents
 
 ## Window menu: workspace
-ui3-menu-hide-panels = Masquer les panneaux
+ui3-menu-hide-panels = Masquer les outils et les panneaux
 ui3-menu-reset-workspace = Réinitialiser l'espace de travail
 
 ## Help menu
@@ -3165,13 +3165,11 @@ panels8-short-y-ink = J :
 panels8-short-k = N :
 
 ## Info panel
-panels8-menu-info = Informations
 panels8-info-title = Informations
 panels8-info-document = Doc. :
 panels8-info-size = { $width } × { $height } px
 
 ## Histogram panel
-panels8-menu-histogram = Histogramme
 panels8-histogram-title = Histogramme
 panels8-histogram-channel = Couche
 panels8-histogram-source = Source
@@ -3193,7 +3191,6 @@ panels8-histogram-percentile = Centile :
 panels8-histogram-computing = Mise à jour…
 
 ## Navigator panel
-panels8-menu-navigator = Navigation
 panels8-navigator-title = Navigation
 panels8-navigator-zoom = Zoom
 
@@ -3945,9 +3942,11 @@ fix18-native-psd-note-deep-groups = les groupes imbriqués sur plus de { $max }�
 
 ## Work done aside (a command, an export, a file read) that failed
 ## unexpectedly: its name, nothing changed.
-fix18-jobs-failed = { $name } a échoué de façon inattendue : rien n'a été modifié.
+fix18-jobs-failed = { $name } : échec inattendu, rien n'a été modifié.
+# The same for a file being opened, placed or exported: its name.
+jobs-status-file-failed = « { $name } » : échec inattendu, rien n'a été modifié.
 ## A command applied aside whose document changed meanwhile: its name.
-fix18-jobs-document-changed = { $name } : le document a changé entre-temps, rien n'a été fait.
+fix18-jobs-document-changed = { $name } : le document a changé entre-temps, rien n'a été modifié.
 
 ## Vector operations: a result refused as too complex (its outlines would take too many points).
 vop-status-too-complex = { $what } : le résultat serait trop complexe à calculer.
@@ -3981,11 +3980,14 @@ file-status-place-cancelled = « { $name } » n'a pas été placé.
 
 ## Layer menu: the submenu of the new layers, groups and artboards
 menu-layer-new-submenu = Nouveau
+menu-layer-new-layer = Calque
+menu-layer-new-group = Groupe
+menu-layer-new-artboard = Plan de travail…
 
 ## Panel docking: tabs that don't fit, and hiding the panels
 # A tab strip's button (and its tooltip) listing the tabs too narrow to show.
 dock-more-tabs = Autres panneaux
 # Window menu (Shift+Tab): hides the panels, docked and floating, but not the tool bar and options bar.
-dock-menu-hide-side = Masquer les panneaux sauf les outils
+dock-menu-hide-side = Masquer les panneaux
 
 recovery-status-cancelled = Récupération annulée : les documents seront proposés de nouveau au prochain démarrage.

@@ -1431,7 +1431,7 @@ mod interop_tests {
     #[test]
     fn layers_past_a_psd_side_are_cropped_and_a_psb_keeps_them() {
         let doc = wide(70_000);
-        let cropped = t!("psd14-psd-note-cropped", names = "Wide", max = 30_000);
+        let cropped = t!("psd14-psd-note-cropped", names = "Wide", max = "30,000");
         assert_eq!(losses(&doc, false), std::slice::from_ref(&cropped));
         let (data, notes) = write::document(&doc, None, false).unwrap();
         assert_eq!(notes, [cropped]);
