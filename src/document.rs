@@ -54,7 +54,7 @@ pub use measures::{ColorSampler, MAX_SAMPLERS, Measure, inner_size};
 pub use file_io::MemoryUse;
 pub(crate) use file_io::Budget;
 #[cfg(test)]
-pub use file_io::set_test_free_memory;
+pub use file_io::{set_test_free_memory, test_free_memory};
 pub use file_io::{
     ExportFormat, FileError, FileMetadata, MAX_DIMENSION, Opened, PsdLayout, PsdResource, check_size,
     file_size, file_thumbnail,
@@ -67,6 +67,7 @@ pub(crate) use masks::TEST_BIG_FEATHERS;
 pub use native::is_native;
 pub use pdf_open::PdfImport;
 pub use svg_open::SvgImport;
+pub(crate) use native::remote;
 pub use native::{adjustment_from_json, adjustment_to_json};
 pub use psd::is_psd;
 pub use shared_composite::{forget_shared_composite, note_painted};

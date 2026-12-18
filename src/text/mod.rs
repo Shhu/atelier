@@ -8,7 +8,7 @@ mod raster;
 
 use std::ops::Range;
 
-pub use layout::{Face, Layout, Rendered, TextEngine};
+pub use layout::{Face, INTER, Layout, Rendered, TextEngine, inter_source, system_fonts};
 
 use crate::i18n::t;
 

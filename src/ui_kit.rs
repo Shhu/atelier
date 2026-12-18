@@ -215,7 +215,7 @@ fn fonts() -> FontDefinitions {
             ..Default::default()
         })
     };
-    let inter: &'static [u8] = include_bytes!("../assets/fonts/Inter-Variable.ttf");
+    let inter: &'static [u8] = crate::text::INTER;
     let faces = [
         ("inter", weight(inter, 400.0)),
         (MEDIUM, weight(inter, 500.0)),

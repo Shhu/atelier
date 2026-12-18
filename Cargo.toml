@@ -60,6 +60,9 @@ hayro = "0.10.0"
 resvg = { version = "0.51.0", default-features = false, features = ["text", "raster-images"] }
 usvg = { version = "0.51.0", default-features = false, features = ["text"] }
 skrifa = "0.50"
+# The style sheets of SVG files, looked at before they are parsed (for the
+# references their rules add; already built for usvg).
+simplecss = "0.2"
 # Vector geometry: boolean operations, offsets and strokes of polygons
 # (Offset Path, Outline Stroke). Pure Rust, small (four crates of its own).
 i_overlay = "9.3"

@@ -173,7 +173,8 @@ fn large_renderings_join_their_tiles() {
     let image = source
         .render((5000, 100), Look::default(), None, None)
         .unwrap();
-    for x in [0, TILE - 1, TILE, 2 * TILE + 7, 4999] {
+    let tile = TILES[0];
+    for x in [0, tile - 1, tile, 2 * tile + 7, 4999] {
         assert_eq!(image.get_pixel(x, 75).0, [0, 0, 255, 255], "at {x}");
         assert_eq!(image.get_pixel(x, 25)[3], 0, "at {x}");
     }

@@ -61,6 +61,9 @@ pub enum FileError {
     NotPdfCompatible,
     /// A PDF that needs a password to be read.
     PdfProtected,
+    /// A vector file asking for far more work than any drawing needs
+    /// (references nested too deeply, too many operations): crafted.
+    TooComplex,
 }
 
 impl From<std::io::Error> for FileError {
@@ -121,6 +124,7 @@ impl std::fmt::Display for FileError {
             FileError::NestedTooDeep(max) => t!("readers14-error-nested", max = *max),
             FileError::NotPdfCompatible => t!("pdf-error-not-pdf-compatible"),
             FileError::PdfProtected => t!("pdf-error-protected"),
+            FileError::TooComplex => t!("fix16-sec-error-too-complex"),
         };
         f.write_str(&text)
     }
@@ -270,6 +274,12 @@ thread_local! {
 #[cfg(test)]
 pub fn set_test_free_memory(free: Option<u64>) {
     TEST_FREE_MEMORY.set(free);
+}
+
+/// Tests: what [`set_test_free_memory`] said on this thread.
+#[cfg(test)]
+pub fn test_free_memory() -> Option<u64> {
+    TEST_FREE_MEMORY.get()
 }
 
 #[cfg(target_os = "linux")]

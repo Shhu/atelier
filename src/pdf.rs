@@ -1,14 +1,17 @@
 //! PDF files, and Illustrator files saved PDF-compatible (.ai: a PDF with
 //! Illustrator's own data beside the page, which is what is read): their
 //! pages and boxes, and a page rendered from its vectors at any size or
-//! through any affine map (rendered by `hayro`, in tiles, in parallel).
-//! A crafted file never takes the application down: every call into the
-//! renderer is guarded, tiles are bounded, and nested content is limited
-//! by the renderer itself.
+//! through any affine map (rendered by `hayro`, in tiles: see
+//! [`crate::vector_import`]). A crafted file never takes the application
+//! down: what its streams decode to is taken from the memory budget
+//! before they are (see [`streams`]), a page is interpreted once without
+//! drawing to bound its operations and size its tiles to the memory (see
+//! [`census`]), every call into the renderer is guarded on a thread with
+//! a large stack, and nested content is limited by the renderer itself.
 
 use std::path::Path;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32};
 
 use hayro::hayro_interpret::InterpreterSettings;
 use hayro::hayro_syntax::object::Rect;
@@ -22,7 +25,11 @@ use hayro::{RenderCache, RenderSettings};
 use image::RgbaImage;
 use serde::{Deserialize, Serialize};
 
-use crate::document::FileError;
+use crate::document::{Budget, FileError};
+use crate::vector_import::{self, Halt, Tiling, guarded};
+
+mod census;
+mod streams;
 
 /// What Open and Place take as PDF.
 pub const EXTENSIONS: &[&str] = &["pdf", "ai"];
@@ -34,8 +41,10 @@ pub const POINTS: f64 = 72.0;
 /// beside the document's own), in pixels per inch.
 pub const DEFAULT_RESOLUTION: f64 = 300.0;
 
-/// Side of the tiles rendered (the renderer's sizes are 16-bit).
-const TILE: u32 = 2048;
+/// Side of the tiles rendered (the renderer's sizes are 16-bit), and of
+/// the smaller ones when they would take too much memory (multiples of
+/// [`census::CELL`]).
+const TILES: [u32; 4] = [2048, 1024, 512, 256];
 
 /// Longest side of the rendering the bounding box is found on.
 const BOUNDS_SIDE: f64 = 2048.0;
@@ -115,18 +124,21 @@ impl PdfFile {
     /// PDF-compatible), its bytes taken from `budget`. An Illustrator file
     /// without its PDF, a PDF that needs a password, or one that can't be
     /// read are refused, each saying why.
-    pub(crate) fn read(
-        path: &Path,
-        budget: &mut crate::document::Budget,
-    ) -> Result<Self, FileError> {
+    pub(crate) fn read(path: &Path, budget: &mut Budget) -> Result<Self, FileError> {
         let size = std::fs::metadata(path)?.len();
         budget.take_bytes(size)?;
         let data = std::fs::read(path)?;
-        Self::from_bytes(Arc::new(data), is_illustrator(path))
+        Self::within(Arc::new(data), is_illustrator(path), budget)
     }
 
-    /// [`Self::read`] for bytes in memory (`illustrator`: named .ai).
+    /// [`Self::read`] for bytes in memory (`illustrator`: named .ai),
+    /// within a share of the free memory.
     pub fn from_bytes(data: Arc<Vec<u8>>, illustrator: bool) -> Result<Self, FileError> {
+        Self::within(data, illustrator, &mut Budget::new())
+    }
+
+    /// What its streams decode to taken from `budget`.
+    fn within(data: Arc<Vec<u8>>, illustrator: bool, budget: &mut Budget) -> Result<Self, FileError> {
         let head = &data[..data.len().min(1024)];
         if !head.windows(5).any(|w| w == b"%PDF-") {
             return Err(match illustrator {
@@ -144,6 +156,8 @@ impl PdfFile {
             if pages.is_empty() {
                 return Err(FileError::Empty);
             }
+            let decoded = streams::decoded_size(pdf.objects()).ok_or(FileError::TooComplex)?;
+            budget.take_bytes(decoded)?;
             Ok(Self {
                 data: Arc::clone(&data),
                 pages,
@@ -172,11 +186,6 @@ impl PdfFile {
             rotation: info.rotation,
         })
     }
-}
-
-/// Runs `f`, a panic of the renderer on a crafted file giving `None`.
-fn guarded<T>(f: impl FnOnce() -> T) -> Option<T> {
-    std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).ok()
 }
 
 fn area(r: Rect) -> Option<Area> {
@@ -333,14 +342,25 @@ impl Source {
     /// or `cancel` was set.
     pub fn render(
         &self,
-        (w, h): (u32, u32),
+        size: (u32, u32),
         look: Look,
         cancel: Option<&AtomicBool>,
         progress: Option<&AtomicU32>,
     ) -> Option<RgbaImage> {
+        self.render_checked(size, look, cancel, progress).ok()
+    }
+
+    /// [`Self::render`], saying why it gave nothing.
+    pub fn render_checked(
+        &self,
+        (w, h): (u32, u32),
+        look: Look,
+        cancel: Option<&AtomicBool>,
+        progress: Option<&AtomicU32>,
+    ) -> Result<RgbaImage, Halt> {
         let (sw, sh) = self.size();
         let to = [w as f64 / sw, 0.0, 0.0, h as f64 / sh, 0.0, 0.0];
-        self.render_mapped(to, (w, h), look, cancel, progress)
+        self.render_mapped_checked(to, (w, h), look, cancel, progress)
     }
 
     /// The area through `to` (an affine map, `[a, b, c, d, e, f]`: x' =
@@ -349,56 +369,61 @@ impl Source {
     pub fn render_mapped(
         &self,
         to: [f64; 6],
-        (w, h): (u32, u32),
+        size: (u32, u32),
         look: Look,
         cancel: Option<&AtomicBool>,
         progress: Option<&AtomicU32>,
     ) -> Option<RgbaImage> {
-        if w == 0 || h == 0 || !to.iter().all(|v| v.is_finite()) {
-            return None;
-        }
-        let map = Affine::new(to) * self.shown();
-        let tiles: Vec<(u32, u32, u32, u32)> = (0..h.div_ceil(TILE))
-            .flat_map(|j| {
-                (0..w.div_ceil(TILE)).map(move |i| {
-                    let (x, y) = (i * TILE, j * TILE);
-                    (x, y, TILE.min(w - x), TILE.min(h - y))
-                })
-            })
-            .collect();
-        let total = tiles.len() as u32;
-        let done = AtomicU32::new(0);
-        let stopped = || cancel.is_some_and(|c| c.load(Ordering::Relaxed));
-        let rendered: Option<Vec<(u32, u32, RgbaImage)>> = {
-            use rayon::prelude::*;
-            tiles
-                .par_iter()
-                .map(|&(x, y, tw, th)| {
-                    if stopped() {
-                        return None;
-                    }
-                    let shift = Affine::translate((-(x as f64), -(y as f64)));
-                    let tile = self.render_tile(shift * map, tw, th, look)?;
-                    let n = done.fetch_add(1, Ordering::Relaxed) + 1;
-                    if let Some(p) = progress {
-                        p.store(n * 1000 / total.max(1), Ordering::Relaxed);
-                    }
-                    Some((x, y, tile))
-                })
-                .collect()
-        };
-        let rendered = rendered.filter(|_| !stopped())?;
-        if let [(_, _, _)] = rendered[..] {
-            return rendered.into_iter().next().map(|(.., t)| t);
-        }
-        let mut out = RgbaImage::new(w, h);
-        for (x, y, tile) in rendered {
-            image::imageops::replace(&mut out, &tile, i64::from(x), i64::from(y));
-        }
-        Some(out)
+        (self.render_mapped_checked(to, size, look, cancel, progress)).ok()
     }
 
-    /// One tile (at most [`TILE`] wide and high), `map` taking PDF user
+    fn render_mapped_checked(
+        &self,
+        to: [f64; 6],
+        (w, h): (u32, u32),
+        look: Look,
+        cancel: Option<&AtomicBool>,
+        progress: Option<&AtomicU32>,
+    ) -> Result<RgbaImage, Halt> {
+        if w == 0 || h == 0 || !to.iter().all(|v| v.is_finite()) {
+            return Err(Halt::Failed);
+        }
+        let map = Affine::new(to) * self.shown();
+        let room = vector_import::room();
+        let tiling = vector_import::big_stack(|| self.tiling(map, (w, h), room, cancel))
+            .unwrap_or(Err(Halt::Failed))?;
+        vector_import::render_tiles((w, h), tiling, cancel, progress, |x, y, tw, th| {
+            let shift = Affine::translate((-(x as f64), -(y as f64)));
+            self.render_tile(shift * map, tw, th, look)
+        })
+    }
+
+    /// How a rendering through `map` over `w` × `h` pixels is cut: the
+    /// largest tiles whose shapes' cost fits in `room` bytes (see
+    /// [`census`]), refused past [`census::MAX_WORK`].
+    fn tiling(
+        &self,
+        map: Affine,
+        (w, h): (u32, u32),
+        room: u64,
+        cancel: Option<&AtomicBool>,
+    ) -> Result<Tiling, Halt> {
+        let pdf = Pdf::new(Arc::clone(&self.data)).map_err(|_| Halt::Failed)?;
+        let page = pdf.pages().get(self.page).ok_or(Halt::Failed)?;
+        let census = census::Census::of(page, map, (w, h), cancel)?;
+        let sizes = TILES.map(|s| (s, s));
+        let tiling = Tiling::fitting(&sizes, room, |s, _| {
+            // The pixmap, the image made of it, the renderer's own.
+            census.tile_cost(s) + u64::from(s) * u64::from(s) * 12
+        })?;
+        let tiles = u64::from(w.div_ceil(tiling.w)) * u64::from(h.div_ceil(tiling.h));
+        if census.calls.saturating_mul(tiles) > census::MAX_WORK {
+            return Err(Halt::TooComplex);
+        }
+        Ok(tiling)
+    }
+
+    /// One tile (at most 2048 wide and high), `map` taking PDF user
     /// space to its pixels.
     fn render_tile(&self, map: Affine, w: u32, h: u32, look: Look) -> Option<RgbaImage> {
         let (w16, h16) = (u16::try_from(w).ok()?, u16::try_from(h).ok()?);
@@ -476,5 +501,7 @@ fn bounding_box(data: &Arc<Vec<u8>>, page: usize, info: &PageInfo) -> Option<Are
     intersect(b, info.crop)
 }
 
+#[cfg(test)]
+mod hostile;
 #[cfg(test)]
 pub mod tests;
