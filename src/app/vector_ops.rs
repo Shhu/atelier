@@ -1255,17 +1255,18 @@ impl AtelierApp {
             self.vop.dialog = None;
             return;
         }
-        // The settings stay for the next time.
-        match d {
-            Dialog::Offset(s) => self.vop.offset = s,
-            Dialog::Each(e, _) => self.vop.each = e,
-            Dialog::Repeat(r) => {
-                let kind = self.vop.repeat.kind;
-                self.vop.repeat = RepeatSettings { kind, ..r };
-            }
-            Dialog::Blend(b) => self.vop.blend = b,
-        }
         if out.ok || out.other {
+            // The settings stay for the next time (not those given up on
+            // Cancel).
+            match d {
+                Dialog::Offset(s) => self.vop.offset = s,
+                Dialog::Each(e, _) => self.vop.each = e,
+                Dialog::Repeat(r) => {
+                    let kind = self.vop.repeat.kind;
+                    self.vop.repeat = RepeatSettings { kind, ..r };
+                }
+                Dialog::Blend(b) => self.vop.blend = b,
+            }
             self.vop.dialog = None;
             if options {
                 return;

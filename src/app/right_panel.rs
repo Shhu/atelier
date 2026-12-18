@@ -1067,10 +1067,32 @@ impl AtelierApp {
                                 pos2(text.left() - 4.0, rect.top() + 1.0),
                                 pos2(text.right().max(text.left() + 40.0), rect.bottom() - 1.0),
                             );
+                            // Tab: kept, and the name of the layer below
+                            // edited next (Shift+Tab: above), like Photoshop.
+                            let tab = ui
+                                .memory(|m| m.has_focus(Id::new("layer_rename")))
+                                .then(|| {
+                                    ui.input(|i| {
+                                        i.events.iter().find_map(|e| match e {
+                                            egui::Event::Key { key: Key::Tab, pressed: true, modifiers, .. } => {
+                                                Some(modifiers.shift)
+                                            }
+                                            _ => None,
+                                        })
+                                    })
+                                })
+                                .flatten();
                             match rename_field(ui, field, edit) {
                                 Some(true) => renamed = Some((layer.id, edit.text.clone())),
                                 Some(false) => renamed = Some((layer.id, layer.name.clone())),
                                 None => {}
+                            }
+                            if let Some(back) = tab {
+                                renamed = Some((layer.id, edit.text.clone()));
+                                let next = if back { k.checked_sub(1) } else { Some(k + 1) };
+                                if let Some(&n) = next.and_then(|n| shown.get(n)) {
+                                    rename = Some((doc.layers[n].id, doc.layers[n].name.clone()));
+                                }
                             }
                         } else {
                             text_painter.galley(pos2(text.left(), name_y), name_galley, name_color);
@@ -1357,7 +1379,21 @@ impl AtelierApp {
     }
 
     /// The layer `id` named `name` (its name edited in its row): one step.
+    /// A layer's name being typed in its row is kept now, its field left
+    /// (a file command, or the window's close, deals with the document as
+    /// it is shown).
+    pub(super) fn commit_layer_rename(&mut self, ctx: &egui::Context) {
+        if let Some(edit) = self.layer_rename.take() {
+            ctx.memory_mut(|m| m.surrender_focus(Id::new("layer_rename")));
+            self.rename_layer(edit.id, edit.text);
+        }
+    }
+
     pub(super) fn rename_layer(&mut self, id: u64, name: String) {
+        // An emptied name keeps the old one.
+        if name.trim().is_empty() {
+            return;
+        }
         let same = |app: &Self| {
             app.doc.as_ref().is_none_or(|d| {
                 d.layers.iter().find(|l| l.id == id).is_none_or(|l| l.name == name)

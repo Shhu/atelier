@@ -162,19 +162,19 @@ impl AtelierApp {
                     Separator,
                     Item(
                         t!("menu-edit-cut"),
-                        has_doc,
+                        has_doc && !self.transform_pending(),
                         Some(&SHORTCUT_CUT),
                         Action::Cut,
                     ),
                     Item(
                         t!("menu-edit-copy"),
-                        has_doc,
+                        has_doc && !self.transform_pending(),
                         Some(&SHORTCUT_COPY),
                         Action::Copy,
                     ),
                     Item(
                         t!("files3-menu-copy-merged"),
-                        has_doc,
+                        has_doc && !self.transform_pending(),
                         Some(&SHORTCUT_COPY_MERGED),
                         Action::CopyMerged,
                     ),

@@ -1531,6 +1531,11 @@ impl Action {
         )
     }
 
+    /// Actions greyed while Free Transform is under way.
+    fn greyed_in_transform(self) -> bool {
+        matches!(self, Action::Cut | Action::Copy | Action::CopyMerged)
+    }
+
     /// Actions that first apply what is being prepared (transform frame,
     /// canvas…). The others leave it in place or handle it themselves.
     fn commits_pending(self) -> bool {
@@ -2600,6 +2605,11 @@ impl AtelierApp {
         // A selection still being computed applies first: the command
         // works with it, as if it had been computed at once.
         self.wait_select_job();
+        // Free Transform under way: Cut and Copy are greyed, like
+        // Photoshop's (the frame is applied or given up first).
+        if action.greyed_in_transform() && self.transform_pending() {
+            return;
+        }
         // A crop box drawn: whatever would apply it (or leave it, or export
         // without it) asks what becomes of it first, then goes on.
         if (action.commits_pending()
@@ -3308,6 +3318,9 @@ impl AtelierApp {
         // focus before this runs.
         if self.typing || ctx.egui_wants_keyboard_input() {
             if let Some(action) = ctx.input_mut(|i| take_shortcut(i, FILE_SHORTCUTS)) {
+                // A layer's name being typed is part of the document saved
+                // (or closed): it is kept first.
+                self.commit_layer_rename(ctx);
                 self.run(action);
             }
             return;
@@ -3616,12 +3629,9 @@ impl AtelierApp {
         let focused = ctx.memory(|m| m.focused());
         let keyboard = ui_kit::keyboard_focus(ctx);
         self.focus_at_end = focused;
-        // A number field given the keyboard as its dialog opened, or
-        // clicked: its text field shows next frame.
-        let claimed = focused.is_some() && ui_kit::claimed_first_field(ctx) == focused;
+        // A number field clicked: its text field shows next frame.
         if let Some(id) = focused
             && !text
-            && !claimed
             && keyboard != Some(id)
             && !ctx.input(|i| i.pointer.any_click())
         {
@@ -4647,6 +4657,9 @@ impl AtelierApp {
         // close goes on as Quit does; cancelled, the window stays.
         // A workspace holding work found nowhere else refuses it; work
         // under way that hasn't landed yet is waited for.
+        if ctx.input(|i| i.viewport().close_requested()) {
+            self.commit_layer_rename(&ctx);
+        }
         if ctx.input(|i| i.viewport().close_requested())
             && (self.close_refused() || self.close_waits())
         {
@@ -5191,3 +5204,6 @@ mod tests {
 
 #[cfg(test)]
 mod clip18_tests;
+
+#[cfg(test)]
+mod ui20_tests;

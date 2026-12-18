@@ -254,9 +254,12 @@ impl AtelierApp {
         self.status.set(t!("safety14-status-recovered", count = left.len()));
     }
 
-    /// Work that lands in a document, or writes files, still under way.
+    /// Work that lands in a document, or writes files, still under way
+    /// (a document being saved among them: the window's close waits for
+    /// it rather than asking about changes that are being saved).
     pub(super) fn work_under_way(&self) -> bool {
-        self.liquify.applying()
+        self.saving.is_some()
+            || self.liquify.applying()
             || self.camera_raw.working()
             || self.pdf_import.working()
             || self.svg_import.working()

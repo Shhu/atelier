@@ -200,8 +200,9 @@ impl AtelierApp {
     }
 
     /// Entries only the palette lists: Layer Mask, which adds one (the
-    /// Layers panel's button), and the other half of Hide / Show Layers, greyed, so that
-    /// "show layers" doesn't land on Hide Layers.
+    /// Layers panel's button), the other half of Hide / Show Layers, greyed, so that
+    /// "show layers" doesn't land on Hide Layers, and Stamp Visible (a
+    /// shortcut only).
     fn palette_only(&self) -> Vec<Entry> {
         let Some(doc) = &self.doc else {
             return Vec::new();
@@ -233,6 +234,11 @@ impl AtelierApp {
                 Action::AddMask(mask),
             ),
             entry(other, false, Action::ToggleVisibility),
+            // Out of the Layer menu, its shortcut still listed.
+            Entry {
+                shortcut: Some(keys::shortcut(&self.ctx, &super::SHORTCUT_STAMP_VISIBLE)),
+                ..entry(t!("input6-menu-stamp-visible"), true, Action::StampVisible)
+            },
         ]
     }
 
@@ -1526,6 +1532,14 @@ mod tests {
         h.state_mut().palette.open = false;
         h.run_steps(1);
         row
+    }
+
+    /// Stamp Visible, a shortcut out of the Layer menu, is still found.
+    #[test]
+    fn stamp_visible_is_found_out_of_the_menus() {
+        let mut h = app(true, Lang::En);
+        let row = highlighted(&mut h, "stamp vis");
+        assert!(row.2 && matches!(row.1, Action::StampVisible), "{row:?}");
     }
 
     /// The row Enter runs after typing: an available one matching as well

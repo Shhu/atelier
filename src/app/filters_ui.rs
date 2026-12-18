@@ -1526,8 +1526,9 @@ fn preview_square(ui: &mut egui::Ui, dialog: &mut FilterDialog, side: f32) {
     }
     response.on_hover_text(t!("filter-preview-tip"));
 
-    // Zoom: −, percentage, +.
-    ui.horizontal(|ui| {
+    // Zoom: −, percentage, +. Tab reaches them after the settings and the
+    // footer (a column of their own).
+    ui_kit::tab_last(ui, |ui| ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 4.0;
         let label = i18n::percent(i18n::short_decimal(f64::from(dialog.zoom) * 100.0));
         let width = ui.available_width();
@@ -1547,7 +1548,7 @@ fn preview_square(ui: &mut egui::Ui, dialog: &mut FilterDialog, side: f32) {
         if ui_kit::icon_button(ui, icon::PLUS, &t!("menu-view-zoom-in"), i < last).clicked() {
             dialog.zoom = SQUARE_ZOOMS[i + 1];
         }
-    });
+    }));
 }
 
 /// The settings of a filter, in Photoshop's units. `size`: the layer's, for

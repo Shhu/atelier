@@ -803,6 +803,13 @@ impl AtelierApp {
             return;
         }
         self.confirm = None;
+        // A save already under way (Save, then the window closed): the
+        // close goes on once it is written, rather than writing the file a
+        // second time alongside or quitting while it is written.
+        if let Some(saving) = &mut self.saving {
+            saving.then = Some(pending);
+            return;
+        }
         if out.ok {
             self.save();
             // A linked file asking first: the close waits for its answer.
@@ -1304,6 +1311,34 @@ pub(super) struct DialogOutcome {
     pub moved: bool,
     /// Where it was shown.
     pub rect: Option<Rect>,
+    /// The first frame it shows (it was not shown at the last one).
+    pub opened: bool,
+}
+
+/// Settings a dialog changes as they are typed in, and keeps for its next
+/// opening: as they were when it opened, put back on Cancel (or Esc, or its
+/// close button), so that what was typed then is forgotten. `key` names
+/// the dialog.
+pub(super) fn restore_on_cancel<T: Clone + Send + Sync + 'static>(
+    ctx: &egui::Context,
+    key: &str,
+    settings: &mut T,
+    out: &DialogOutcome,
+) {
+    let id = egui::Id::new("settings-when-opened").with(key);
+    ctx.data_mut(|d| {
+        if out.opened {
+            d.insert_temp(id, settings.clone());
+        }
+        if out.cancel
+            && let Some(before) = d.get_temp::<T>(id)
+        {
+            *settings = before;
+        }
+        if out.ok || out.cancel {
+            d.remove::<T>(id);
+        }
+    });
 }
 
 /// Floating dialog: header (title, reset, close; drag it to move the
@@ -1689,6 +1724,7 @@ pub(super) fn floating_dialog(
         header_drag || (from_header && ctx.dragged_id().is_some_and(|d| background.contains(&d)));
     out.rect = Some(rect);
     out.moved = dragged;
+    out.opened = opening;
     if dragged {
         let delta = ctx.input(|i| i.pointer.delta());
         ctx.data_mut(|d| d.insert_temp(offset_id, offset + delta));

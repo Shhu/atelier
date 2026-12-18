@@ -68,9 +68,15 @@ impl NewDocument {
 }
 
 impl AtelierApp {
-    /// File › New: the window, with the last settings.
+    /// File › New: the window, with the last settings, at the size of
+    /// what was copied last if anything was (Photoshop's Clipboard
+    /// preset).
     pub(super) fn new_document(&mut self) {
-        self.new_doc.open = Some(self.new_doc.last);
+        let mut s = self.new_doc.last;
+        if let Some(size) = self.copied_size() {
+            s.size = size;
+        }
+        self.new_doc.open = Some(s);
     }
 
     pub(super) fn new_document_window(&mut self, ctx: &egui::Context) {

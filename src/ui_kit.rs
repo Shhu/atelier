@@ -767,6 +767,10 @@ struct TabStops {
     dialogs: Vec<egui::LayerId>,
     /// The last frame's stops, for keys read before the widgets are drawn.
     last: Vec<(egui::LayerId, egui::Id, StopKind)>,
+    /// Stops that come after the others of their window (see [`tab_last`]).
+    late: Vec<egui::Id>,
+    /// Being drawn in [`tab_last`].
+    in_late: bool,
 }
 
 fn tab_stops_id() -> egui::Id {
@@ -781,6 +785,7 @@ fn with_stops<R>(ctx: &egui::Context, f: impl FnOnce(&mut TabStops) -> R) -> R {
             list.pass = pass;
             list.last = std::mem::take(&mut list.stops);
             list.dialogs.clear();
+            list.late.clear();
         }
         f(list)
     })
@@ -791,7 +796,22 @@ fn add_stop(ui: &Ui, id: egui::Id, kind: StopKind) {
         return;
     }
     let layer = ui.layer_id();
-    with_stops(ui.ctx(), |s| s.stops.push((layer, id, kind)));
+    with_stops(ui.ctx(), |s| {
+        s.stops.push((layer, id, kind));
+        if s.in_late {
+            s.late.push(id);
+        }
+    });
+}
+
+/// The stops `add` draws come after the others of their window, whatever
+/// their place (a dialog's preview pane: its zoom buttons after the
+/// settings and the footer, as one column after the other).
+pub fn tab_last<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
+    let was = with_stops(ui.ctx(), |s| std::mem::replace(&mut s.in_late, true));
+    let r = add(ui);
+    with_stops(ui.ctx(), |s| s.in_late = was);
+    r
 }
 
 /// A text field (`target`; `typed_as` while typed in) that Tab and
@@ -937,7 +957,8 @@ pub fn next_tab_stop(
     layer: Option<egui::LayerId>,
     back: bool,
 ) -> Option<(egui::Id, StopKind)> {
-    let (stops, dialogs) = with_stops(ctx, |s| (s.stops.clone(), s.dialogs.clone()));
+    let (stops, dialogs, late) =
+        with_stops(ctx, |s| (s.stops.clone(), s.dialogs.clone(), s.late.clone()));
     let is_from = |(_, t, kind): &(egui::LayerId, egui::Id, StopKind)| {
         Some(*t) == from || matches!(kind, StopKind::Field(typed) if Some(*typed) == from)
     };
@@ -956,6 +977,8 @@ pub fn next_tab_stop(
     });
     mine.dedup_by_key(|s| s.1);
     reading_order(&mut mine);
+    // Stable: each part keeps its reading order.
+    mine.sort_by_key(|s| late.contains(&s.1));
     let n = mine.len();
     if n == 0 {
         return None;
@@ -1177,30 +1200,14 @@ fn combo_keys<R>(
 
 /// The first field drawn in an opening dialog takes the keyboard at once,
 /// rather than the focus walking to it one widget a frame (keys typed
-/// meanwhile would be lost).
+/// meanwhile would be lost). It gets it at the start of the next frame, as
+/// Tab gives it: the field then sees it gained the keyboard and selects its
+/// text, so that typing replaces the value.
 pub fn claim_first_field(ui: &Ui, id: egui::Id) {
-    if ui.is_enabled()
-        && ui.ctx().data_mut(|d| {
-            let wanted = d.remove_temp::<bool>(first_field_id()).is_some();
-            if wanted {
-                d.insert_temp(first_field_id().with("claimed"), id);
-            }
-            wanted
-        })
-    {
-        ui.memory_mut(|m| m.request_focus(id));
+    if ui.is_enabled() && ui.ctx().data_mut(|d| d.remove_temp::<bool>(first_field_id()).is_some()) {
+        tab_to(ui.ctx(), id);
+        ui.ctx().request_repaint();
     }
-}
-
-/// The field that took the keyboard this frame as its dialog opened (a
-/// number field shows its text field a frame later).
-pub fn claimed_first_field(ctx: &egui::Context) -> Option<egui::Id> {
-    ctx.data_mut(|d| {
-        let key = first_field_id().with("claimed");
-        let id = d.get_temp::<egui::Id>(key);
-        d.remove::<egui::Id>(key);
-        id
-    })
 }
 
 /// Room after the last digit of a right-aligned value being typed in, so
@@ -1414,6 +1421,7 @@ pub fn text_field(
         .desired_width(edit_rect.width())
         .font(FontId::proportional(TEXT_SIZE))
         .show(&mut child);
+    select_when_reached(&child, &output, text);
     tab_stop(&child, id, id);
     // The painted label names the field for screen readers.
     ui.ctx()
@@ -1430,6 +1438,23 @@ pub fn text_field(
         color::LABEL,
     );
     output
+}
+
+/// A text field given the keyboard with Tab (or as its dialog opened)
+/// selects its whole text, so that typing replaces it, as number fields
+/// do. A click puts the caret where it lands.
+pub fn select_when_reached(ui: &Ui, output: &egui::text_edit::TextEditOutput, text: &str) {
+    let id = output.response.id;
+    if output.response.gained_focus() && keyboard_focus(ui.ctx()) == Some(id) {
+        let mut state = output.state.clone();
+        state
+            .cursor
+            .set_char_range(Some(egui::text::CCursorRange::two(
+                egui::text::CCursor::new(0),
+                egui::text::CCursor::new(text.chars().count()),
+            )));
+        state.store(ui.ctx(), id);
+    }
 }
 
 /// Widgets without their own background or border, inside a field frame.
