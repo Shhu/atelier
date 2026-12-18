@@ -3944,3 +3944,9 @@ fix18-native-status-save-cancelled = « { $name } » n'a pas été enregistré
 fix18-native-status-groups-too-deep = Impossible de grouper : les groupes s'imbriquent sur { $max } niveaux au plus.
 ## What a Photoshop document lost on opening (after "not kept:").
 fix18-native-psd-note-deep-groups = les groupes imbriqués sur plus de { $max } niveaux (leurs calques sont dans le plus profond)
+
+## Work done aside (a command, an export, a file read) that failed
+## unexpectedly: its name, nothing changed.
+fix18-jobs-failed = { $name } a échoué de façon inattendue : rien n'a été modifié.
+## A command applied aside whose document changed meanwhile: its name.
+fix18-jobs-document-changed = { $name } : le document a changé entre-temps, rien n'a été fait.

@@ -5,8 +5,7 @@
 //! `crate::svg::export`). The file is made and written off the UI
 //! thread, with its progress, and can be cancelled.
 
-use std::sync::atomic::Ordering;
-use std::sync::mpsc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use super::dialogs::{DialogSpec, block, floating_dialog, gap_between_blocks};
 use super::*;
@@ -27,20 +26,26 @@ impl SvgExport {
     pub(super) fn busy(&self) -> bool {
         self.dialog.is_some() || self.running.is_some()
     }
+
+    /// A file being made (the window's close waits for it).
+    pub(super) fn exporting(&self) -> bool {
+        self.running.is_some()
+    }
 }
 
-/// What the export thread gives back: `None` if cancelled, else what the
-/// file could not hold, or why it could not be written.
+/// What the export thread gives back: `None` if cancelled (nothing
+/// written), else what the file could not hold, or why it could not be
+/// written.
 type Outcome = Option<Result<Vec<String>, FileError>>;
 
 /// A file being made on another thread.
 pub(super) struct Running {
     path: PathBuf,
-    started: f64,
     clock: std::time::Instant,
-    progress: Arc<std::sync::atomic::AtomicU32>,
-    cancel: Arc<std::sync::atomic::AtomicBool>,
-    rx: mpsc::Receiver<Outcome>,
+    task: jobs::Task<Outcome>,
+    /// Cancelled: said once the thread has stopped (it may have written
+    /// the files already).
+    cancelled: bool,
 }
 
 /// The SVG Options window, for the file chosen.
@@ -132,10 +137,7 @@ impl AtelierApp {
     pub(super) fn svg_export_window(&mut self, ctx: &egui::Context) {
         self.poll_svg_export();
         if let Some(r) = &self.svg_export.running {
-            let fraction = r.progress.load(Ordering::Relaxed) as f32 / 1000.0;
-            let name = files::file_name(&r.path);
-            let id = "svg_export_busy";
-            if filters_ui::cancellable_indicator(ctx, id, &name, r.started, Some(fraction)) {
+            if !r.cancelled && r.task.show(ctx, "svg_export_busy") {
                 self.cancel_svg_export();
             }
             return;
@@ -176,38 +178,35 @@ impl AtelierApp {
         for (id, text) in texts {
             job.layouts.insert(id, self.text_engine().layout(&text));
         }
-        let (progress, cancel) = (Arc::clone(&job.progress), Arc::clone(&job.cancel));
+        let flags = (Arc::clone(&job.cancel), Some(Arc::clone(&job.progress)));
         let stem = path
             .file_stem()
             .map_or_else(|| "image".into(), |s| s.to_string_lossy().into_owned());
         let (file, options) = (path.to_path_buf(), options.clone());
         let lang = i18n::lang();
-        let (tx, rx) = mpsc::channel();
-        let ctx = self.ctx.clone();
-        std::thread::spawn(move || {
-            let _job = crate::diag::job("Export: SVG");
-            let outcome = i18n::in_lang(lang, || {
+        // On the background pool, its shapes' areas too.
+        let work = move || {
+            i18n::in_lang(lang, || {
                 let exported = crate::svg::export::export_with(&doc, &options, &stem, &job)?;
                 drop(doc);
-                if job.cancel.load(Ordering::Relaxed) {
-                    return None;
-                }
                 let dir = file.parent().map(Path::to_path_buf).unwrap_or_default();
-                let written = (exported.linked.iter())
-                    .try_for_each(|(name, png)| crate::export::write(&dir.join(name), png))
-                    .and_then(|()| crate::export::write(&file, exported.svg.as_bytes()));
-                Some(written.map(|()| exported.notes))
-            });
-            let _ = tx.send(outcome);
-            ctx.request_repaint();
-        });
+                let mut files: Vec<(PathBuf, &[u8])> =
+                    (exported.linked.iter()).map(|(name, png)| (dir.join(name), &png[..])).collect();
+                files.push((file.clone(), exported.svg.as_bytes()));
+                match write_all_or_none(&files, &job.cancel) {
+                    Ok(true) => Some(Ok(exported.notes)),
+                    Ok(false) => None,
+                    Err(e) => Some(Err(e)),
+                }
+            })
+        };
+        let name = files::file_name(path);
+        let task = jobs::Task::start_with(&self.ctx, name, "Export: SVG", jobs::Runner::Background, flags, work);
         self.svg_export.running = Some(Running {
             path: path.to_path_buf(),
-            started: self.ctx.input(|i| i.time),
             clock: std::time::Instant::now(),
-            progress,
-            cancel,
-            rx,
+            task,
+            cancelled: false,
         });
     }
 
@@ -216,10 +215,8 @@ impl AtelierApp {
         let Some(running) = &self.svg_export.running else {
             return;
         };
-        let outcome = match running.rx.try_recv() {
-            Ok(outcome) => outcome,
-            Err(mpsc::TryRecvError::Empty) => return,
-            Err(mpsc::TryRecvError::Disconnected) => Some(Err(FileError::Damaged)),
+        let Some(outcome) = running.task.poll() else {
+            return;
         };
         let Some(r) = self.svg_export.running.take() else {
             return;
@@ -227,9 +224,15 @@ impl AtelierApp {
         crate::diag::record("Export: SVG".to_owned(), r.clock.elapsed());
         let path = r.path;
         let shown = path.display().to_string();
+        let Ok(outcome) = outcome else {
+            self.task_failed(&r.task.name);
+            return;
+        };
         match outcome {
-            // Cancelled: said then.
-            None => {}
+            None => {
+                let name = files::file_name(&path);
+                self.status.set(t!("retouch-status-cancelled", name = name.as_str()));
+            }
             Some(Ok(notes)) if notes.is_empty() => {
                 self.status.set(t!("file-status-exported", path = shown));
             }
@@ -254,14 +257,36 @@ impl AtelierApp {
         }
     }
 
-    /// Cancel of the export: nothing written.
+    /// Cancel of the export: the thread stops, nothing written (said
+    /// once it has; written already, said so).
     fn cancel_svg_export(&mut self) {
-        let Some(r) = self.svg_export.running.take() else {
-            return;
+        if let Some(r) = &mut self.svg_export.running {
+            r.task.cancel();
+            r.cancelled = true;
+        }
+    }
+}
+
+/// Writes `files` (path, bytes), each through a temporary file, all put
+/// in place only once all are written and `cancel` is still clear
+/// (checked before each one): `Ok(false)` if cancelled, nothing replaced.
+fn write_all_or_none(files: &[(PathBuf, &[u8])], cancel: &AtomicBool) -> Result<bool, FileError> {
+    fn nested(files: &[(PathBuf, &[u8])], cancel: &AtomicBool) -> Result<(), FileError> {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(FileError::Io(std::io::ErrorKind::Interrupted.into()));
+        }
+        let Some(((path, bytes), rest)) = files.split_first() else {
+            return Ok(());
         };
-        r.cancel.store(true, Ordering::Relaxed);
-        let name = files::file_name(&r.path);
-        self.status.set(t!("retouch-status-cancelled", name = name.as_str()));
+        // The others written (and put in place) before this one is.
+        crate::document::write_atomic(path, |out| {
+            std::io::Write::write_all(out, bytes)?;
+            nested(rest, cancel)
+        })
+    }
+    match nested(files, cancel) {
+        Err(_) if cancel.load(Ordering::Relaxed) => Ok(false),
+        done => done.map(|()| true),
     }
 }
 

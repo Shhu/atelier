@@ -442,6 +442,24 @@ impl MaskSample {
     }
 }
 
+/// Where a file is placed: fitted and centered in a rectangle (the
+/// active layer's artboard, or the canvas), rendered within `limit`.
+#[derive(Clone, Copy, Debug)]
+pub struct PlaceFrame {
+    x0: i64,
+    y0: i64,
+    w: u32,
+    h: u32,
+    limit: PixelRect,
+}
+
+/// A file placed, made ready off the UI thread: its smart object and
+/// its first rendering.
+pub struct PlacedLayer {
+    smart: SmartObject,
+    render: SmartRender,
+}
+
 /// The work of rendering a smart object, to run on any thread.
 pub struct RenderJob {
     flat: Arc<RgbaImage>,
@@ -495,9 +513,10 @@ impl RenderJob {
         w as u64 * h as u64 * (1 + self.filters.len() as u64)
     }
 
-    /// It runs smart filters (whose cost its size can't tell).
+    /// It runs smart filters, or draws a placed PDF or SVG again: work
+    /// its size can't tell (a drawing may hold any number of shapes).
     pub fn has_filters(&self) -> bool {
-        !self.filters.is_empty()
+        !self.filters.is_empty() || (self.vectors.is_some() && whole_move(&self.t.map).is_none())
     }
 
     /// The filter mask moved as `image` at `origin` (canvas), with the
@@ -643,6 +662,12 @@ impl Vectors for crate::svg::Source {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Placed PDFs and SVGs drawn on this thread (tests).
+    pub static VECTOR_DRAWS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// Most pixels a placed PDF is drawn on before a perspective or a warp
 /// maps it (more would show no more detail than the screen).
 const MAX_VECTOR_PIXELS: u64 = 1 << 26;
@@ -653,6 +678,8 @@ impl RenderJob {
     /// as large as it shows, then mapped, through a perspective or a warp
     /// (`None`: the composite is large enough, or the page failed).
     fn vector(&self, art: &dyn Vectors, r: PixelRect) -> Option<RgbaImage> {
+        #[cfg(test)]
+        VECTOR_DRAWS.set(VECTOR_DRAWS.get() + 1);
         let (w, h) = self.flat.dimensions();
         let (pw, ph) = art.size();
         // Points as shown → contents pixels.
@@ -1325,16 +1352,37 @@ impl Document {
     }
 
     /// [`Self::place_file`] with the file's `contents` read.
+    #[cfg(test)]
     pub fn place_contents(&mut self, path: &Path, linked: bool, contents: Contents) {
-        let (w, h) = contents.size();
-        // Fitted and centered in the active layer's artboard, or the canvas.
-        let (x0, y0, cw, ch) = match self.artboard_of(self.active) {
+        let placed = Self::placed_layer(path, linked, contents, self.place_frame());
+        self.insert_placed(path, linked, placed);
+    }
+
+    /// Where a file placed now goes (see [`PlaceFrame`]).
+    pub fn place_frame(&self) -> PlaceFrame {
+        // The active layer's artboard, or the canvas.
+        let (x0, y0, w, h) = match self.artboard_of(self.active) {
             Some(b) => self.layers[b]
                 .artboard_rect()
                 .map_or((0, 0, 0, 0), |r| (r.x, r.y, r.w, r.h)),
             None => (0, 0, self.canvas.0, self.canvas.1),
         };
-        let (cw, ch) = (f64::from(cw), f64::from(ch));
+        PlaceFrame {
+            x0,
+            y0,
+            w,
+            h,
+            limit: self.shape_limit(),
+        }
+    }
+
+    /// The smart object of a file placed in `frame` (fitted and centered
+    /// in it), and its first rendering: slow (a PDF or SVG is drawn again
+    /// at the size shown), any thread.
+    pub fn placed_layer(path: &Path, linked: bool, contents: Contents, frame: PlaceFrame) -> PlacedLayer {
+        let (w, h) = contents.size();
+        let PlaceFrame { x0, y0, limit, .. } = frame;
+        let (cw, ch) = (f64::from(frame.w), f64::from(frame.h));
         let k = (cw / w.max(1) as f64).min(ch / h.max(1) as f64).min(1.0);
         let (tx, ty) = (
             x0 as f64 + (cw - w as f64 * k) / 2.0,
@@ -1347,6 +1395,15 @@ impl Document {
             (tx, ty)
         };
         let map = Map::Projective(Homography::affine([k, 0.0, tx, 0.0, k, ty]));
+        let mut smart = SmartObject::new(contents, map);
+        smart.link = linked.then(|| Link::new(path));
+        let render = smart.job(smart.transform((0, 0)), (0, 0), limit).run();
+        PlacedLayer { smart, render }
+    }
+
+    /// A file placed (see [`Self::placed_layer`]) as a new layer above the
+    /// active one, named after it: one step.
+    pub fn insert_placed(&mut self, path: &Path, linked: bool, placed: PlacedLayer) {
         let name = path.file_stem().map_or_else(
             || t!("doc-image-layer-default-name"),
             |n| n.to_string_lossy().into_owned(),
@@ -1357,10 +1414,8 @@ impl Document {
             t!("smart-hist-place-embedded")
         });
         let mut layer = self.make_layer(name, RgbaImage::new(0, 0), (0, 0));
-        let mut smart = SmartObject::new(contents, map);
-        smart.link = linked.then(|| Link::new(path));
-        layer.smart = Some(Box::new(smart));
-        layer.render_smart(self.shape_limit());
+        layer.smart = Some(Box::new(placed.smart));
+        layer.put_smart(placed.render);
         self.insert_layer(layer);
     }
 

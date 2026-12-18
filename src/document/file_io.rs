@@ -184,8 +184,13 @@ impl Budget {
     pub(crate) fn new() -> Self {
         let memory = system_memory();
         match memory.available {
+            // Less what the other reads going on took (a cancelled one
+            // may still be finishing its step): they don't all count on
+            // the same free memory.
             Some(free) => Self {
-                left: (free / 5 * 3).min(memory.total),
+                left: (free / 5 * 3)
+                    .min(memory.total)
+                    .saturating_sub(crate::vector_import::taken_by_others()),
                 memory: free,
                 free: true,
             },
@@ -221,10 +226,15 @@ impl Budget {
         )
     }
 
+    /// Refused once the job reading the file is cancelled.
     pub(crate) fn take_bytes(&mut self, bytes: u64) -> Result<(), FileError> {
+        if crate::vector_import::job_cancelled() {
+            return Err(FileError::Io(std::io::ErrorKind::Interrupted.into()));
+        }
         match self.left.checked_sub(bytes) {
             Some(left) => {
                 self.left = left;
+                crate::vector_import::job_took(bytes);
                 Ok(())
             }
             None if self.free => Err(FileError::LowMemory(self.memory)),

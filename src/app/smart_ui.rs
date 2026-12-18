@@ -11,7 +11,7 @@ use super::actions_panel::Stopped;
 use super::dialogs::{DialogSpec, Track, floating_dialog, gap_between_blocks, slider_row};
 use super::*;
 use crate::document::{
-    ContentsUpdate, EmbeddedIn, LinkFresh, LinkRead, SmartFilter, SmartFilterKind, SmartObject,
+    ContentsUpdate, FileError, EmbeddedIn, LinkFresh, LinkRead, SmartFilter, SmartFilterKind, SmartObject,
     SmartRender,
 };
 use crate::filters::{Filter, Target};
@@ -103,6 +103,11 @@ pub(super) struct SmartUi {
 }
 
 impl SmartUi {
+    /// A file is being read to be placed.
+    pub(super) fn reading_going_on(&self) -> bool {
+        self.reading.is_some()
+    }
+
     /// A rendering or the Blending Options keep the keyboard and the image.
     pub(super) fn busy(&self) -> bool {
         self.rendering.is_some()
@@ -203,12 +208,18 @@ enum Placed {
     Replace,
 }
 
+/// A file read to be placed: as placed (made ready off the UI thread,
+/// linked or not), or the contents to put in.
+enum ReadFor {
+    Place(bool, Box<crate::document::PlacedLayer>),
+    Replace(crate::document::Contents),
+}
+
 /// A file being read off the UI thread to be placed.
 pub(super) struct PlacedRead {
     path: PathBuf,
-    then: Placed,
     doc: u64,
-    job: vector_import::Job<Result<(crate::document::Contents, bool), crate::document::FileError>>,
+    job: vector_import::Job<Result<(ReadFor, bool), FileError>>,
 }
 
 /// A file just placed, its Free Transform being prepared.
@@ -590,25 +601,41 @@ impl AtelierApp {
     }
 
     /// Reads the file at `path` at `ppi` for document `doc`, off the UI
-    /// thread (Batch waits for it): placed or put in as asked once read.
+    /// thread (Batch waits for it), and renders it as placed: placed or
+    /// put in as asked once read. Another file being read: in turn.
     fn read_placed(&mut self, path: &Path, then: Placed, ppi: f64, doc: u64) {
+        if self.read_going_on() {
+            let later = path.to_path_buf();
+            self.reads_queued.push_back(Box::new(move |app| match then {
+                Placed::Place { linked } => app.place_path(&later, linked),
+                Placed::Replace => app.read_placed(&later, then, ppi, doc),
+            }));
+            return;
+        }
         let wait = match self.automate.running() {
             true => vector_import::Wait::Done,
             false => vector_import::Wait::Moment,
         };
+        let Some(frame) = self.doc.as_ref().map(Document::place_frame) else {
+            return;
+        };
         let file = path.to_path_buf();
         let work = move |_: &std::sync::atomic::AtomicBool, _: &std::sync::atomic::AtomicU32| {
-            Document::read_placed(&file, ppi)
+            let (contents, animated) = Document::read_placed(&file, ppi)?;
+            let read = match then {
+                Placed::Place { linked } => {
+                    ReadFor::Place(linked, Box::new(Document::placed_layer(&file, linked, contents, frame)))
+                }
+                Placed::Replace => ReadFor::Replace(contents),
+            };
+            Ok((read, animated))
         };
         match vector_import::start(&self.ctx, files::file_name(path), wait, false, work) {
-            vector_import::Started::Done(read) => {
-                let read = read.unwrap_or(Err(crate::document::FileError::Damaged));
-                self.placed_read(path, then, doc, read);
-            }
+            vector_import::Started::Done(Ok(read)) => self.placed_read(path, doc, read),
+            vector_import::Started::Done(Err(_)) => self.task_failed(&files::file_name(path)),
             vector_import::Started::Running(job) => {
                 self.smart.reading = Some(PlacedRead {
                     path: path.to_path_buf(),
-                    then,
                     doc,
                     job,
                 });
@@ -622,8 +649,10 @@ impl AtelierApp {
         match r.job.poll() {
             Some(read) => {
                 if let Some(r) = self.smart.reading.take() {
-                    let read = read.unwrap_or(Err(crate::document::FileError::Damaged));
-                    self.placed_read(&r.path, r.then, r.doc, read);
+                    match read {
+                        Ok(read) => self.placed_read(&r.path, r.doc, read),
+                        Err(jobs::Failed) => self.task_failed(&r.job.name),
+                    }
                 }
             }
             None => {
@@ -631,8 +660,8 @@ impl AtelierApp {
                     && let Some(r) = self.smart.reading.take()
                 {
                     r.job.cancel();
-                    let name = r.job.name;
-                    self.status.set(t!("retouch-status-cancelled", name = name.as_str()));
+                    let name = r.job.name.as_str();
+                    self.status.set(t!("retouch-status-cancelled", name = name));
                 }
             }
         }
@@ -641,18 +670,12 @@ impl AtelierApp {
     /// The file at `path` read for document `doc` (still the one shown):
     /// placed, then Free Transform to place it, like Photoshop; or the
     /// active smart object's contents replaced.
-    fn placed_read(
-        &mut self,
-        path: &Path,
-        then: Placed,
-        doc: u64,
-        read: Result<(crate::document::Contents, bool), crate::document::FileError>,
-    ) {
+    fn placed_read(&mut self, path: &Path, doc: u64, read: Result<(ReadFor, bool), FileError>) {
         let shown = path.display().to_string();
         let Some(d) = self.doc.as_mut().filter(|d| d.uid() == doc) else {
             return;
         };
-        let (contents, animated) = match read {
+        let (read, animated) = match read {
             Ok(read) => read,
             Err(e) => {
                 let error = crate::i18n::Message::of(|| e.to_string());
@@ -660,13 +683,18 @@ impl AtelierApp {
                 return;
             }
         };
-        let Placed::Place { linked } = then else {
-            d.replace_with(path, contents);
-            self.status.set(t!("smart-status-replaced", path = shown));
-            self.reset_pending();
-            return;
+        let linked = match read {
+            ReadFor::Replace(contents) => {
+                d.replace_with(path, contents);
+                self.status.set(t!("smart-status-replaced", path = shown));
+                self.reset_pending();
+                return;
+            }
+            ReadFor::Place(linked, placed) => {
+                d.insert_placed(path, linked, *placed);
+                linked
+            }
         };
-        d.place_contents(path, linked, contents);
         self.status.set(if animated {
             t!("file-status-imported-first-frame", path = shown)
         } else {

@@ -263,6 +263,9 @@ impl AtelierApp {
             || self.retouch.busy()
             || self.filters.working()
             || self.artboards.exporting()
+            || self.svg_export.exporting()
+            || self.vop.applying()
+            || self.image_trace.applying()
     }
 
     /// The window's close asked while a workspace holds work found nowhere

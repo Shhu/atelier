@@ -3939,3 +3939,9 @@ fix18-native-status-save-cancelled = "{ $name }" was not saved.
 fix18-native-status-groups-too-deep = Cannot group: groups nest { $max } levels deep at most.
 ## What a Photoshop document lost on opening (after "not kept:").
 fix18-native-psd-note-deep-groups = groups nested more than { $max } levels deep (their layers are in the deepest one)
+
+## Work done aside (a command, an export, a file read) that failed
+## unexpectedly: its name, nothing changed.
+fix18-jobs-failed = { $name } failed unexpectedly: nothing was changed.
+## A command applied aside whose document changed meanwhile: its name.
+fix18-jobs-document-changed = { $name }: the document changed meanwhile, nothing was made.

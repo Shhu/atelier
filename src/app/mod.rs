@@ -31,6 +31,7 @@ mod export_as;
 mod file_dialog;
 mod files;
 mod filters_ui;
+mod jobs;
 mod gradient_editor;
 mod histogram_panel;
 mod history_panel;
@@ -1165,6 +1166,9 @@ pub struct AtelierApp {
     opening: Option<files::Opening>,
     /// The document being saved.
     saving: Option<files::Saving>,
+    /// Files to open or place once the one being read is (each read in
+    /// turn).
+    reads_queued: std::collections::VecDeque<Then>,
     /// "Discard hidden layers?" before Flatten Image.
     flatten_confirm: bool,
     /// Command palette (Ctrl+K).
@@ -1810,6 +1814,7 @@ impl AtelierApp {
             open_anyway: None,
             opening: None,
             saving: None,
+            reads_queued: Default::default(),
             flatten_confirm: false,
             palette: Default::default(),
             recent: crate::recent::Recent::load(),
