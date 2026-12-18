@@ -26,7 +26,7 @@ pub(super) struct SmartEntry {
     transform: MapEntry,
     #[serde(default)]
     interpolation: InterpolationEntry,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "super::bounds::bounded")]
     filters: Vec<FilterEntry>,
     #[serde(default = "yes")]
     filters_enabled: bool,

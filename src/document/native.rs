@@ -67,6 +67,7 @@ use crate::pixel_ops::{
 };
 use crate::text::{self, AntiAlias, CharStyle, Kerning, ParagraphStyle, TextAlign, TextData};
 
+mod bounds;
 mod smart;
 mod vectors;
 mod text_path;
@@ -119,6 +120,7 @@ struct Manifest {
     /// Index of the active layer.
     active: usize,
     /// From the bottom up.
+    #[serde(deserialize_with = "bounds::bounded_layers")]
     layers: Vec<LayerEntry>,
     /// Pixels per inch, horizontally and vertically.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -130,13 +132,13 @@ struct Manifest {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     color_samplers: Vec<SamplerEntry>,
     /// Saved selections (alpha channels), canvas-sized.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "bounds::bounded")]
     channels: Vec<ChannelEntry>,
     /// The tiles the layers use (`patterns/<id>.png`), once each.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "bounds::bounded")]
     patterns: Vec<PatternEntry>,
     /// Paths panel: the saved paths, the Work Path (canvas coordinates).
-    #[serde(default)]
+    #[serde(default, deserialize_with = "bounds::bounded")]
     paths: Vec<vectors::SavedPathEntry>,
     #[serde(default)]
     work_path: Option<vectors::PathEntry>,
@@ -698,9 +700,9 @@ struct TextEntry {
     italic: bool,
     align: Align,
     /// Lengths in UTF-8 bytes of `text`.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "bounds::bounded")]
     runs: Vec<RunEntry>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "bounds::bounded")]
     paragraphs: Vec<ParagraphEntry>,
     /// Paragraph text: width and height of its box.
     #[serde(default)]
@@ -2164,8 +2166,8 @@ fn read_manifest(
     budget: &mut Budget,
 ) -> Result<Manifest, FileError> {
     // Atelier 0.5.5 and older wrote long paths (traces) in the manifest:
-    // past what is written now, such a manifest is still read, its bytes
-    // taken from the budget.
+    // past what is written now, such a manifest is still read. Its bytes,
+    // then what parsing them takes, come from the budget (see `bounds`).
     let size = match zip.by_name(MANIFEST) {
         Ok(e) if e.size() > MAX_SMALL_ENTRY => {
             if e.size() > MAX_OLD_MANIFEST {
@@ -2176,11 +2178,10 @@ fn read_manifest(
             }
             e.size()
         }
-        _ => MAX_SMALL_ENTRY,
+        Ok(e) => e.size(),
+        Err(_) => MAX_SMALL_ENTRY,
     };
-    if size > MAX_SMALL_ENTRY {
-        budget.take_bytes(size)?;
-    }
+    budget.take_bytes(size)?;
     let data = read_entry(zip, MANIFEST, size).map_err(|e| match e {
         FileError::Io(e) => FileError::Io(e),
         _ => FileError::NotNative,
@@ -2192,7 +2193,7 @@ fn read_manifest(
     if header.version > VERSION {
         return Err(FileError::NewerVersion(header.version));
     }
-    serde_json::from_slice(&data).map_err(|_| FileError::Damaged)
+    bounds::parse(&data, budget)?.ok_or(FileError::Damaged)
 }
 
 /// Contents of an archive entry, at most `limit` bytes.
@@ -2203,14 +2204,16 @@ fn read_entry(
 ) -> Result<Vec<u8>, FileError> {
     let end = zip.central_directory_start();
     let entry = zip.by_name(name).map_err(zip_error)?;
-    if entry.size() > limit || entry.compressed_size() > end {
+    let size = entry.size();
+    if size > limit || entry.compressed_size() > end {
         return Err(FileError::Damaged);
     }
-    // The declared size only bounds the reservation: the real growth is
-    // bounded by `take`.
-    let mut data = Vec::with_capacity(entry.size().min(MAX_SMALL_ENTRY) as usize);
-    entry.take(limit + 1).read_to_end(&mut data)?;
-    if data.len() as u64 > limit {
+    // The declared size (what the budget took) bounds what is inflated:
+    // an entry inflating past it is damaged, found a byte later rather
+    // than at its checksum, gigabytes on.
+    let mut data = Vec::with_capacity(size.min(MAX_SMALL_ENTRY) as usize);
+    entry.take(size + 1).read_to_end(&mut data)?;
+    if data.len() as u64 > size {
         return Err(FileError::Damaged);
     }
     Ok(data)
@@ -3211,5 +3214,79 @@ mod tests {
             Document::open(&hostile),
             Err(FileError::NestedTooDeep(MAX_NESTING))
         ));
+    }
+
+    /// A manifest's layers, copied `n` times (without pixels).
+    fn flooded(path: &Path, name: &str, n: usize) -> std::path::PathBuf {
+        with_manifest(path, name, |j| {
+            let mut layer = j["layers"][1].clone();
+            layer["image"] = serde_json::Value::Null;
+            layer["width"] = 0.into();
+            layer["height"] = 0.into();
+            let layers = j["layers"].as_array_mut().unwrap();
+            layers.extend(std::iter::repeat_n(layer, n));
+        })
+    }
+
+    /// A manifest naming hundreds of thousands of layers opened them all
+    /// (a 300 KB file: 195,000 layers, 1 GB), or aborted the application
+    /// (a 1 GB manifest of them: 8 GB asked at once). The layers are now
+    /// counted, and the memory of what is parsed taken from the budget.
+    #[test]
+    fn manifests_flooding_layers_are_refused() {
+        let path = temp("flood");
+        let mut doc = Document::new(RgbaImage::from_pixel(8, 8, Rgba([9, 9, 9, 255])), None);
+        doc.add_layer("A".into(), RgbaImage::from_pixel(4, 4, Rgba([1, 2, 3, 255])), (0, 0));
+        doc.save(&path).unwrap();
+        let many = flooded(&path, "flood-many.atelier", bounds::MAX_LAYERS);
+        assert!(matches!(Document::open(&many), Err(FileError::Damaged)));
+        let some = flooded(&path, "flood-some.atelier", 2000);
+        let read = |memory| read_archive(&mut open(&some).unwrap(), None, &mut Budget::of(memory), 0);
+        assert!(matches!(read(4 << 20), Err(FileError::OutOfMemory(_))));
+        assert_eq!(read(1 << 30).unwrap().layers.len(), 2002);
+    }
+
+    /// A reader counting the bytes read through it.
+    struct Counting<R>(R, std::rc::Rc<std::cell::Cell<u64>>);
+
+    impl<R: Read> Read for Counting<R> {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            let n = self.0.read(buf)?;
+            self.1.set(self.1.get() + n as u64);
+            Ok(n)
+        }
+    }
+
+    impl<R: Seek> Seek for Counting<R> {
+        fn seek(&mut self, pos: std::io::SeekFrom) -> std::io::Result<u64> {
+            self.0.seek(pos)
+        }
+    }
+
+    /// An entry holding more than the size it declares (the size the
+    /// budget took) was read whole (1.5 GB for 100 bytes declared): now
+    /// it is damaged a byte past what it declares.
+    #[test]
+    fn entries_holding_more_than_declared_are_damaged() {
+        let path = temp("size-lie");
+        let mut doc = Document::new(RgbaImage::from_pixel(8, 8, Rgba([9, 9, 9, 255])), None);
+        let noise = RgbaImage::from_fn(600, 400, |x, y| {
+            let v = x.wrapping_mul(2_654_435_761) ^ y.wrapping_mul(40_503).rotate_left(7);
+            Rgba([(v >> 3) as u8, (v >> 11) as u8, (v >> 19) as u8, 255])
+        });
+        doc.add_layer("A".into(), noise, (0, 0));
+        doc.save(&path).unwrap();
+        let png = "layers/1.png";
+        let lying = crafted(&path, |_| {}, png, Some(100));
+        let read = std::rc::Rc::new(std::cell::Cell::new(0));
+        let file = Counting(BufReader::new(File::open(&lying).unwrap()), std::rc::Rc::clone(&read));
+        let mut zip = ZipArchive::new(file).unwrap();
+        let before = read.get();
+        assert!(matches!(read_entry(&mut zip, png, 1 << 30), Err(FileError::Damaged)));
+        assert!(read.get() - before < 1 << 16, "{} bytes read", read.get() - before);
+        assert!(zip.by_name(png).unwrap().compressed_size() > 500_000);
+        assert!(Document::open(&lying).is_err());
+        let same = crafted(&path, |_| {}, png, None);
+        assert!(Document::open(&same).is_ok());
     }
 }
