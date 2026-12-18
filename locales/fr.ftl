@@ -3910,3 +3910,7 @@ trc-palette-keywords = vectoriser vectorisation tracer bitmap
 ## Vector operations: too much to make ($what: the command's name)
 vop-status-too-many = { $what } : { $count } copies, plus que les { $max } permises.
 vop-status-too-large = { $what } : les nouveaux calques demanderaient environ { $size } Go, plus que la mémoire libre.
+
+
+## Vector files refused: references nested too deeply, too many operations
+fix16-sec-error-too-complex = le fichier demande bien plus de calculs qu'aucun dessin n'en exige

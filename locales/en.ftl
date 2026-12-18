@@ -3905,3 +3905,7 @@ trc-palette-keywords = vectorize vectorise trace bitmap autotrace
 ## Vector operations: too much to make ($what: the command's name)
 vop-status-too-many = { $what }: { $count } copies, more than the { $max } allowed.
 vop-status-too-large = { $what }: the new layers would need about { $size } GB, more memory than is free.
+
+
+## Vector files refused: references nested too deeply, too many operations
+fix16-sec-error-too-complex = the file asks for far more work than any drawing needs

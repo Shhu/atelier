@@ -260,14 +260,12 @@ fn hidden_pixels_do_not_move_the_center_of_a_filter() {
 #[test]
 fn a_stale_square_is_stopped_and_not_shown() {
     let mut h = app(1000, 1000);
-    let huge = crate::filters::Wave {
-        generators: 999.0,
-        ..match FilterKind::Wave.initial() {
-            Filter::Wave(w) => w,
-            _ => unreachable!(),
-        }
-    };
-    h.state_mut().open_filter_dialog(Filter::Wave(huge));
+    // Seconds of work on any square, so that it is still running below.
+    let slow = Filter::Minimum(crate::filters::Morphology {
+        radius: 500.0,
+        roundness: true,
+    });
+    h.state_mut().open_filter_dialog(slow);
     h.run_steps(1);
     let first = h
         .state()
