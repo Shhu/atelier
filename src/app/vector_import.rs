@@ -144,7 +144,7 @@ pub(super) fn render<A>(
 impl AtelierApp {
     /// The file read in `slot` (shown meanwhile, cancellable): its path,
     /// its memory and what was read, once done.
-    pub(super) fn poll_reading<F>(
+    pub(super) fn poll_reading<F: 'static>(
         &mut self,
         ctx: &egui::Context,
         id: &str,
@@ -165,8 +165,8 @@ impl AtelierApp {
                 if r.job.show(ctx, id)
                     && let Some(r) = slot(self).take()
                 {
-                    r.job.cancel();
-                    let name = r.job.name.as_str();
+                    let name = r.job.name.clone();
+                    self.reads_stopping.push(r.job);
                     self.status.set(t!("files6-status-open-cancelled", name = name));
                 }
                 None
@@ -176,7 +176,7 @@ impl AtelierApp {
 
     /// The drawing rendered in `slot` (shown meanwhile with its progress,
     /// cancellable): what it was asked with and the document, once done.
-    pub(super) fn poll_rendering<A>(
+    pub(super) fn poll_rendering<A: 'static>(
         &mut self,
         ctx: &egui::Context,
         id: &str,
@@ -203,12 +203,12 @@ impl AtelierApp {
     }
 
     /// Cancel of the rendering in `slot`: nothing opens.
-    pub(super) fn cancel_rendering<A>(&mut self, slot: fn(&mut Self) -> &mut Option<Rendering<A>>) {
+    pub(super) fn cancel_rendering<A: 'static>(&mut self, slot: fn(&mut Self) -> &mut Option<Rendering<A>>) {
         let Some(r) = slot(self).take() else {
             return;
         };
-        r.job.cancel();
-        let name = r.job.name.as_str();
+        let name = r.job.name.clone();
+        self.reads_stopping.push(r.job);
         self.status.set(t!("files6-status-open-cancelled", name = name));
     }
 
@@ -386,6 +386,43 @@ mod tests {
         released();
         h.run_steps(3);
         assert!(h.state().svg_import.window.is_none());
+    }
+
+    /// A read cancelled while its thread still works (held here): the
+    /// next file waits for it to stop rather than reading beside it, then
+    /// opens.
+    #[test]
+    fn the_next_read_waits_for_a_cancelled_one() {
+        let mut h = app();
+        let (a, b) = (png("stopping-a.png"), png("stopping-b.png"));
+        let tabs = h.state().tab_count();
+        let hold = held();
+        let guard = hold.lock().unwrap();
+        h.state_mut().open_path(&a);
+        assert!(h.state().opening.is_some());
+        for _ in 0..30 {
+            h.step();
+        }
+        h.key_press(Key::Escape);
+        h.run_steps(2);
+        assert!(h.state().opening.is_none());
+        h.state_mut().open_path(&b);
+        h.run_steps(5);
+        // Queued: the cancelled read's thread is still in its step.
+        assert!(h.state().opening.is_none());
+        assert_eq!(h.state().reads_queued.len(), 1);
+        drop(guard);
+        released();
+        for () in crate::testing::patience() {
+            h.step();
+            if h.state().tab_count() == tabs + 1 {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(h.state().reads_queued.is_empty());
+        assert!(h.state().tab_of(&b).is_some());
+        assert!(h.state().tab_of(&a).is_none());
     }
 
     /// Cancel reaches the read: what it takes is refused from then on

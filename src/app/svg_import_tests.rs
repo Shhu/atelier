@@ -238,3 +238,30 @@ fn capture_svg_import() {
     let out = std::env::var("ATELIER_CAPTURE").unwrap_or_else(|_| "svg.png".into());
     h.render().expect("a renderer").save(out).expect("written");
 }
+
+/// Several SVGs and PDFs opened at once (dropped together, chosen
+/// together in Open): each read and its window shown in turn, none
+/// dropped (the security audit's two dropped SVGs gave one tab).
+#[test]
+fn several_svgs_and_pdfs_all_open() {
+    let dir = folder("several");
+    let (a, c) = (logo(&dir, "a.svg"), logo(&dir, "c.svg"));
+    let b = dir.join("b.pdf");
+    let square = crate::pdf::tests::red_square(10.0, 10.0, 20.0);
+    std::fs::write(&b, crate::pdf::tests::pdf(&[crate::pdf::tests::TestPage::new(72.0, 72.0, &square)])).unwrap();
+    let mut h = app(None);
+    for p in [&a, &b, &c] {
+        h.state_mut().open_path(p);
+    }
+    assert_eq!(h.state().reads_queued.len(), 2);
+    for n in 1..=3 {
+        settle(&mut h, |a| a.svg_import.window.is_some() || a.pdf_import.window.is_some());
+        h.run_steps(3);
+        h.key_press(egui::Key::Enter);
+        settle(&mut h, |a| a.tab_count() == n);
+    }
+    let names: Vec<String> = (0..3)
+        .filter_map(|i| h.state().tab(i).and_then(|(d, _)| d.path.as_deref().map(files::file_name)))
+        .collect();
+    assert_eq!(names, ["a.svg", "b.pdf", "c.svg"]);
+}

@@ -160,6 +160,53 @@ impl<T> Task<T> {
     }
 }
 
+/// A task cancelled whose thread may still be finishing its step (what
+/// it gives is dropped): waited for before the next file is read.
+pub(super) trait Stopping {
+    /// Its thread is done.
+    fn ended(&self) -> bool;
+}
+
+impl<T> Stopping for Task<T> {
+    fn ended(&self) -> bool {
+        // Received (dropped), or the sender gone: done either way.
+        self.poll().is_some()
+    }
+}
+
+/// Reads cancelled and still stopping.
+#[derive(Default)]
+pub(super) struct Stopped {
+    tasks: Vec<(Box<dyn Stopping>, std::time::Instant)>,
+}
+
+impl Stopped {
+    /// Longest a cancelled read is waited for: one that does not stop
+    /// (a parser with no check within its step) holds the next no longer
+    /// (what it took still counts against the next one's memory).
+    const PATIENCE: Duration = Duration::from_secs(10);
+
+    /// `task` cancelled, waited for until it ends.
+    pub(super) fn push<T: 'static>(&mut self, task: Task<T>) {
+        task.cancel();
+        self.tasks.push((Box::new(task), std::time::Instant::now()));
+    }
+
+    /// One is still stopping (and still waited for).
+    pub(super) fn going_on(&self) -> bool {
+        self.tasks.iter().any(|(t, at)| !t.ended() && at.elapsed() < Self::PATIENCE)
+    }
+
+    /// Those done forgotten; `ctx` asked to look again when the longest
+    /// wait ends (their threads ask when they end).
+    pub(super) fn prune(&mut self, ctx: &egui::Context) {
+        self.tasks.retain(|(t, at)| !t.ended() && at.elapsed() < Self::PATIENCE);
+        if let Some(at) = self.tasks.iter().map(|(_, at)| *at).min() {
+            ctx.request_repaint_after(Self::PATIENCE.saturating_sub(at.elapsed()));
+        }
+    }
+}
+
 impl AtelierApp {
     /// A task that failed: said, with nothing changed.
     pub(super) fn task_failed(&mut self, name: &str) {
