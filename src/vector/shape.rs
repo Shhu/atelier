@@ -508,8 +508,9 @@ impl Shape {
                     }
                     c[3] = a;
                 }
-                if c[3] > 0.0 {
-                    let q = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+                // Transparent pixels stay all zero, as a cover gives them.
+                let q = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+                if q(c[3]) > 0 {
                     px.copy_from_slice(&[q(c[0]), q(c[1]), q(c[2]), q(c[3])]);
                 }
             }
@@ -689,6 +690,61 @@ mod tests {
         }
         let both = Shape::live(star, color.clone(), stroke(Align::Center, None));
         assert_eq!(both.single_color(), None);
+    }
+
+    /// Random shapes of one color, Inside and Outside strokes included:
+    /// pixels whose opacity rounds to 0 render all zero, as their cover
+    /// gives them, and the rendering converts back to that cover.
+    #[test]
+    fn random_shapes_of_one_color_render_their_cover_exactly() {
+        use crate::compose::Cover;
+        let mut seed = 99u64;
+        let mut r = move || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed >> 40) as f32 / (1u64 << 24) as f32
+        };
+        let mut checked = 0;
+        for it in 0..300 {
+            let n = 3 + (r() * 8.0) as usize;
+            let anchors: Vec<Anchor> = (0..n)
+                .map(|_| {
+                    let p = pt(r() * 300.0 - 50.0, r() * 300.0 - 50.0);
+                    Anchor::smooth(p, p + pt(r() * 40.0 - 20.0, r() * 40.0 - 20.0))
+                })
+                .collect();
+            let path = Path { subpaths: vec![SubPath::new(anchors, r() < 0.7)] };
+            let fill_only = r() < 0.5;
+            let col = Paint::Color([(r() * 255.0) as u8, (r() * 255.0) as u8, (r() * 255.0) as u8]);
+            let s = Shape {
+                path,
+                fill: if fill_only { col.clone() } else { Paint::None },
+                stroke: ShapeStroke {
+                    paint: if fill_only { Paint::None } else { col },
+                    width: r() * 30.0,
+                    align: [Align::Inside, Align::Center, Align::Outside][(r() * 3.0) as usize % 3],
+                    cap: [Cap::Butt, Cap::Round, Cap::Square][(r() * 3.0) as usize % 3],
+                    join: [Join::Miter, Join::Round, Join::Bevel][(r() * 3.0) as usize % 3],
+                    dash: (r() < 0.3).then(|| [r() * 3.0, r() * 3.0]),
+                    ..Default::default()
+                },
+                live: None,
+            };
+            let Some(color) = s.single_color() else { continue };
+            let window = PixelRect {
+                x: (r() * 100.0) as i64 - 50,
+                y: (r() * 100.0) as i64 - 50,
+                w: 1 + (r() * 300.0) as u32,
+                h: 1 + (r() * 300.0) as u32,
+            };
+            let image = s.render(window);
+            let cover = Cover::from_gray(&s.coverage(window), color);
+            assert!(image == cover.to_rgba(), "shape {it}");
+            assert_eq!(Cover::from_rgba(&image, color).as_ref(), Some(&cover), "shape {it}");
+            checked += 1;
+        }
+        assert!(checked > 200);
     }
 
     #[test]
