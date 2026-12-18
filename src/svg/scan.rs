@@ -2,9 +2,11 @@
 //! they work: the elements the tree would hold once `<use>` copies and
 //! marker instances are made (resources converted for each element that
 //! uses them counted for each), the longest chain of references (they
-//! are followed recursively), the text laid out, filters' work bounded.
+//! are followed recursively), the text laid out (each copy's too), the
+//! work of matching style sheets, filters' work bounded.
 //! References come from attributes, `style` attributes and style sheets
-//! alike, and markers are inherited, as the parser applies them.
+//! alike, and markers are inherited, as the parser applies them; an id
+//! borne by several elements stands for the costliest of them.
 
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
@@ -32,8 +34,14 @@ const MAX_OCTAVES: f64 = 10.0;
 const MAX_KERNEL: f64 = 256.0;
 const MAX_KERNEL_SIDE: f64 = 32.0;
 
-/// Most style rules × elements matched.
-const MAX_STYLE_WORK: u64 = 50_000_000;
+/// Most work matching style rules: each rule tried on each element, a
+/// selector with descendant combinators on every way to pick its
+/// ancestors (the matcher backtracks).
+const MAX_STYLE_WORK: f64 = 1e8;
+
+/// Most references, once each element's references to an id are made
+/// references to each element with that id.
+const MAX_LINKS: u64 = 4 * MAX_NODES;
 
 /// What [`scan`] found.
 pub(super) struct Scan {
@@ -45,38 +53,87 @@ pub(super) struct Scan {
 
 /// `text` with `patches` (ranges in it, in any order, not overlapping)
 /// replaced.
-pub(super) fn patched(text: &str, patches: &[(Range<usize>, String)]) -> String {
-    let mut sorted: Vec<&(Range<usize>, String)> = patches.iter().collect();
+pub(super) fn patched(text: &str, patches: &[(Range<usize>, impl AsRef<str>)]) -> String {
+    let mut sorted: Vec<&(Range<usize>, _)> = patches.iter().collect();
     sorted.sort_by_key(|(r, _)| r.start);
     let mut out = String::with_capacity(text.len());
     let mut at = 0;
     for (r, value) in sorted {
         out.push_str(&text[at..r.start]);
-        out.push_str(value);
+        out.push_str(value.as_ref());
         at = r.end;
     }
     out.push_str(&text[at..]);
     out
 }
 
-/// What one element refers to.
-#[derive(Default)]
-struct Refs {
-    /// Elements followed, and the copies of each it makes.
-    to: Vec<(NodeId, u64)>,
-    /// Its markers (start, middle, end), its own or inherited.
-    markers: [Option<NodeId>; 3],
+/// Copies an element referring to a resource makes of it.
+#[derive(Clone, Copy)]
+enum Copies {
+    /// None (read once: a gradient's stops), or one (`<use>`).
+    Fixed(u64),
+    /// As the resource says (see [`copies_per_use`]).
+    PerUse,
 }
 
-/// Looks at `xml`: refused if its copies, its chains of references or
-/// its text are past what any drawing needs.
-pub(super) fn scan(xml: &Document) -> Result<Scan, FileError> {
-    let mut ids: HashMap<&str, Node> = HashMap::new();
-    for n in xml.descendants().filter(|n| n.is_element()) {
-        if let Some(id) = n.attribute("id") {
-            ids.entry(id).or_insert(n);
+/// What one element refers to: ids (as keys, see [`Graph`]).
+#[derive(Default)]
+struct Refs {
+    /// Ids followed, and the copies of their element each makes.
+    to: Vec<(usize, Copies)>,
+    /// Its markers (start, middle, end), its own or inherited.
+    markers: [Option<usize>; 3],
+}
+
+/// Elements and ids as one graph: an element's key is its node's index,
+/// an id's comes after them all. An id stands for every element bearing
+/// it: the parser resolves a `<use>` to the first and other references
+/// to the last (copies made by `<use>` included), so a crafted file
+/// cannot hide a chain behind a decoy of the same id.
+struct Graph<'a, 'input> {
+    xml: &'a Document<'input>,
+    /// Elements of each id (`ids[key - nodes]`).
+    ids: Vec<Vec<Node<'a, 'input>>>,
+    keys: HashMap<&'a str, usize>,
+    nodes: usize,
+}
+
+impl<'a, 'input> Graph<'a, 'input> {
+    fn new(xml: &'a Document<'input>) -> Self {
+        let nodes = xml.descendants().map(|n| n.id().get_usize() + 1).max().unwrap_or(0);
+        let mut graph = Self {
+            xml,
+            ids: Vec::new(),
+            keys: HashMap::new(),
+            nodes,
+        };
+        for n in xml.descendants().filter(|n| n.is_element()) {
+            if let Some(id) = n.attribute("id") {
+                let key = *graph.keys.entry(id).or_insert_with(|| {
+                    graph.ids.push(Vec::new());
+                    nodes + graph.ids.len() - 1
+                });
+                graph.ids[key - nodes].push(n);
+            }
         }
+        graph
     }
+
+    /// The key of the id `id`, if an element bears it.
+    fn id(&self, id: &str) -> Option<usize> {
+        self.keys.get(id).copied()
+    }
+
+    /// The elements of an id key.
+    fn elements(&self, key: usize) -> &[Node<'a, 'input>] {
+        key.checked_sub(self.nodes).and_then(|i| self.ids.get(i)).map_or(&[], Vec::as_slice)
+    }
+}
+
+/// Looks at `xml`: refused if its copies, its chains of references,
+/// its text or its style sheets are past what any drawing needs.
+pub(super) fn scan(xml: &Document) -> Result<Scan, FileError> {
+    let graph = Graph::new(xml);
     let texts: Vec<String> = xml
         .descendants()
         .filter(|n| n.has_tag_name("style"))
@@ -87,37 +144,81 @@ pub(super) fn scan(xml: &Document) -> Result<Scan, FileError> {
     for t in &texts {
         sheet.parse_more(t);
     }
+    check_style(xml, &sheet.rules)?;
     // Only the rules that refer to something matter.
     let rules: Vec<&simplecss::Rule> = (sheet.rules.iter())
         .filter(|r| r.declarations.iter().any(|d| d.value.contains("url(")))
         .collect();
-    let elements = xml.descendants().filter(|n| n.is_element()).count() as u64;
-    if (rules.len() as u64).saturating_mul(elements) > MAX_STYLE_WORK {
-        return Err(FileError::TooComplex);
-    }
     check_text(xml)?;
     let mut refs: HashMap<NodeId, Refs> = HashMap::new();
+    let mut links = 0u64;
     for n in xml.descendants().filter(|n| n.is_element()) {
-        let r = element_refs(n, &ids, &rules, &refs);
+        let r = element_refs(n, &graph, &rules, &refs);
         if !r.to.is_empty() || r.markers.iter().any(Option::is_some) {
+            links += r.to.len() as u64;
             refs.insert(n.id(), r);
         }
     }
-    let elements = expanded(xml, &refs)?;
-    if elements > MAX_NODES {
+    if links > MAX_LINKS {
+        return Err(FileError::TooComplex);
+    }
+    let done = expanded(&graph, &refs)?;
+    if done.size > MAX_NODES || done.text > MAX_ALL_TEXT {
         return Err(FileError::TooComplex);
     }
     Ok(Scan {
-        elements,
+        elements: done.size,
         patches: patches(xml),
     })
 }
 
+/// Refuses style sheets whose matching would take longer than any
+/// drawing needs: the parser tries every rule on every element, and a
+/// selector with `k` descendant combinators on every choice of `k` of
+/// the element's ancestors.
+fn check_style(xml: &Document, rules: &[simplecss::Rule]) -> Result<(), FileError> {
+    if rules.is_empty() {
+        return Ok(());
+    }
+    // Elements at each depth.
+    let mut at_depth: Vec<f64> = Vec::new();
+    let mut depth: Vec<usize> = Vec::new();
+    for n in xml.descendants().filter(|n| n.is_element()) {
+        let d = n.parent_element().and_then(|p| depth.get(p.id().get_usize())).map_or(0, |d| d + 1);
+        let i = n.id().get_usize();
+        if depth.len() <= i {
+            depth.resize(i + 1, 0);
+        }
+        depth[i] = d;
+        if at_depth.len() <= d {
+            at_depth.resize(d + 1, 0.0);
+        }
+        at_depth[d] += 1.0;
+    }
+    // Work of a selector with `k` descendant combinators.
+    let mut by_k: HashMap<usize, f64> = HashMap::new();
+    let mut work = 0.0;
+    for rule in rules {
+        let k = format!("{:?}", rule.selector).matches("combinator: Descendant").count();
+        work += *by_k.entry(k).or_insert_with(|| {
+            let choices = |d: usize| -> f64 {
+                // d choose k, in floating point (it may be huge).
+                (0..k.min(d + 1)).fold(1.0, |c, i| c * (d - i) as f64 / (i + 1) as f64).max(1.0)
+            };
+            at_depth.iter().enumerate().map(|(d, n)| n * choices(d)).sum()
+        });
+        if work > MAX_STYLE_WORK {
+            return Err(FileError::TooComplex);
+        }
+    }
+    Ok(())
+}
+
 /// The element `n`'s references (its markers inherited from its parent's
 /// in `done`).
-fn element_refs<'a>(
-    n: Node<'a, '_>,
-    ids: &HashMap<&str, Node<'a, '_>>,
+fn element_refs(
+    n: Node,
+    graph: &Graph,
     rules: &[&simplecss::Rule],
     done: &HashMap<NodeId, Refs>,
 ) -> Refs {
@@ -135,12 +236,12 @@ fn element_refs<'a>(
             "marker-end" => &[2],
             _ => &[],
         };
-        let targets = urls(value).filter_map(|id| ids.get(id)).copied();
+        let mut targets = urls(value).filter_map(|id| graph.id(id));
         if slots.is_empty() {
-            out.to.extend(targets.map(|t| (t.id(), copies_per_use(t))));
+            out.to.extend(targets.map(|t| (t, Copies::PerUse)));
             return;
         }
-        let target = targets.map(|t| t.id()).next();
+        let target = targets.next();
         for &s in slots {
             out.markers[s] = target;
         }
@@ -164,10 +265,10 @@ fn element_refs<'a>(
     let href = n
         .attribute(("http://www.w3.org/1999/xlink", "href"))
         .or_else(|| n.attribute("href"));
-    if let Some(t) = href.and_then(|h| h.trim().strip_prefix('#')).and_then(|id| ids.get(id)) {
+    if let Some(t) = href.and_then(|h| h.trim().strip_prefix('#')).and_then(|id| graph.id(id)) {
         // Copied where it is used; others (a gradient's stops) read once.
         let copies = u64::from(matches!(n.tag_name().name(), "use" | "feImage"));
-        out.to.push((t.id(), copies));
+        out.to.push((t, Copies::Fixed(copies)));
     }
     out
 }
@@ -218,71 +319,153 @@ fn vertices(n: Node) -> u64 {
     runs / 2 + 1
 }
 
-/// Elements of the tree once every copy is made (saturating: a cycle,
+/// What an element (or an id) makes once its copies are: elements,
+/// longest chain of references, vertices markers would be drawn on,
+/// characters of text laid out.
+#[derive(Clone, Copy, Default)]
+struct Done {
+    size: u64,
+    chain: u32,
+    vertices: u64,
+    text: u64,
+    /// For an id: the most of its elements' size, vertices and text times
+    /// the copies each use makes ([`copies_per_use`]).
+    per_use: (u64, u64, u64),
+}
+
+impl Done {
+    /// The larger of each.
+    fn max(self, o: Self) -> Self {
+        Self {
+            size: self.size.max(o.size),
+            chain: self.chain.max(o.chain),
+            vertices: self.vertices.max(o.vertices),
+            text: self.text.max(o.text),
+            per_use: (
+                self.per_use.0.max(o.per_use.0),
+                self.per_use.1.max(o.per_use.1),
+                self.per_use.2.max(o.per_use.2),
+            ),
+        }
+    }
+
+    /// Its size, vertices and text, `copies` times.
+    fn copied(&self, copies: Copies) -> (u64, u64, u64) {
+        match copies {
+            Copies::Fixed(k) => (
+                self.size.saturating_mul(k),
+                self.vertices.saturating_mul(k),
+                self.text.saturating_mul(k),
+            ),
+            Copies::PerUse => self.per_use,
+        }
+    }
+}
+
+/// Characters of text each element holds directly, laid out (within a
+/// `<text>`).
+fn own_text(xml: &Document) -> HashMap<NodeId, u64> {
+    let mut out: HashMap<NodeId, u64> = HashMap::new();
+    let mut end = 0;
+    for n in xml.descendants() {
+        let id = n.id().get_usize();
+        if id > end && n.is_element() && n.has_tag_name("text") {
+            end = n.descendants().next_back().map_or(id, |d| d.id().get_usize());
+        }
+        if id <= end
+            && n.is_text()
+            && let Some(p) = n.parent()
+        {
+            *out.entry(p.id()).or_default() += n.text().map_or(0, |t| t.chars().count()) as u64;
+        }
+    }
+    out
+}
+
+/// What the root element makes once every copy is (saturating: a cycle,
 /// broken by the parser, counts once), refused past [`MAX_CHAIN`]
 /// references in a row. Depth first without recursion: files nest
 /// deeply.
-fn expanded(xml: &Document, refs: &HashMap<NodeId, Refs>) -> Result<u64, FileError> {
-    // Children (no chain), then references (one more in the chain).
-    let deps = |n: &Node| -> Vec<(NodeId, bool)> {
-        let children = n.children().filter(|c| c.is_element()).map(|c| (c.id(), false));
+fn expanded(graph: &Graph, refs: &HashMap<NodeId, Refs>) -> Result<Done, FileError> {
+    let xml = graph.xml;
+    let text = own_text(xml);
+    let node = |key: usize| (key < graph.nodes).then(|| xml.get_node(NodeId::from(key))).flatten();
+    // Children (no chain) and references (one more in the chain) of an
+    // element; the elements of an id.
+    let deps = |key: usize| -> Vec<usize> {
+        let Some(n) = node(key) else {
+            return graph.elements(key).iter().map(|e| e.id().get_usize()).collect();
+        };
+        let children = n.children().filter(|c| c.is_element()).map(|c| c.id().get_usize());
         let r = refs.get(&n.id());
-        let to = r.into_iter().flat_map(|r| r.to.iter().map(|(t, _)| (*t, true)));
-        let markers = r.into_iter().flat_map(|r| r.markers.iter().flatten().map(|m| (*m, true)));
+        let to = r.into_iter().flat_map(|r| r.to.iter().map(|(t, _)| *t));
+        let markers = r.into_iter().flat_map(|r| r.markers.iter().flatten().copied());
         children.chain(to).chain(markers).collect()
     };
-    /// Elements, longest chain, vertices markers would be drawn on.
-    #[derive(Clone, Copy)]
-    struct Done {
-        size: u64,
-        chain: u32,
-        vertices: u64,
-    }
     let cycle = Done {
         size: 1,
-        chain: 0,
-        vertices: 0,
+        ..Done::default()
     };
-    let mut done: HashMap<NodeId, Done> = HashMap::new();
-    let mut open: HashSet<NodeId> = HashSet::new();
-    let root = xml.root_element();
+    let mut done: HashMap<usize, Done> = HashMap::new();
+    let mut open: HashSet<usize> = HashSet::new();
+    let root = xml.root_element().id().get_usize();
     let mut stack = vec![(root, false)];
-    while let Some((n, ready)) = stack.pop() {
-        if done.contains_key(&n.id()) {
+    while let Some((key, ready)) = stack.pop() {
+        if done.contains_key(&key) {
             continue;
         }
         if !ready {
-            if !open.insert(n.id()) {
+            if !open.insert(key) {
                 continue;
             }
-            stack.push((n, true));
-            for (d, _) in deps(&n) {
+            stack.push((key, true));
+            for d in deps(key) {
                 if !done.contains_key(&d) && !open.contains(&d) {
-                    stack.push((xml.get_node(d).unwrap_or(n), false));
+                    stack.push((d, false));
                 }
             }
             continue;
         }
         // A dependency still open is an ancestor: a cycle, counted once.
-        let get = |d: &NodeId| done.get(d).copied().unwrap_or(cycle);
+        let get = |d: &usize| done.get(d).copied().unwrap_or(cycle);
+        let Some(n) = node(key) else {
+            // An id: the most any of its elements makes.
+            let d = graph.elements(key).iter().fold(Done::default(), |d, e| {
+                let mut e_done = get(&e.id().get_usize());
+                let k = copies_per_use(*e);
+                e_done.per_use = (
+                    e_done.size.saturating_mul(k),
+                    e_done.vertices.saturating_mul(k),
+                    e_done.text.saturating_mul(k),
+                );
+                d.max(e_done)
+            });
+            done.insert(key, d);
+            open.remove(&key);
+            continue;
+        };
         let mut d = Done {
             size: 1,
-            chain: 0,
             vertices: vertices(n),
+            text: text.get(&n.id()).copied().unwrap_or(0),
+            ..Done::default()
         };
         for c in n.children().filter(|c| c.is_element()) {
-            let c = get(&c.id());
+            let c = get(&c.id().get_usize());
             d.size = d.size.saturating_add(c.size);
             d.chain = d.chain.max(c.chain);
             d.vertices = d.vertices.saturating_add(c.vertices);
+            d.text = d.text.saturating_add(c.text);
         }
         if let Some(r) = refs.get(&n.id()) {
             for (t, copies) in &r.to {
-                let t = get(t);
-                d.size = d.size.saturating_add(t.size.saturating_mul(*copies));
-                d.chain = d.chain.max(t.chain + 1);
+                let t_done = get(t);
+                let (size, vertices, text) = t_done.copied(*copies);
+                d.size = d.size.saturating_add(size);
+                d.chain = d.chain.max(t_done.chain + 1);
                 // A <use> draws markers on its copy's shapes.
-                d.vertices = d.vertices.saturating_add(t.vertices.saturating_mul(*copies));
+                d.vertices = d.vertices.saturating_add(vertices);
+                d.text = d.text.saturating_add(text);
             }
             // Its markers drawn at each vertex of its shapes (inherited
             // by its children, which count their own).
@@ -294,16 +477,17 @@ fn expanded(xml: &Document, refs: &HashMap<NodeId, Refs>) -> Result<u64, FileErr
             for m in r.markers.iter().flatten() {
                 let m = get(m);
                 d.size = d.size.saturating_add(m.size.saturating_mul(instances));
+                d.text = d.text.saturating_add(m.text.saturating_mul(instances));
                 d.chain = d.chain.max(m.chain + 1);
             }
         }
         if d.chain > MAX_CHAIN {
             return Err(FileError::TooComplex);
         }
-        done.insert(n.id(), d);
-        open.remove(&n.id());
+        done.insert(key, d);
+        open.remove(&key);
     }
-    Ok(done.get(&root.id()).map_or(0, |d| d.size))
+    Ok(done.get(&root).copied().unwrap_or_default())
 }
 
 /// Refuses text past [`MAX_TEXT`] characters in one element, or
