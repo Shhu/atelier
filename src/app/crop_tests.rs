@@ -498,8 +498,12 @@ fn delete_cropped_pixels_leaves_texts_shapes_and_artboards_whole() {
     d.crop_area(PixelRect { x: 100, y: 100, w: 50, h: 50 }, true);
     let l = &d.layers[shape_at];
     assert!(l.shape.is_some(), "still a shape");
-    let moved = l.content_bounds().expect("whole");
-    assert_eq!((moved.w, moved.h, moved.x, moved.y), (bounds.w, bounds.h, bounds.x - 100, bounds.y - 100));
+    // The vector whole; its pixels over the canvas and room around it.
+    let b = d.shape_in_canvas(shape_at).unwrap().path.bounds().unwrap();
+    assert_eq!((b.min, b.max), (pt(-90.0, -90.0), pt(290.0, 190.0)));
+    let moved = l.content_bounds().expect("shown");
+    assert!(moved.x <= 0 && moved.y <= 0 && moved.w >= 50 && moved.h >= 50, "{moved:?}");
+    assert!(moved.w < bounds.w, "{moved:?}");
     assert_eq!(d.layers[plain_at].rect(), PixelRect { x: 0, y: 0, w: 50, h: 50 }, "pixels are cut");
 
     // Artboards: the board is cut to the box, what it holds to the board

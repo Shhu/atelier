@@ -82,7 +82,7 @@ pub use styles_jobs::{
     styles_area_with, styles_of, styles_pending, styles_with, watch_styles_only,
 };
 pub use transform::{Target as TransformTarget, Transformed, transformed_selection};
-pub use vectors::{PathRef, SavedPath};
+pub use vectors::{PathRef, RenderedShape, SavedPath, render_shape, shape_area};
 
 const MAX_UNDO: usize = 50;
 
@@ -1615,6 +1615,11 @@ impl Document {
         self.undo.back().map(|s| s.state.id)
     }
 
+    /// The number of the last step recorded (see [`Self::history_numbers`]).
+    pub fn last_step_seq(&self) -> Option<u64> {
+        self.undo.back().map(|s| s.seq)
+    }
+
     /// The history position now, for [`Self::history_follows`]: a result
     /// computed in the background from the current state still applies
     /// after steps recorded forward, but never over a state it was not
@@ -2818,6 +2823,8 @@ impl Document {
         self.follow_measures((width, height), |px, py| (px - x as f32, py - y as f32));
         self.map_canvas_masks(|m| mask_ops::recanvas(m, x, y, width, height));
         self.canvas = (width, height);
+        // The shapes as far as the new canvas reaches.
+        self.refresh_shapes(None);
     }
 
     /// Image Rotation (Image menu): the whole image turns by `degrees`

@@ -3905,3 +3905,8 @@ dock-menu-workspace = Espace de travail
 trc-failed = Ces réglages n'ont pas pu être vectorisés.
 trc-status-low-memory = Les calques vectorisés demanderaient plus de mémoire qu'il n'y en a de libre maintenant (environ { $memory } Go) : essayez moins de couleurs.
 trc-palette-keywords = vectoriser vectorisation tracer bitmap
+
+
+## Vector operations: too much to make ($what: the command's name)
+vop-status-too-many = { $what } : { $count } copies, plus que les { $max } permises.
+vop-status-too-large = { $what } : les nouveaux calques demanderaient environ { $size } Go, plus que la mémoire libre.

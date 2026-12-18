@@ -11,7 +11,8 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use image::{GrayImage, RgbaImage, imageops};
 use rayon::prelude::*;
 
-use super::geom::{Anchor, Cubic, Path, PathOp, Pt, SubPath, cubic_at, pt};
+use super::fitting::{self, V};
+use super::geom::{Anchor, Cubic, Path, PathOp, Pt, SubPath, pt};
 use super::raster::fill_coverage;
 use super::trace::contours_unless;
 use crate::document::PixelRect;
@@ -852,13 +853,7 @@ fn fitted(points: &[Pt], fit: &Fit, origin: Pt) -> Option<(f32, SubPath)> {
 
 /// Shoelace area: negative for a counterclockwise loop on screen (y down).
 fn signed_area(points: &[Pt]) -> f32 {
-    let n = points.len();
-    let mut a = 0.0;
-    for i in 0..n {
-        let (p, q) = (points[i], points[(i + 1) % n]);
-        a += p.x * q.y - q.x * p.y;
-    }
-    a / 2.0
+    fitting::signed_area(points) as f32
 }
 
 fn normalized(v: Pt) -> Pt {
@@ -949,7 +944,7 @@ fn fit_loop(raw: &[Pt], fit: &Fit) -> Option<SubPath> {
         run.push(points[0]);
         let t = normalized(points[1] - points[n - 1]);
         let mut cubics = Vec::new();
-        fit_cubic(&run, t, -t, fit.error, &mut cubics, 0);
+        fit_cubic(&run, t, -t, fit.error, &mut cubics);
         push(&cubics, false);
     } else {
         for (j, &a) in corners.iter().enumerate() {
@@ -961,7 +956,7 @@ fn fit_loop(raw: &[Pt], fit: &Fit) -> Option<SubPath> {
             let t1 = normalized(run[reach] - run[0]);
             let t2 = normalized(run[m - 1 - reach] - run[m - 1]);
             let mut cubics = Vec::new();
-            fit_cubic(&run, t1, t2, fit.error, &mut cubics, 0);
+            fit_cubic(&run, t1, t2, fit.error, &mut cubics);
             push(&cubics, true);
         }
     }
@@ -1000,140 +995,13 @@ fn merge(pairs: Vec<Anchor>) -> Vec<Anchor> {
     out
 }
 
-/// Distance from `p` to the segment `a`–`b`.
-fn to_segment(p: Pt, a: Pt, b: Pt) -> f32 {
-    let d = b - a;
-    let l = d.dot(d);
-    let t = if l > 0.0 {
-        ((p - a).dot(d) / l).clamp(0.0, 1.0)
-    } else {
-        0.0
-    };
-    p.dist(a + d * t)
-}
-
 /// Cubics through the points `d` within `error`, leaving along `t1` and
 /// arriving back along `t2` (unit vectors).
-fn fit_cubic(d: &[Pt], t1: Pt, t2: Pt, error: f32, out: &mut Vec<Cubic>, depth: u32) {
-    let n = d.len();
-    let (first, last) = (d[0], d[n - 1]);
-    let chord = first.dist(last);
-    if n == 2 || depth > 20 {
-        let k = chord / 3.0;
-        out.push([first, first + t1 * k, last + t2 * k, last]);
-        return;
-    }
-    // Straight enough: a line.
-    let off = d[1..n - 1]
-        .iter()
-        .map(|p| to_segment(*p, first, last))
-        .fold(0.0f32, f32::max);
-    if off <= error * 0.5 && chord > 0.0 {
-        out.push([first, first, last, last]);
-        return;
-    }
-    let mut u = chord_params(d);
-    let mut bez = generate(d, &u, t1, t2);
-    let (mut worst, mut split) = max_error(d, &bez, &u);
-    if worst < error {
-        out.push(bez);
-        return;
-    }
-    if worst < error * 4.0 {
-        for _ in 0..4 {
-            u = reparameterize(d, &u, &bez);
-            bez = generate(d, &u, t1, t2);
-            (worst, split) = max_error(d, &bez, &u);
-            if worst < error {
-                out.push(bez);
-                return;
-            }
-        }
-    }
-    let split = split.clamp(1, n - 2);
-    let center = normalized(d[split - 1] - d[split + 1]);
-    fit_cubic(&d[..=split], t1, center, error, out, depth + 1);
-    fit_cubic(&d[split..], -center, t2, error, out, depth + 1);
-}
-
-/// Parameters of the points by their distance along them.
-fn chord_params(d: &[Pt]) -> Vec<f32> {
-    let mut u = Vec::with_capacity(d.len());
-    let mut s = 0.0;
-    u.push(0.0);
-    for w in d.windows(2) {
-        s += w[0].dist(w[1]);
-        u.push(s);
-    }
-    let total = s.max(1e-9);
-    u.iter_mut().for_each(|v| *v /= total);
-    u
-}
-
-/// The cubic (least squares) through the points at parameters `u`.
-fn generate(d: &[Pt], u: &[f32], t1: Pt, t2: Pt) -> Cubic {
-    let (first, last) = (d[0], d[d.len() - 1]);
-    let (mut c00, mut c01, mut c11, mut x0, mut x1) = (0.0f32, 0.0, 0.0, 0.0, 0.0);
-    for (p, &t) in d.iter().zip(u) {
-        let s = 1.0 - t;
-        let (b0, b1, b2, b3) = (s * s * s, 3.0 * t * s * s, 3.0 * t * t * s, t * t * t);
-        let (a0, a1) = (t1 * b1, t2 * b2);
-        c00 += a0.dot(a0);
-        c01 += a0.dot(a1);
-        c11 += a1.dot(a1);
-        let rest = *p - (first * (b0 + b1) + last * (b2 + b3));
-        x0 += a0.dot(rest);
-        x1 += a1.dot(rest);
-    }
-    let det = c00 * c11 - c01 * c01;
-    let (mut al, mut ar) = if det.abs() > 1e-12 {
-        ((x0 * c11 - x1 * c01) / det, (c00 * x1 - c01 * x0) / det)
-    } else {
-        (0.0, 0.0)
-    };
-    let chord = first.dist(last);
-    let eps = 1e-6 * chord;
-    if al < eps || ar < eps || al > chord * 2.0 || ar > chord * 2.0 {
-        al = chord / 3.0;
-        ar = chord / 3.0;
-    }
-    [first, first + t1 * al, last + t2 * ar, last]
-}
-
-/// Largest squared distance of the points to the cubic, and where.
-fn max_error(d: &[Pt], bez: &Cubic, u: &[f32]) -> (f32, usize) {
-    let mut worst = (0.0f32, d.len() / 2);
-    for i in 1..d.len() - 1 {
-        let e = cubic_at(bez, u[i]).dist(d[i]);
-        if e > worst.0 {
-            worst = (e, i);
-        }
-    }
-    worst
-}
-
-/// Parameters moved by a Newton step toward the nearest points.
-fn reparameterize(d: &[Pt], u: &[f32], bez: &Cubic) -> Vec<f32> {
-    let [p0, p1, p2, p3] = *bez;
-    let q1 = [(p1 - p0) * 3.0, (p2 - p1) * 3.0, (p3 - p2) * 3.0];
-    let q2 = [(q1[1] - q1[0]) * 2.0, (q1[2] - q1[1]) * 2.0];
-    d.iter()
-        .zip(u)
-        .map(|(p, &t)| {
-            let s = 1.0 - t;
-            let q = cubic_at(bez, t);
-            let d1 = q1[0] * (s * s) + q1[1] * (2.0 * s * t) + q1[2] * (t * t);
-            let d2 = q2[0] * s + q2[1] * t;
-            let diff = q - *p;
-            let num = diff.dot(d1);
-            let den = d1.dot(d1) + diff.dot(d2);
-            if den.abs() < 1e-12 {
-                t
-            } else {
-                (t - num / den).clamp(0.0, 1.0)
-            }
-        })
-        .collect()
+fn fit_cubic(d: &[Pt], t1: Pt, t2: Pt, error: f32, out: &mut Vec<Cubic>) {
+    let points: Vec<V> = d.iter().map(|&p| V::from(p)).collect();
+    let mut cubics = Vec::new();
+    fitting::fit_cubics(&points, t1.into(), t2.into(), error as f64, true, &mut cubics);
+    out.extend(cubics.iter().map(|b| b.map(V::pt)));
 }
 
 #[cfg(test)]

@@ -237,72 +237,99 @@ fn mix_live(a: &Live, b: &Live, t: f32) -> Option<Live> {
 
 /// A component with its anchors in the other direction.
 fn reversed(s: &SubPath) -> SubPath {
-    let anchors = s
-        .anchors
-        .iter()
-        .rev()
-        .map(|a| Anchor {
-            before: a.after,
-            after: a.before,
-            ..*a
-        })
-        .collect();
+    let mut r = s.clone();
+    super::path_edit::reverse(&mut r);
+    r
+}
+
+/// Signed area of a component's outline (its sign: its direction).
+fn signed_area(s: &SubPath) -> f64 {
+    super::fitting::signed_area(&s.flatten(0.5))
+}
+
+/// The same outline with `n` anchors (at least): the segments cut in
+/// equal parts, as many cuts each as its share of the length (in one
+/// pass).
+fn with_anchors(s: &SubPath, n: usize) -> SubPath {
+    let len = s.anchors.len();
+    if len == 0 || len >= n {
+        return s.clone();
+    }
+    let count = s.segment_count();
+    if count == 0 {
+        // A single point: repeated.
+        return SubPath {
+            anchors: vec![s.anchors[0]; n],
+            ..s.clone()
+        };
+    }
+    let extra = n - len;
+    let size = |i: usize| {
+        let [p0, c1, c2, p3] = s.segment(i);
+        (p0.dist(c1) + c1.dist(c2) + c2.dist(p3)) as f64
+    };
+    let sizes: Vec<f64> = (0..count).map(size).collect();
+    let total: f64 = sizes.iter().sum();
+    let share = |i: usize| {
+        if total > 0.0 {
+            extra as f64 * sizes[i] / total
+        } else {
+            extra as f64 / count as f64
+        }
+    };
+    let mut cuts: Vec<usize> = (0..count).map(|i| share(i).floor() as usize).collect();
+    // The cuts left to the largest remainders.
+    let left = extra.saturating_sub(cuts.iter().sum());
+    if left > 0 {
+        let mut order: Vec<usize> = (0..count).collect();
+        let rest = |i: usize| share(i) - share(i).floor();
+        order.sort_by(|&x, &y| rest(y).total_cmp(&rest(x)).then(x.cmp(&y)));
+        for &i in order.iter().cycle().take(left) {
+            cuts[i] += 1;
+        }
+    }
+    let mut anchors: Vec<Anchor> = Vec::with_capacity(n);
+    anchors.extend_from_slice(&s.anchors);
+    // Rebuilt: each anchor, then the anchors cut into its next segment.
+    let mut out: Vec<Anchor> = Vec::with_capacity(n);
+    for i in 0..len {
+        let mut a = anchors[i];
+        if i < count && cuts[i] > 0 {
+            let next = (i + 1) % len;
+            let parts = cuts[i] + 1;
+            let mut rest = s.segment(i);
+            let straight = rest[1] == rest[0] && rest[2] == rest[3];
+            for j in 0..cuts[i] {
+                let (l, r) = split_cubic(rest, 1.0 / (parts - j) as f32);
+                a.after = l[1];
+                out.push(a);
+                a = Anchor {
+                    p: l[3],
+                    before: l[2],
+                    after: r[1],
+                    smooth: !straight,
+                };
+                rest = r;
+            }
+            a.after = rest[1];
+            out.push(a);
+            if next == 0 {
+                out[0].before = rest[2];
+            } else {
+                anchors[next].before = rest[2];
+            }
+        } else {
+            out.push(a);
+        }
+    }
     SubPath {
-        anchors,
+        anchors: out,
         ..s.clone()
     }
 }
 
-/// Signed area of a component's outline (its sign: its direction).
-fn signed_area(s: &SubPath) -> f32 {
-    let q = s.flatten(0.5);
-    let n = q.len();
-    (0..n)
-        .map(|i| q[i].x * q[(i + 1) % n].y - q[(i + 1) % n].x * q[i].y)
-        .sum::<f32>()
-        / 2.0
-}
-
-/// The same outline with `n` anchors (at least): the longest segments cut
-/// in two.
-fn with_anchors(s: &SubPath, n: usize) -> SubPath {
-    let mut out = s.clone();
-    if out.anchors.is_empty() {
-        return out;
-    }
-    while out.anchors.len() < n {
-        let count = out.segment_count();
-        if count == 0 {
-            // A single point: repeated.
-            let a = out.anchors[0];
-            out.anchors.push(a);
-            continue;
-        }
-        let size = |i: usize| {
-            let [p0, c1, c2, p3] = out.segment(i);
-            p0.dist(c1) + c1.dist(c2) + c2.dist(p3)
-        };
-        let seg = (0..count)
-            .max_by(|&x, &y| size(x).total_cmp(&size(y)))
-            .expect("segments");
-        let next = (seg + 1) % out.anchors.len();
-        let [p0, c1, c2, p3] = out.segment(seg);
-        let (l, r) = split_cubic([p0, c1, c2, p3], 0.5);
-        out.anchors[seg].after = l[1];
-        out.anchors[next].before = r[2];
-        let straight = c1 == p0 && c2 == p3;
-        out.anchors.insert(
-            seg + 1,
-            Anchor {
-                p: l[3],
-                before: l[2],
-                after: r[1],
-                smooth: !straight,
-            },
-        );
-    }
-    out
-}
+/// Anchors compared all to all below this; beyond, by a sample.
+const EXACT_MATCH: usize = 256;
 
 /// Components `a` and `b` with as many anchors, the same direction and
 /// their first anchors in the same place, ready to be mixed.
@@ -318,8 +345,12 @@ fn matched(a: &SubPath, b: &SubPath) -> (SubPath, SubPath) {
         }
         let center = |s: &SubPath| s.bounds().map_or(pt(0.0, 0.0), |x| x.center());
         let (ca, cb) = (center(&a), center(&b));
+        // The rotation of `b` whose anchors fall nearest `a`'s (on a
+        // sample of them for large outlines).
+        let step = n.div_ceil(EXACT_MATCH).max(1);
         let cost = |k: usize| -> f32 {
             (0..n)
+                .step_by(step)
                 .map(|i| {
                     let d = (a.anchors[i].p - ca) - (b.anchors[(i + k) % n].p - cb);
                     d.dot(d)
@@ -626,5 +657,59 @@ mod tests {
             let _ = blend_steps(x, y, Spacing::Distance(0.0));
         }
         assert_eq!(blend(&a, &a, 3000).len(), MAX_STEPS);
+    }
+
+    /// A closed outline of `n` anchors, round and a little wavy.
+    fn wavy(n: usize) -> SubPath {
+        SubPath::polygon((0..n).map(|i| {
+            let a = i as f32 / n as f32 * std::f32::consts::TAU;
+            let r = 200.0 + (i % 5) as f32;
+            pt(300.0 + r * a.cos(), 300.0 + r * a.sin())
+        }))
+    }
+
+    /// Seconds `f` takes (the best of three).
+    fn timed(f: impl Fn()) -> f64 {
+        (0..3)
+            .map(|_| {
+                let t = std::time::Instant::now();
+                f();
+                t.elapsed().as_secs_f64()
+            })
+            .fold(f64::MAX, f64::min)
+    }
+
+    #[test]
+    fn matching_outlines_grows_linearly() {
+        // Anchors added in one pass, along the outline: the same outline.
+        let square = SubPath::polygon([pt(0.0, 0.0), pt(30.0, 0.0), pt(30.0, 10.0), pt(0.0, 10.0)]);
+        let more = with_anchors(&square, 12);
+        assert_eq!(more.anchors.len(), 12);
+        assert!(more.anchors.iter().all(|a| {
+            let on_x = (a.p.y == 0.0 || a.p.y == 10.0) && (0.0..=30.0).contains(&a.p.x);
+            let on_y = (a.p.x == 0.0 || a.p.x == 30.0) && (0.0..=10.0).contains(&a.p.y);
+            on_x || on_y
+        }));
+        // The long sides get more of them.
+        let top = more.anchors.iter().filter(|a| a.p.y == 0.0).count();
+        assert!(top >= 5, "{top}");
+        // A rectangle blended with a large outline: linear, not quadratic
+        // (geom M1, code M1: 16k anchors took 3.3 s).
+        let blend_with = |n: usize| {
+            let big = Shape {
+                path: Path {
+                    subpaths: vec![wavy(n)],
+                },
+                live: None,
+                ..rect(0.0, 0.0, 1.0, 1.0)
+            };
+            let small = rect(10.0, 10.0, 50.0, 30.0);
+            move || {
+                let steps = blend(&small, &big, 1);
+                assert_eq!(steps[0].path.subpaths[0].anchors.len(), n);
+            }
+        };
+        let (small, large) = (timed(blend_with(2000)), timed(blend_with(20_000)));
+        assert!(large < small * 40.0 + 0.05, "{small} s, then {large} s");
     }
 }

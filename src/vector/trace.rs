@@ -148,47 +148,10 @@ fn inside(poly: &[Pt], p: Pt) -> bool {
     odd
 }
 
-/// Distance from `p` to the segment `a`–`b`.
-fn to_segment(p: Pt, a: Pt, b: Pt) -> f32 {
-    let d = b - a;
-    let l = d.dot(d);
-    let t = if l > 0.0 {
-        ((p - a).dot(d) / l).clamp(0.0, 1.0)
-    } else {
-        0.0
-    };
-    p.dist(a + d * t)
-}
-
 /// A closed polygon with as few points as keep within `tolerance` of it
 /// (Ramer–Douglas–Peucker, from its first point and the farthest one).
 fn simplify(points: &[Pt], tolerance: f32) -> Vec<Pt> {
-    let n = points.len();
-    let far = (0..n)
-        .max_by(|&i, &j| {
-            points[i]
-                .dist(points[0])
-                .total_cmp(&points[j].dist(points[0]))
-        })
-        .unwrap_or(0);
-    let ring: Vec<Pt> = points.iter().chain(points).copied().collect();
-    let mut kept = vec![false; n + 1];
-    // Spans still to examine (indices in `ring`, ends kept).
-    let mut spans = vec![(0, far), (far, n)];
-    kept[0] = true;
-    kept[far] = true;
-    while let Some((a, b)) = spans.pop() {
-        let far = (a + 1..b)
-            .map(|i| (i, to_segment(ring[i], ring[a], ring[b])))
-            .max_by(|x, y| x.1.total_cmp(&y.1));
-        if let Some((i, d)) = far
-            && d > tolerance
-        {
-            kept[i] = true;
-            spans.extend([(a, i), (i, b)]);
-        }
-    }
-    (0..n).filter(|&i| kept[i]).map(|i| ring[i]).collect()
+    super::fitting::simplify(points, true, tolerance as f64)
 }
 
 /// Anchors at the points: smooth (tangent to their neighbors) where the

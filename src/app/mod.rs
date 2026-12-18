@@ -3237,6 +3237,7 @@ impl AtelierApp {
             || self.updates.modal()
             || self.vector.figures.dialog.is_some()
             || self.vector.edit.dialog.is_some()
+            || self.vop.busy()
     }
 
     fn handle_shortcuts(&mut self, ctx: &egui::Context) {
@@ -4209,6 +4210,9 @@ fn document_shortcuts() -> Vec<(KeyboardShortcut, Action)> {
         // AZERTY: "/" is typed with Shift.
         (SHORTCUT_TOGGLE_LOCK_SHIFTED, Action::ToggleLock),
         (SHORTCUT_NEW_LAYER_ALT, Action::NewLayer),
+        // Layer via Copy with its dialog (none here), unless Average
+        // takes it (Path or Direct Selection).
+        (vector_edit::SHORTCUT_AVERAGE, Action::LayerFromSelection),
         (
             workspace::SHORTCUT_LAYERS,
             Action::Workspace(workspace::Command::LayersPanel),

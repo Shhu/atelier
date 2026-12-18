@@ -850,20 +850,25 @@ fn intersect_or(a: PixelRect, b: PixelRect) -> PixelRect {
     super::intersect(a, b).unwrap_or(PixelRect { w: 0, h: 0, ..a })
 }
 
-/// The name of a copy of `name` ("Logo copy", then "Logo copy 2"…, a
-/// copy's copy numbered too), not `used` among `count` others.
-pub(crate) fn copy_name_among(name: &str, count: usize, used: impl Fn(&str) -> bool) -> String {
+/// What copies of a layer named `name` are named after: "Logo copy 3" →
+/// "Logo copy" → "Logo".
+pub(crate) fn copy_stem(name: &str) -> &str {
     let suffix = t!("doc-layer-copy-name", name = "");
-    // "Logo copy 3" → "Logo copy" → "Logo".
     let numbered = name
         .rsplit_once(' ')
         .filter(|(_, n)| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()))
         .map_or(name, |(s, _)| s);
-    let stem = numbered
+    numbered
         .strip_suffix(suffix.as_str())
         .filter(|s| !s.is_empty())
         .or_else(|| name.strip_suffix(suffix.as_str()).filter(|s| !s.is_empty()))
-        .unwrap_or(name);
+        .unwrap_or(name)
+}
+
+/// The name of a copy of `name` ("Logo copy", then "Logo copy 2"…, a
+/// copy's copy numbered too), not `used` among `count` others.
+pub(crate) fn copy_name_among(name: &str, count: usize, used: impl Fn(&str) -> bool) -> String {
+    let stem = copy_stem(name);
     let first = t!("doc-layer-copy-name", name = stem);
     if !used(&first) {
         return first;

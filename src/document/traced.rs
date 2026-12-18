@@ -6,13 +6,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use super::vectors::{render_shape, shape_area};
 use super::*;
 
-/// A shape layer made on another thread: its shape (layer coordinates),
-/// its position and its rendering.
-pub struct TracedLayer {
-    shape: Shape,
-    offset: (i64, i64),
-    image: RgbaImage,
-}
+/// A shape layer made on another thread: its shape, position and rendering.
+pub struct TracedLayer(super::vectors::RenderedShape);
 
 /// The memory [`traced_layers`] takes for `shapes`: their renderings.
 pub fn traced_bytes(shapes: &[Shape], limit: PixelRect) -> u64 {
@@ -41,12 +36,7 @@ pub fn traced_layers(
         if cancel.load(Ordering::Relaxed) {
             return None;
         }
-        let (shape, offset, image) = render_shape(shape, (0, 0), limit);
-        out.push(TracedLayer {
-            shape,
-            offset,
-            image,
-        });
+        out.push(TracedLayer(render_shape(shape, (0, 0), limit)));
         progress((n + 1) as f32 / total);
     }
     Some(out)
@@ -78,7 +68,7 @@ impl Document {
         }
         for (name, t) in layers {
             let mut layer = self.make_layer(name, RgbaImage::new(0, 0), (0, 0));
-            layer.put_shape(t.shape, t.offset, t.image);
+            layer.set_rendered(t.0);
             self.insert_layer(layer);
         }
         if grouped {

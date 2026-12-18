@@ -13,6 +13,7 @@ use i_overlay::mesh::float::outline::offset::OutlineOffset;
 use i_overlay::mesh::float::stroke::offset::StrokeOffset;
 use i_overlay::mesh::float::style::{LineCap, LineJoin, OutlineStyle, StrokeStyle as IStroke};
 
+use super::fitting::{Bez, V, fit_cubics, signed_area, simplify};
 use super::geom::{Anchor, Path, PathOp, Pt, SubPath, pt};
 use super::raster::{Cap, Join, MITER_LIMIT, StrokeStyle};
 use super::shape::{Align, Shape};
@@ -32,6 +33,13 @@ const CORNER: f64 = 0.6;
 const ROUND_STEP: f64 = 0.04;
 /// Coordinates beyond this are ignored (px): no geometry that large.
 const FAR: f32 = 1.0e7;
+/// How far the flattened outlines may be simplified before their
+/// overlays (px).
+const SIMPLIFY: f64 = 0.05;
+/// Most points the overlays take (more: simplified more).
+const MAX_POINTS: usize = 200_000;
+/// Most dashes outlined (more: the stroke outlined solid).
+const MAX_DASHES: f64 = 100_000.0;
 
 fn to_p(q: Pt) -> P {
     [q.x as f64, q.y as f64]
@@ -42,8 +50,8 @@ fn usable(q: Pt) -> bool {
 }
 
 /// A component's outline flattened (closing point not repeated), its
-/// unusable and repeated points dropped.
-fn polyline(s: &SubPath) -> Vec<P> {
+/// unusable and repeated points dropped, simplified within `eps`.
+fn polyline(s: &SubPath, eps: f64) -> Vec<P> {
     let mut out: Vec<P> = Vec::new();
     for q in s.flatten(FLATTEN) {
         if !usable(q) {
@@ -60,7 +68,24 @@ fn polyline(s: &SubPath) -> Vec<P> {
     if s.closed && out.len() > 1 && out[0] == out[out.len() - 1] {
         out.pop();
     }
-    out
+    simplify(&out, s.closed, eps)
+}
+
+/// The components' polylines (see [`polyline`]), with at most
+/// [`MAX_POINTS`] points in all: simplified more if need be.
+fn polylines<'a>(subs: impl Iterator<Item = &'a SubPath>) -> Vec<(&'a SubPath, Vec<P>)> {
+    let mut lines: Vec<(&SubPath, Vec<P>)> = subs.map(|s| (s, polyline(s, SIMPLIFY))).collect();
+    let mut eps = SIMPLIFY;
+    loop {
+        let total: usize = lines.iter().map(|(_, l)| l.len()).sum();
+        if total <= MAX_POINTS {
+            return lines;
+        }
+        eps *= (total as f64 / MAX_POINTS as f64).max(2.0);
+        for (s, l) in &mut lines {
+            *l = simplify(l, s.closed, eps);
+        }
+    }
 }
 
 fn rule(op: PathOp) -> OverlayRule {
@@ -72,21 +97,135 @@ fn rule(op: PathOp) -> OverlayRule {
     }
 }
 
+/// Areas with their bounding box (`None`: empty).
+#[derive(Default)]
+struct Set {
+    shapes: Areas,
+    bounds: Option<[f64; 4]>,
+}
+
+// Points taken by the overlays of `area` so far (tests: the work done).
+#[cfg(test)]
+thread_local! {
+    static OVERLAID: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+fn overlay(a: &Areas, b: &Areas, rule: OverlayRule) -> Areas {
+    #[cfg(test)]
+    OVERLAID.with(|c| {
+        let n: usize = a.iter().chain(b).flatten().map(Vec::len).sum();
+        c.set(c.get() + n);
+    });
+    a.overlay(b, rule, FillRule::NonZero)
+}
+
+impl Set {
+    fn of(shapes: Areas) -> Set {
+        let bounds = shapes
+            .iter()
+            .flat_map(|s| s.first())
+            .flatten()
+            .fold(None, |b: Option<[f64; 4]>, p| {
+                Some(b.map_or([p[0], p[1], p[0], p[1]], |b| {
+                    [b[0].min(p[0]), b[1].min(p[1]), b[2].max(p[0]), b[3].max(p[1])]
+                }))
+            });
+        Set { shapes, bounds }
+    }
+
+    fn apart(&self, o: &Set) -> bool {
+        match (self.bounds, o.bounds) {
+            (Some(a), Some(b)) => a[2] < b[0] || b[2] < a[0] || a[3] < b[1] || b[3] < a[1],
+            _ => true,
+        }
+    }
+
+    fn union(mut self, o: Set) -> Set {
+        if o.bounds.is_none() {
+            return self;
+        }
+        if self.bounds.is_none() {
+            return o;
+        }
+        if self.apart(&o) {
+            // Side by side: both as they are.
+            let b = (self.bounds.unwrap_or_default(), o.bounds.unwrap_or_default());
+            self.shapes.extend(o.shapes);
+            self.bounds = Some([
+                b.0[0].min(b.1[0]),
+                b.0[1].min(b.1[1]),
+                b.0[2].max(b.1[2]),
+                b.0[3].max(b.1[3]),
+            ]);
+            return self;
+        }
+        Set::of(overlay(&self.shapes, &o.shapes, OverlayRule::Union))
+    }
+
+    fn minus(self, o: &Set) -> Set {
+        if self.apart(o) {
+            return self;
+        }
+        Set::of(overlay(&self.shapes, &o.shapes, OverlayRule::Difference))
+    }
+}
+
+/// Components each combined with (`true`) or subtracted from what is
+/// below them, from the bottom: where the topmost covering a point
+/// combines (in), where it subtracts (out). Halves merged two by two, so
+/// that each point goes through a few overlays only.
+fn painted(mut parts: Vec<(bool, Set)>, out: bool) -> (Set, Set) {
+    if parts.len() == 1 {
+        let (combine, set) = parts.pop().expect("one");
+        return if combine {
+            (set, Set::default())
+        } else {
+            (Set::default(), set)
+        };
+    }
+    let upper = parts.split_off(parts.len() / 2);
+    let (lower_in, lower_out) = painted(parts, true);
+    let (upper_in, upper_out) = painted(upper, true);
+    let inside = lower_in.minus(&upper_out);
+    let outside = if out {
+        lower_out.minus(&upper_in).union(upper_out)
+    } else {
+        Set::default()
+    };
+    (inside.union(upper_in), outside)
+}
+
 /// The area `path` fills: each component nonzero (implicitly closed),
 /// combined with those below it by its operation, as the shape layers
 /// draw it.
 pub fn area(path: &Path) -> Areas {
-    let mut acc: Option<Areas> = None;
-    for s in path.subpaths.iter().filter(|s| s.anchors.len() >= 2) {
-        let c = polyline(s);
-        let part = if c.len() >= 3 { vec![c] } else { Vec::new() };
-        acc = Some(match acc {
-            // The bottom component is the base, whatever its operation.
-            None => part.simplify_shape(FillRule::NonZero),
-            Some(a) => a.overlay(&part, rule(s.op), FillRule::NonZero),
-        });
+    let mut acc = Set::default();
+    // Combined and subtracted components not yet applied.
+    let mut run: Vec<(bool, Set)> = Vec::new();
+    let flush = |acc: Set, run: &mut Vec<(bool, Set)>| {
+        if run.is_empty() {
+            return acc;
+        }
+        let (inside, outside) = painted(std::mem::take(run), true);
+        acc.minus(&outside).union(inside)
+    };
+    let subs = path.subpaths.iter().filter(|s| s.anchors.len() >= 2);
+    for (k, (s, c)) in polylines(subs).into_iter().enumerate() {
+        let part = if c.len() >= 3 { vec![vec![c]] } else { Vec::new() };
+        // The bottom component is the base, whatever its operation.
+        let op = if k == 0 { PathOp::Combine } else { s.op };
+        match op {
+            PathOp::Combine | PathOp::Subtract => {
+                let set = Set::of(part.simplify_shape(FillRule::NonZero));
+                run.push((op == PathOp::Combine, set));
+            }
+            PathOp::Intersect | PathOp::Exclude => {
+                acc = flush(acc, &mut run);
+                acc = Set::of(overlay(&acc.shapes, &part, rule(op)));
+            }
+        }
     }
-    acc.unwrap_or_default()
+    flush(acc, &mut run).shapes
 }
 
 fn line_join(join: Join, miter_limit: f32) -> LineJoin<f64> {
@@ -131,11 +270,10 @@ pub fn offset_path(path: &Path, offset: f32, join: Join, miter_limit: f32) -> Pa
         let style = OutlineStyle::new(offset as f64).line_join(lj.clone());
         parts = parts.outline(&style);
     }
-    let lines: Vec<Vec<P>> = path
-        .subpaths
-        .iter()
-        .filter(|s| !s.closed && s.anchors.len() >= 2)
-        .map(polyline)
+    let open = path.subpaths.iter().filter(|s| !s.closed && s.anchors.len() >= 2);
+    let lines: Vec<Vec<P>> = polylines(open)
+        .into_iter()
+        .map(|(_, l)| l)
         .filter(|l| l.len() >= 2)
         .collect();
     if !lines.is_empty() && offset != 0.0 {
@@ -147,15 +285,38 @@ pub fn offset_path(path: &Path, offset: f32, join: Join, miter_limit: f32) -> Pa
 }
 
 /// The dashes of a polyline (`dash` on, `gap` off, from its start; a
-/// closed one goes on around): the open polylines drawn.
+/// closed one goes on around): the open polylines drawn. Dashes of no
+/// length are dots (a tiny segment along the line, for the caps).
 fn dashes(points: &[P], closed: bool, dash: f64, gap: f64) -> Vec<Vec<P>> {
     let mut out = Vec::new();
-    if points.len() < 2 || dash <= 0.0 || dash + gap <= 0.01 {
+    if points.len() < 2 || dash < 0.0 || dash + gap <= 0.01 {
         return out;
     }
     let mut ring: Vec<P> = points.to_vec();
     if closed {
         ring.push(points[0]);
+    }
+    if dash <= 1e-6 {
+        let mut next = 0.0;
+        let mut walked = 0.0;
+        let total = length(&ring);
+        for w in ring.windows(2) {
+            let (a, b) = (w[0], w[1]);
+            let len = (b[0] - a[0]).hypot(b[1] - a[1]);
+            if len <= 0.0 {
+                continue;
+            }
+            let (ux, uy) = ((b[0] - a[0]) / len, (b[1] - a[1]) / len);
+            // A closed ring's last dot would be its first.
+            while next <= walked + len && !(closed && next > total - gap * 0.5) {
+                let t = next - walked;
+                let q = [a[0] + ux * t, a[1] + uy * t];
+                out.push(vec![q, [q[0] + ux * 1e-3, q[1] + uy * 1e-3]]);
+                next += gap;
+            }
+            walked += len;
+        }
+        return out;
     }
     let period = dash + gap;
     // Position within the pattern, and the dash being drawn.
@@ -190,20 +351,52 @@ fn dashes(points: &[P], closed: bool, dash: f64, gap: f64) -> Vec<Vec<P>> {
     out
 }
 
+/// Length of a polyline.
+fn length(points: &[P]) -> f64 {
+    points
+        .windows(2)
+        .map(|w| (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]))
+        .sum()
+}
+
+/// The dash pattern actually outlined (px): none when the dashes would
+/// be too many, or when the caps close the gaps anyway.
+fn dash_pattern(style: &StrokeStyle, lines: &[(&SubPath, Vec<P>)]) -> Option<[f64; 2]> {
+    let [d, g] = style.dash.filter(|[d, g]| d + g > 0.01)?.map(f64::from);
+    if !(d.is_finite() && g.is_finite()) || d < 0.0 || g < 0.0 {
+        return None;
+    }
+    // Round or square caps reach half the width beyond each end.
+    if style.cap != Cap::Butt && g <= style.width as f64 {
+        return None;
+    }
+    let total: f64 = lines
+        .iter()
+        .map(|(s, l)| match (s.closed, l.first(), l.last()) {
+            (true, Some(&a), Some(&z)) => length(l) + length(&[z, a]),
+            _ => length(l),
+        })
+        .sum();
+    (total / (d + g) <= MAX_DASHES).then_some([d, g])
+}
+
 /// The area the stroke `style` covers along `path` (centered on it):
 /// caps, joins and dashes.
 pub fn stroke_area(path: &Path, style: &StrokeStyle) -> Areas {
     if !style.width.is_finite() || style.width <= 0.0 {
         return Vec::new();
     }
+    let all = polylines(path.subpaths.iter().filter(|s| s.anchors.len() >= 2));
+    let pattern = dash_pattern(style, &all);
     let (mut rings, mut lines) = (Vec::new(), Vec::new());
-    for s in path.subpaths.iter().filter(|s| s.anchors.len() >= 2) {
-        let points = polyline(s);
+    for (s, points) in all {
         if points.is_empty() {
             continue;
         }
-        match style.dash.filter(|[d, g]| d + g > 0.01) {
-            Some([d, g]) => lines.extend(dashes(&points, s.closed, d as f64, g as f64)),
+        match pattern {
+            // Dots without caps: nothing drawn.
+            Some([d, _]) if d <= 1e-6 && style.cap == Cap::Butt => {}
+            Some([d, g]) => lines.extend(dashes(&points, s.closed, d, g)),
             None if s.closed && points.len() >= 3 => rings.push(points),
             None if points.len() >= 2 => lines.push(points),
             // A single point: a dot, with round or square caps.
@@ -252,18 +445,6 @@ pub fn outline_stroke(shape: &Shape) -> Path {
     areas_to_path(parts)
 }
 
-/// Signed area of a contour (positive: clockwise on the screen).
-fn signed_area(c: &[P]) -> f64 {
-    let n = c.len();
-    (0..n)
-        .map(|i| {
-            let (a, b) = (c[i], c[(i + 1) % n]);
-            a[0] * b[1] - b[0] * a[1]
-        })
-        .sum::<f64>()
-        / 2.0
-}
-
 /// Areas as a path: each outer contour added, its holes subtracted; the
 /// largest first, so that an island in another's hole comes after it.
 pub fn areas_to_path(mut parts: Areas) -> Path {
@@ -289,201 +470,6 @@ pub fn areas_to_path(mut parts: Areas) -> Path {
     Path { subpaths }
 }
 
-/// A vector in double precision, for the fitting.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-struct V(f64, f64);
-
-impl V {
-    fn of(q: Pt) -> V {
-        V(q.x as f64, q.y as f64)
-    }
-    fn pt(self) -> Pt {
-        pt(self.0 as f32, self.1 as f32)
-    }
-    fn add(self, o: V) -> V {
-        V(self.0 + o.0, self.1 + o.1)
-    }
-    fn sub(self, o: V) -> V {
-        V(self.0 - o.0, self.1 - o.1)
-    }
-    fn mul(self, k: f64) -> V {
-        V(self.0 * k, self.1 * k)
-    }
-    fn dot(self, o: V) -> f64 {
-        self.0 * o.0 + self.1 * o.1
-    }
-    fn len(self) -> f64 {
-        self.0.hypot(self.1)
-    }
-    fn unit(self) -> V {
-        let l = self.len();
-        if l > 1e-12 {
-            self.mul(1.0 / l)
-        } else {
-            V(0.0, 0.0)
-        }
-    }
-}
-
-type Bez = [V; 4];
-
-fn bez_at(b: &Bez, t: f64) -> V {
-    let u = 1.0 - t;
-    b[0].mul(u * u * u)
-        .add(b[1].mul(3.0 * u * u * t))
-        .add(b[2].mul(3.0 * u * t * t))
-        .add(b[3].mul(t * t * t))
-}
-
-/// Points through which `fit` passes curves: `points[i..=j]`.
-struct Span<'a> {
-    d: &'a [V],
-}
-
-impl Span<'_> {
-    /// Distance of `q` from the line through the first two points.
-    fn off(&self, q: V) -> f64 {
-        let (a, b) = (self.d[0], self.d[1]);
-        let e = b.sub(a);
-        let l = e.len();
-        let w = q.sub(a);
-        if l < 1e-12 {
-            w.len()
-        } else {
-            (w.0 * e.1 - w.1 * e.0).abs() / l
-        }
-    }
-
-    /// Parameters by chord length.
-    fn chord_params(&self, first: usize, last: usize) -> Vec<f64> {
-        let mut u = vec![0.0];
-        for i in first + 1..=last {
-            let prev = *u.last().expect("first");
-            u.push(prev + self.d[i].sub(self.d[i - 1]).len());
-        }
-        let total = *u.last().expect("first");
-        if total > 0.0 {
-            u.iter_mut().for_each(|v| *v /= total);
-        }
-        u
-    }
-
-    /// The least-squares cubic with these end tangents.
-    fn generate(&self, first: usize, last: usize, u: &[f64], t1: V, t2: V) -> Bez {
-        let (p0, p3) = (self.d[first], self.d[last]);
-        let (mut c00, mut c01, mut c11, mut x0, mut x1) = (0.0, 0.0, 0.0, 0.0, 0.0);
-        for (k, &t) in u.iter().enumerate() {
-            let s = 1.0 - t;
-            let (b0, b1, b2, b3) = (s * s * s, 3.0 * s * s * t, 3.0 * s * t * t, t * t * t);
-            let (a1, a2) = (t1.mul(b1), t2.mul(b2));
-            c00 += a1.dot(a1);
-            c01 += a1.dot(a2);
-            c11 += a2.dot(a2);
-            let tmp = self.d[first + k].sub(p0.mul(b0 + b1).add(p3.mul(b2 + b3)));
-            x0 += a1.dot(tmp);
-            x1 += a2.dot(tmp);
-        }
-        let det = c00 * c11 - c01 * c01;
-        let (mut al, mut ar) = if det.abs() > 1e-12 {
-            ((x0 * c11 - x1 * c01) / det, (c00 * x1 - c01 * x0) / det)
-        } else {
-            (0.0, 0.0)
-        };
-        let seg = p3.sub(p0).len();
-        let eps = 1e-6 * seg;
-        if al < eps || ar < eps || !al.is_finite() || !ar.is_finite() {
-            // Wild: the usual heuristic.
-            al = seg / 3.0;
-            ar = seg / 3.0;
-        }
-        [p0, p0.add(t1.mul(al)), p3.add(t2.mul(ar)), p3]
-    }
-
-    /// Largest squared distance of the points from `b`, and where.
-    fn max_error(&self, first: usize, last: usize, b: &Bez, u: &[f64]) -> (f64, usize) {
-        let mut best = (0.0, (first + last) / 2);
-        for i in first + 1..last {
-            let d = bez_at(b, u[i - first]).sub(self.d[i]);
-            let e = d.dot(d);
-            if e >= best.0 {
-                best = (e, i);
-            }
-        }
-        best
-    }
-
-    /// Better parameters by one Newton step each.
-    fn reparameterize(&self, first: usize, b: &Bez, u: &[f64]) -> Vec<f64> {
-        let d1 = [
-            b[1].sub(b[0]).mul(3.0),
-            b[2].sub(b[1]).mul(3.0),
-            b[3].sub(b[2]).mul(3.0),
-        ];
-        let d2 = [d1[1].sub(d1[0]).mul(2.0), d1[2].sub(d1[1]).mul(2.0)];
-        u.iter()
-            .enumerate()
-            .map(|(k, &t)| {
-                let s = 1.0 - t;
-                let q = bez_at(b, t);
-                let q1 = d1[0]
-                    .mul(s * s)
-                    .add(d1[1].mul(2.0 * s * t))
-                    .add(d1[2].mul(t * t));
-                let q2 = d2[0].mul(s).add(d2[1].mul(t));
-                let diff = q.sub(self.d[first + k]);
-                let num = diff.dot(q1);
-                let den = q1.dot(q1) + diff.dot(q2);
-                if den.abs() < 1e-12 {
-                    t
-                } else {
-                    (t - num / den).clamp(0.0, 1.0)
-                }
-            })
-            .collect()
-    }
-
-    /// Cubics through `d[first..=last]` within `tol`, in order, from the
-    /// end tangents `t1` (leaving the start) and `t2` (into the end,
-    /// pointing back).
-    fn fit(&self, first: usize, last: usize, t1: V, t2: V, tol: f64, out: &mut Vec<Bez>) {
-        let tol2 = tol * tol;
-        let mut work = vec![(first, last, t1, t2)];
-        while let Some((first, last, t1, t2)) = work.pop() {
-            let (p0, p3) = (self.d[first], self.d[last]);
-            if last - first == 1 {
-                let k = p3.sub(p0).len() / 3.0;
-                out.push([p0, p0.add(t1.mul(k)), p3.add(t2.mul(k)), p3]);
-                continue;
-            }
-            let mut u = self.chord_params(first, last);
-            let mut b = self.generate(first, last, &u, t1, t2);
-            let (mut err, mut split) = self.max_error(first, last, &b, &u);
-            if err > tol2 && err < tol2 * 16.0 {
-                for _ in 0..4 {
-                    u = self.reparameterize(first, &b, &u);
-                    b = self.generate(first, last, &u, t1, t2);
-                    (err, split) = self.max_error(first, last, &b, &u);
-                    if err <= tol2 {
-                        break;
-                    }
-                }
-            }
-            if err <= tol2 {
-                out.push(b);
-                continue;
-            }
-            let split = split.clamp(first + 1, last - 1);
-            let mut center = self.d[split - 1].sub(self.d[split + 1]).unit();
-            if center == V::default() {
-                center = self.d[split].sub(self.d[split + 1]).unit();
-            }
-            // The left part first: pushed last.
-            work.push((split, last, center.mul(-1.0), t2));
-            work.push((first, split, t1, center));
-        }
-    }
-}
-
 /// Whether `b` is a straight segment (its handles on its chord).
 fn straight(b: &Bez, tol: f64) -> bool {
     let chord = b[3].sub(b[0]);
@@ -499,50 +485,6 @@ fn straight(b: &Bez, tol: f64) -> bool {
     })
 }
 
-/// Ramer–Douglas–Peucker: the points of `d` kept so that the polyline
-/// strays at most `eps` from it (a closed one cut at its point farthest
-/// from the first).
-fn simplify(d: &[V], closed: bool, eps: f64) -> Vec<V> {
-    let n = d.len();
-    if n < 3 {
-        return d.to_vec();
-    }
-    let far = |a: usize, b: usize, i: usize| -> f64 {
-        let (pa, pb, q) = (d[a], d[b % n], d[i]);
-        let e = pb.sub(pa);
-        let l = e.len();
-        let w = q.sub(pa);
-        if l < 1e-12 {
-            w.len()
-        } else {
-            (w.0 * e.1 - w.1 * e.0).abs() / l
-        }
-    };
-    let mut keep = vec![false; n];
-    keep[0] = true;
-    let mut spans = Vec::new();
-    if closed {
-        let m = (1..n)
-            .max_by(|&x, &y| d[x].sub(d[0]).len().total_cmp(&d[y].sub(d[0]).len()))
-            .expect("points");
-        keep[m] = true;
-        spans.extend([(0, m), (m, n)]);
-    } else {
-        keep[n - 1] = true;
-        spans.push((0, n - 1));
-    }
-    while let Some((a, b)) = spans.pop() {
-        let worst = (a + 1..b).max_by(|&x, &y| far(a, b, x).total_cmp(&far(a, b, y)));
-        if let Some(i) = worst
-            && far(a, b, i) > eps
-        {
-            keep[i] = true;
-            spans.extend([(a, i), (i, b)]);
-        }
-    }
-    (0..n).filter(|&i| keep[i]).map(|i| d[i]).collect()
-}
-
 /// Bézier curves through `points` (a closed polygon or an open polyline),
 /// within `tol` px of them: corners where it turns sharply, smooth anchors
 /// elsewhere, straight segments without handles.
@@ -550,7 +492,7 @@ pub fn fit(points: &[Pt], closed: bool, tol: f32) -> SubPath {
     let mut d: Vec<V> = Vec::with_capacity(points.len() + 1);
     let tol = tol.max(1e-3) as f64;
     for &q in points.iter().filter(|q| usable(**q)) {
-        let v = V::of(q);
+        let v = V::from(q);
         if d.last().is_none_or(|l| l.sub(v).len() > tol / 2.0) {
             d.push(v);
         }
@@ -644,7 +586,6 @@ pub fn fit(points: &[Pt], closed: bool, tol: f32) -> SubPath {
     };
     let seq: Vec<V> = order.iter().map(|&i| d[i]).collect();
     let is_corner = |k: usize| corner[order[k]];
-    let span = Span { d: &seq };
     // Tangent at a smooth point: along its neighbors.
     let smooth_tangent = |k: usize, forward: bool| {
         let i = order[k];
@@ -693,7 +634,7 @@ pub fn fit(points: &[Pt], closed: bool, tol: f32) -> SubPath {
                 } else {
                     smooth_tangent(b, false)
                 };
-                span.fit(a, b, t1, t2, tol, &mut beziers);
+                fit_cubics(&seq[a..=b], t1, t2, tol, false, &mut beziers);
             }
         }
         for b in &mut beziers[from..] {
@@ -707,18 +648,33 @@ pub fn fit(points: &[Pt], closed: bool, tol: f32) -> SubPath {
     }
     // Straight segments in line one after the other: one segment.
     let flat = |b: &Bez| b[1] == b[0] && b[2] == b[3];
-    let mut k = 0;
-    while k + 1 < beziers.len() {
-        let (a, b) = (beziers[k], beziers[k + 1]);
-        let line = Span { d: &[a[0], b[3]] };
-        if flat(&a) && flat(&b) && !at_corner[k + 1] && line.off(a[3]) < tol / 2.0 {
-            beziers[k] = [a[0], a[0], b[3], b[3]];
-            beziers.remove(k + 1);
-            at_corner.remove(k + 1);
+    // Distance of `q` from the line through `a` and `b`.
+    let off = |a: V, b: V, q: V| {
+        let (e, w) = (b.sub(a), q.sub(a));
+        let l = e.len();
+        if l < 1e-12 {
+            w.len()
         } else {
-            k += 1;
+            (w.0 * e.1 - w.1 * e.0).abs() / l
         }
+    };
+    // Compacted in place (one pass).
+    let mut kept = 0;
+    for k in 0..beziers.len() {
+        let b = beziers[k];
+        if k > 0 {
+            let a = beziers[kept - 1];
+            if flat(&a) && flat(&b) && !at_corner[k] && off(a[0], b[3], a[3]) < tol / 2.0 {
+                beziers[kept - 1] = [a[0], a[0], b[3], b[3]];
+                continue;
+            }
+        }
+        beziers[kept] = b;
+        at_corner[kept] = at_corner[k];
+        kept += 1;
     }
+    beziers.truncate(kept);
+    at_corner.truncate(kept);
     // Anchors: the start of each curve, with the handles around it.
     let m = beziers.len();
     let mut anchors: Vec<Anchor> = Vec::with_capacity(m + 1);
@@ -959,6 +915,152 @@ mod tests {
         assert!(outline_stroke(&none).subpaths.is_empty());
     }
 
+    /// `path`'s area the slow way: each component overlaid on the result
+    /// of those below it.
+    fn area_one_by_one(path: &Path) -> Areas {
+        let mut acc: Option<Areas> = None;
+        for s in path.subpaths.iter().filter(|s| s.anchors.len() >= 2) {
+            let c = polyline(s, SIMPLIFY);
+            let part = if c.len() >= 3 { vec![vec![c]] } else { Vec::new() };
+            acc = Some(match acc {
+                None => part.simplify_shape(FillRule::NonZero),
+                Some(a) => a.overlay(&part, rule(s.op), FillRule::NonZero),
+            });
+        }
+        acc.unwrap_or_default()
+    }
+
+    fn filled(a: &Areas) -> f64 {
+        a.iter().flatten().map(|c| -signed_area(c)).sum::<f64>().abs()
+    }
+
+    /// A small pseudo-random generator (xorshift).
+    fn rng(seed: u64) -> impl FnMut() -> f32 {
+        let mut x = seed.max(1);
+        move || {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            (x >> 40) as f32 / (1u64 << 24) as f32
+        }
+    }
+
+    #[test]
+    fn many_components_are_combined_in_few_passes() {
+        // Overlapping squares combined, subtracted, intersected, excluded:
+        // the same area as overlaid one by one.
+        for seed in 1..30 {
+            let mut r = rng(seed);
+            let ops = [PathOp::Combine, PathOp::Subtract, PathOp::Intersect, PathOp::Exclude];
+            let subpaths: Vec<SubPath> = (0..12)
+                .map(|k| {
+                    let (x, y, w) = (r() * 80.0, r() * 80.0, 5.0 + r() * 40.0);
+                    let mut s = square(x, y, x + w, y + w).subpaths.remove(0);
+                    let pick = (r() * if k % 5 == 4 { 4.0 } else { 2.0 }) as usize;
+                    s.op = ops[pick.min(3)];
+                    s
+                })
+                .collect();
+            let path = Path { subpaths };
+            let (fast, slow) = (filled(&area(&path)), filled(&area_one_by_one(&path)));
+            assert!(close(fast, slow, 0.05), "seed {seed}: {fast} vs {slow}");
+        }
+        // Image Trace's output: 2000 outlines and holes, largest first,
+        // combined and subtracted in turn (geom C2, about 50M points
+        // overlaid one by one).
+        let mut subpaths = Vec::new();
+        for k in 0..2000 {
+            let (x, y) = ((k % 50) as f32 * 30.0, (k / 50) as f32 * 30.0);
+            let mut outer = circle(pt(x + 12.0, y + 12.0), 11.0).subpaths.remove(0);
+            outer.op = PathOp::Combine;
+            let mut hole = circle(pt(x + 12.0, y + 12.0), 4.0).subpaths.remove(0);
+            hole.op = PathOp::Subtract;
+            subpaths.push(if k % 2 == 0 { outer } else { hole });
+        }
+        let path = Path { subpaths };
+        OVERLAID.with(|c| c.set(0));
+        let a = area(&path);
+        let fed = OVERLAID.with(std::cell::Cell::get);
+        let points: usize = path
+            .subpaths
+            .iter()
+            .map(|s| polyline(s, SIMPLIFY).len())
+            .sum();
+        assert!(fed <= points * 20, "{fed} points overlaid for {points}");
+        let want = 1000.0 * std::f64::consts::PI * 121.0;
+        assert!(close(filled(&a), want, want * 0.01), "{}", filled(&a));
+    }
+
+    #[test]
+    fn dense_outlines_are_simplified_before_the_overlays() {
+        // 50 000 anchors of tiny curves (Image Trace's): 385k points
+        // flattened, at most MAX_POINTS once simplified (geom C1).
+        let n = 50_000;
+        let anchors: Vec<Anchor> = (0..n)
+            .map(|i| {
+                let a = i as f32 / n as f32 * std::f32::consts::TAU;
+                let r = 2000.0 + (i % 7) as f32 * 0.3;
+                let p = pt(2500.0 + r * a.cos(), 2500.0 + r * a.sin());
+                let t = pt(-a.sin(), a.cos()) * 0.08;
+                Anchor {
+                    p,
+                    before: p - t,
+                    after: p + t,
+                    smooth: true,
+                }
+            })
+            .collect();
+        let path = Path {
+            subpaths: vec![SubPath::new(anchors, true)],
+        };
+        let lines = polylines(path.subpaths.iter());
+        let total: usize = lines.iter().map(|(_, l)| l.len()).sum();
+        assert!(total <= MAX_POINTS, "{total}");
+        let grown = offset_path(&path, 10.0, Join::Round, 4.0);
+        let b = grown.bounds().expect("grown");
+        assert!(close(b.width() as f64, 4021.0, 3.0), "{b:?}");
+    }
+
+    #[test]
+    fn dotted_lines_and_fine_dashes() {
+        let line = |dash: [f32; 2], cap: Cap, width: f32| Shape {
+            path: Path {
+                subpaths: vec![SubPath::new(
+                    vec![Anchor::corner(pt(10.0, 10.0)), Anchor::corner(pt(190.0, 10.0))],
+                    false,
+                )],
+            },
+            fill: Paint::None,
+            stroke: ShapeStroke {
+                paint: Paint::Color([0, 0, 0]),
+                width,
+                align: Align::Center,
+                cap,
+                dash: Some(dash),
+                ..Default::default()
+            },
+            live: None,
+        };
+        // Dashes of no length, round caps: dots (geom M2), one every 2
+        // widths, each a disc of the width.
+        let dots = outline_stroke(&line([0.0, 2.0], Cap::Round, 6.0));
+        assert_eq!(dots.subpaths.len(), 16);
+        let disc = std::f64::consts::PI * 9.0;
+        assert!(close(path_area(&dots), 16.0 * disc, 16.0 * disc * 0.03));
+        // Butt caps: nothing is drawn.
+        assert!(outline_stroke(&line([0.0, 2.0], Cap::Butt, 6.0)).subpaths.is_empty());
+        // Gaps the caps close: the line solid.
+        let closed_gaps = outline_stroke(&line([0.5, 0.5], Cap::Square, 6.0));
+        assert_eq!(closed_gaps.subpaths.len(), 1);
+        // Too many dashes (geom M4, code M3): solid too, at once.
+        let mut long = line([0.001, 0.001], Cap::Butt, 2.0);
+        long.path.subpaths[0].anchors[1].p = pt(200_010.0, 10.0);
+        long.path.subpaths[0].anchors[1].before = pt(200_010.0, 10.0);
+        long.path.subpaths[0].anchors[1].after = pt(200_010.0, 10.0);
+        let solid = outline_stroke(&long);
+        assert_eq!(solid.subpaths.len(), 1);
+    }
+
     #[test]
     fn degenerate_inputs_give_nothing_but_no_panic() {
         let empty = Path::default();
@@ -1001,7 +1103,8 @@ mod tests {
         assert_eq!(fit(&[pt(1.0, 1.0)], false, 0.1).anchors.len(), 1);
         // Dashes along nothing.
         assert!(dashes(&[[0.0, 0.0]], false, 2.0, 2.0).is_empty());
-        assert!(dashes(&[[0.0, 0.0], [10.0, 0.0]], false, 0.0, 2.0).is_empty());
+        // Dashes of no length: dots.
+        assert_eq!(dashes(&[[0.0, 0.0], [10.0, 0.0]], false, 0.0, 2.0).len(), 6);
     }
 
     #[test]

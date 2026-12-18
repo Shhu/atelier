@@ -3900,3 +3900,8 @@ dock-menu-workspace = Workspace
 trc-failed = These settings could not be traced.
 trc-status-low-memory = The traced layers would need more memory than is free now (about { $memory } GB): try fewer colors.
 trc-palette-keywords = vectorize vectorise trace bitmap autotrace
+
+
+## Vector operations: too much to make ($what: the command's name)
+vop-status-too-many = { $what }: { $count } copies, more than the { $max } allowed.
+vop-status-too-large = { $what }: the new layers would need about { $size } GB, more memory than is free.

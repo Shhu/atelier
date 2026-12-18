@@ -32,22 +32,31 @@ impl Layer {
     }
 
     /// Makes it show `shape` (in its coordinates), rendered within `limit`
-    /// (canvas coordinates) when the whole of it would be too large: the
-    /// image covers what the shape shows, the layer's position following
-    /// so that the shape stays in place.
+    /// (canvas coordinates): the image covers what the shape shows there,
+    /// the layer's position following so that the shape stays in place.
     pub fn set_shape(&mut self, shape: Shape, limit: PixelRect) {
-        let (shape, offset, image) = render_shape(shape, self.offset, limit);
-        self.put_shape(shape, offset, image);
+        self.set_rendered(render_shape(shape, self.offset, limit));
     }
 
-    /// Shows `shape` rendered as `image` at `offset` (see [`render_shape`]).
-    pub(super) fn put_shape(&mut self, shape: Shape, offset: (i64, i64), image: RgbaImage) {
-        self.offset = offset;
-        self.image = Arc::new(image);
+    /// Makes it show a shape rendered beforehand (see [`render_shape`]).
+    pub fn set_rendered(&mut self, r: RenderedShape) {
+        self.offset = r.offset;
+        self.image = Arc::new(r.image);
         self.rev = next_rev();
-        self.shape = Some(Box::new(shape));
+        self.shape = Some(Box::new(r.shape));
     }
 
+    /// Whether its image holds all of its shape, at a place where it would
+    /// still be whole once moved by `d` (else the shape is rendered again).
+    fn shape_whole(&self, d: (i64, i64), limit: PixelRect) -> bool {
+        let Some(full) = self.shape.as_ref().and_then(|s| s.extent()).map(pixel_box) else {
+            return true;
+        };
+        let (x, y) = (self.offset.0 + full.x + d.0, self.offset.1 + full.y + d.1);
+        let moved = PixelRect { x, y, ..full };
+        (full.w, full.h) == self.image.dimensions()
+            && intersect(moved, limit) == Some(moved)
+    }
     /// Its shape mapped by `a` (canvas coordinates, the layer having been
     /// at `old` before), rendered again. `false` if it has none.
     pub fn map_shape(&mut self, old: (i64, i64), a: &Affine, limit: PixelRect) -> bool {
@@ -62,35 +71,40 @@ impl Layer {
     }
 }
 
-/// `shape` of a layer at `offset` rendered as [`Layer::set_shape`] does:
-/// the shape moved into its image, the layer's new offset, the image.
-pub(super) fn render_shape(
-    mut shape: Shape,
-    offset: (i64, i64),
-    limit: PixelRect,
-) -> (Shape, (i64, i64), RgbaImage) {
-    let area = shape_area(&shape, offset, limit);
-    shape.translate(pt(-area.x as f32, -area.y as f32));
-    let image = shape.render(PixelRect { x: 0, y: 0, ..area });
-    (shape, (offset.0 + area.x, offset.1 + area.y), image)
+/// A shape and its image, rendered (off the UI thread, possibly) for a
+/// layer at `offset`.
+pub struct RenderedShape {
+    /// In the layer's coordinates.
+    pub shape: Shape,
+    pub offset: (i64, i64),
+    pub image: RgbaImage,
 }
 
-/// The pixels (layer coordinates) [`render_shape`] renders `shape` over.
-pub(super) fn shape_area(shape: &Shape, offset: (i64, i64), limit: PixelRect) -> PixelRect {
-    let area = shape.extent().map_or(
-        PixelRect {
-            x: 0,
-            y: 0,
-            w: 0,
-            h: 0,
-        },
-        pixel_box,
-    );
-    if area.w as u64 * area.h as u64 > MAX_LAYER_PIXELS {
-        let local = limit.translate(-offset.0, -offset.1);
-        return intersect(area, local).unwrap_or(PixelRect { w: 0, h: 0, ..area });
+/// `shape` (in the coordinates of a layer at `origin`) rendered over what
+/// it covers within `limit` (canvas coordinates): never beyond it, the
+/// shape staying a vector that is rendered again when it moves.
+pub fn render_shape(mut shape: Shape, origin: (i64, i64), limit: PixelRect) -> RenderedShape {
+    let area = shape_area(&shape, origin, limit);
+    shape.translate(pt(-area.x as f32, -area.y as f32));
+    let image = shape.render(PixelRect { x: 0, y: 0, ..area });
+    RenderedShape {
+        shape,
+        offset: (origin.0 + area.x, origin.1 + area.y),
+        image,
     }
-    area
+}
+
+/// The pixels (in the layer's coordinates) [`render_shape`] covers.
+pub fn shape_area(shape: &Shape, origin: (i64, i64), limit: PixelRect) -> PixelRect {
+    let empty = PixelRect {
+        x: 0,
+        y: 0,
+        w: 0,
+        h: 0,
+    };
+    let area = shape.extent().map_or(empty, pixel_box);
+    let local = limit.translate(-origin.0, -origin.1);
+    intersect(area, local).unwrap_or(PixelRect { w: 0, h: 0, ..area })
 }
 
 /// Sine and cosine of a clockwise turn of `degrees`, exact for the
@@ -162,9 +176,31 @@ impl Document {
         self.layers.iter().position(|l| l.id == id)
     }
 
-    /// Area a shape layer's image may be limited to (the canvas, with
-    /// room around it).
-    pub(super) fn shape_limit(&self) -> PixelRect {
+    /// The shape layers among `ids` (all: `None`) whose image no longer
+    /// holds all they show within the limit (moved, the canvas changed):
+    /// rendered again, without a history step.
+    pub fn refresh_shapes(&mut self, ids: Option<&[u64]>) {
+        let limit = self.shape_limit();
+        for l in &mut self.layers {
+            if ids.is_some_and(|ids| !ids.contains(&l.id)) {
+                continue;
+            }
+            let Some(shape) = l.shape.as_deref() else {
+                continue;
+            };
+            let area = shape_area(shape, l.offset, limit);
+            if (area.x, area.y) == (0, 0) && (area.w, area.h) == l.image.dimensions() {
+                continue;
+            }
+            let shape = shape.clone();
+            l.anchor_styles();
+            l.set_shape(shape, limit);
+        }
+    }
+
+    /// Area a shape layer's image is limited to (the canvas, with room
+    /// around it).
+    pub(crate) fn shape_limit(&self) -> PixelRect {
         let (w, h) = (self.canvas.0 as i64, self.canvas.1 as i64);
         PixelRect {
             x: -w,
@@ -248,11 +284,8 @@ impl Document {
             // elsewhere (its styles stay drawn, or, held for an image
             // drawn since, follow it).
             let whole = d.x.fract() == 0.0 && d.y.fract() == 0.0;
-            let fits = shape
-                .extent()
-                .map(pixel_box)
-                .is_some_and(|b| u64::from(b.w) * u64::from(b.h) <= MAX_LAYER_PIXELS);
-            if whole && fits {
+            let step = (d.x as i64, d.y as i64);
+            if whole && self.layers[i].shape_whole(step, self.shape_limit()) {
                 let l = &mut self.layers[i];
                 l.offset = (l.offset.0 + d.x as i64, l.offset.1 + d.y as i64);
                 l.carry_styles(d);

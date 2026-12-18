@@ -296,6 +296,71 @@ impl VectorTools {
         self.anchors.clear();
         self.components.clear();
     }
+
+    /// What is selected in `path`, to look up at once (no search through
+    /// the selection for each anchor).
+    pub(super) fn selection_marks(&self, path: &VPath) -> Marks {
+        let mut starts = Vec::with_capacity(path.subpaths.len());
+        let mut total = 0;
+        for s in &path.subpaths {
+            starts.push(total);
+            total += s.anchors.len();
+        }
+        let mut marks = Marks {
+            whole: vec![false; starts.len()],
+            starts,
+            anchors: vec![false; total],
+        };
+        for &k in &self.components {
+            if let Some(w) = marks.whole.get_mut(k) {
+                *w = true;
+            }
+        }
+        for &(k, i) in &self.anchors {
+            if path.subpaths.get(k).is_some_and(|s| i < s.anchors.len()) {
+                marks.anchors[marks.starts[k] + i] = true;
+            }
+        }
+        marks
+    }
+}
+
+/// The selection in a path: its whole components, its anchors.
+pub(super) struct Marks {
+    pub whole: Vec<bool>,
+    starts: Vec<usize>,
+    anchors: Vec<bool>,
+}
+
+impl Marks {
+    pub(super) fn anchor(&self, k: usize, i: usize) -> bool {
+        self.starts.get(k).is_some_and(|&s| self.anchors.get(s + i) == Some(&true))
+    }
+}
+
+/// A line from `a` to `b`, `width` wide, into `mesh`.
+fn mesh_line(mesh: &mut egui::Mesh, a: Pos2, b: Pos2, width: f32, color: Color32) {
+    let d = b - a;
+    let n = vec2(-d.y, d.x).normalized() * (width / 2.0);
+    let i = mesh.vertices.len() as u32;
+    for p in [a + n, b + n, b - n, a - n] {
+        mesh.colored_vertex(p, color);
+    }
+    mesh.add_triangle(i, i + 1, i + 2);
+    mesh.add_triangle(i, i + 2, i + 3);
+}
+
+/// A disc of `radius` around `c`, into `mesh`.
+pub(super) fn mesh_dot(mesh: &mut egui::Mesh, c: Pos2, radius: f32, color: Color32) {
+    let i = mesh.vertices.len() as u32;
+    mesh.colored_vertex(c, color);
+    for k in 0..8 {
+        let a = k as f32 * std::f32::consts::TAU / 8.0;
+        mesh.colored_vertex(c + vec2(a.cos(), a.sin()) * radius, color);
+    }
+    for k in 0..8 {
+        mesh.add_triangle(i, i + 1 + k, i + 1 + (k + 1) % 8);
+    }
 }
 
 fn to_pt(p: Pos2) -> Pt {
@@ -407,6 +472,21 @@ impl AtelierApp {
     pub(super) fn target_path(&self) -> Option<(PathRef, VPath)> {
         let r = self.path_target()?;
         Some((r, self.doc.as_ref()?.path(r)?))
+    }
+
+    /// The edited path as stored, without a copy (a shape layer's in its
+    /// own coordinates), and where its origin is on the canvas.
+    pub(super) fn target_path_ref(&self) -> Option<(&VPath, Pt)> {
+        let doc = self.doc.as_ref()?;
+        match self.path_target()? {
+            PathRef::Work => Some((doc.work_path.as_ref()?, Pt::default())),
+            PathRef::Saved(i) => Some((&doc.paths.get(i)?.path, Pt::default())),
+            PathRef::Layer(id) => {
+                let l = &doc.layers[doc.layer_index(id)?];
+                let (x, y) = l.offset;
+                Some((&l.shape.as_ref()?.path, pt(x as f32, y as f32)))
+            }
+        }
     }
 
     /// Refuses edits of a shape layer's path: it is what places the shape
@@ -1461,23 +1541,22 @@ impl AtelierApp {
             self.vector.gesture = None;
         }
         self.hold_for_gesture();
-        let path = self.target_path().map(|(_, p)| p);
-        let Some(path) = path else {
+        let target = self.path_target();
+        let Some((path, _)) = self.target_path_ref() else {
             self.vector.clear_selection();
             self.vector.drawing = None;
             return;
         };
-        let n = path.subpaths.len();
+        let sizes: Vec<usize> = path.subpaths.iter().map(|s| s.anchors.len()).collect();
+        let drawn_on = self
+            .vector
+            .drawing
+            .map(|(_, s)| path.subpaths.get(s).is_some_and(|s| !s.closed && !s.anchors.is_empty()));
+        let n = sizes.len();
         self.vector.components.retain(|&k| k < n);
-        self.vector
-            .anchors
-            .retain(|&(s, a)| s < n && a < path.subpaths[s].anchors.len());
-        if let Some((r, s)) = self.vector.drawing
-            && (Some(r) != self.path_target()
-                || path
-                    .subpaths
-                    .get(s)
-                    .is_none_or(|s| s.closed || s.anchors.is_empty()))
+        self.vector.anchors.retain(|&(s, a)| s < n && a < sizes[s]);
+        if let Some((r, _)) = self.vector.drawing
+            && (Some(r) != target || drawn_on == Some(false))
         {
             self.vector.drawing = None;
         }
@@ -1523,19 +1602,16 @@ impl AtelierApp {
         if !vector_tool && self.vector.selected.is_none() {
             return;
         }
-        let Some((_, path)) = self.target_path() else {
+        let Some((path, off)) = self.target_path_ref() else {
             if let Some(Gesture::Marquee { from, to }) = &self.vector.gesture {
                 draw_marquee(painter, view, *from, *to);
             }
             return;
         };
+        let screen = |q: Pt| view.to_screen(to_pos(q + off));
         let line = UiStroke::new(1.0, ui_kit::color::ACCENT_HOVER);
         for s in &path.subpaths {
-            let points: Vec<Pos2> = s
-                .flatten(0.3 / view.zoom)
-                .into_iter()
-                .map(|q| view.to_screen(to_pos(q)))
-                .collect();
+            let points: Vec<Pos2> = s.flatten(0.3 / view.zoom).into_iter().map(screen).collect();
             if s.closed {
                 painter.add(egui::Shape::closed_line(points, line));
             } else {
@@ -1553,44 +1629,49 @@ impl AtelierApp {
             self.tool,
         ) && let Some(last) = path.subpaths.get(sub).and_then(|s| s.anchors.last())
         {
-            let to = to_pt(view.to_image(q));
+            let to = to_pt(view.to_image(q)) - off;
             let seg = [last.p, last.after, to, to];
             let points: Vec<Pos2> = (0..=24)
-                .map(|i| view.to_screen(to_pos(cubic_at(&seg, i as f32 / 24.0))))
+                .map(|i| screen(cubic_at(&seg, i as f32 / 24.0)))
                 .collect();
             painter.add(egui::Shape::line(
                 points,
                 UiStroke::new(1.0, ui_kit::color::ACCENT_HOVER.gamma_multiply(0.6)),
             ));
         }
+        // The anchors (and the selected ones' handles) in one mesh.
+        let selected = self.vector.selection_marks(path);
         let path_select = self.tool == Tool::PathSelect;
-        let shows_handles = !path_select;
+        let mut mesh = egui::Mesh::default();
+        let accent = ui_kit::color::ACCENT_HOVER;
+        let clip = painter.clip_rect().expand(ANCHOR_SIZE + 40.0);
         for (si, s) in path.subpaths.iter().enumerate() {
-            let whole = self.vector.components.contains(&si);
+            let whole = selected.whole[si];
             if path_select && !whole {
                 continue;
             }
             for (ai, a) in s.anchors.iter().enumerate() {
-                let selected = whole || self.vector.anchors.contains(&(si, ai));
-                if selected && shows_handles {
+                let c = screen(a.p);
+                if !clip.contains(c) {
+                    continue;
+                }
+                let chosen = whole || selected.anchor(si, ai);
+                if chosen && !path_select {
                     for h in [a.before, a.after] {
                         if h != a.p {
-                            let (sa, sh) = (view.to_screen(to_pos(a.p)), view.to_screen(to_pos(h)));
-                            painter.line_segment([sa, sh], line);
-                            painter.circle(sh, 3.0, ui_kit::color::ACCENT_HOVER, UiStroke::NONE);
+                            let sh = screen(h);
+                            mesh_line(&mut mesh, c, sh, 1.0, accent);
+                            mesh_dot(&mut mesh, sh, 3.0, accent);
                         }
                     }
                 }
-                let c = view.to_screen(to_pos(a.p));
                 let r = Rect::from_center_size(c, Vec2::splat(ANCHOR_SIZE));
-                let fill = if selected {
-                    ui_kit::color::ACCENT_HOVER
-                } else {
-                    Color32::WHITE
-                };
-                painter.rect(r, 0.0, fill, line, StrokeKind::Inside);
+                let fill = if chosen { accent } else { Color32::WHITE };
+                mesh.add_colored_rect(r, accent);
+                mesh.add_colored_rect(r.shrink(1.0), fill);
             }
         }
+        painter.add(egui::Shape::mesh(mesh));
         if let Some(Gesture::Marquee { from, to }) = &self.vector.gesture {
             draw_marquee(painter, view, *from, *to);
         }

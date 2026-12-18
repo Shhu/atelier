@@ -3,10 +3,12 @@
 //! gathered side by side and grouped. Without history steps: the caller
 //! makes one for the whole command.
 
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
 use super::*;
 use crate::vector::pt;
+use vectors::RenderedShape;
 
 impl Document {
     /// The shape of layer `i`, in canvas coordinates.
@@ -18,6 +20,7 @@ impl Document {
     }
 
     /// Layer `i` shows `shape` (canvas coordinates).
+    #[cfg(test)]
     pub fn put_shape(&mut self, i: usize, mut shape: Shape) {
         let (x, y) = self.layers[i].offset;
         shape.translate(pt(-x as f32, -y as f32));
@@ -27,6 +30,7 @@ impl Document {
     /// A copy of layer `src` (its settings, styles and mask) named `name`,
     /// showing `shape` (canvas coordinates), put at index `at` (in the
     /// group of `src`); its index.
+    #[cfg(test)]
     pub fn insert_shape_copy(
         &mut self,
         src: usize,
@@ -34,18 +38,46 @@ impl Document {
         name: String,
         at: usize,
     ) -> usize {
+        let r = vectors::render_shape(shape, (0, 0), self.shape_limit());
+        let layer = self.shape_copy(src, r, name);
+        self.insert_layers(at, vec![layer]).start
+    }
+
+    /// A copy of layer `src` (its settings, styles and mask) named `name`,
+    /// showing a shape rendered beforehand; not in the document yet.
+    pub fn shape_copy(&mut self, src: usize, r: RenderedShape, name: String) -> Layer {
         self.next_id += 1;
         let mut layer = self.layers[src].copy_as(self.next_id);
         layer.name = name;
-        layer.offset = (0, 0);
-        layer.set_shape(shape, self.shape_limit());
-        let at = at.min(self.layers.len());
-        self.layers.insert(at, layer);
-        if self.active >= at {
-            self.active += 1;
+        layer.set_rendered(r);
+        layer
+    }
+
+    /// `layers` put at index `at`, in one go; the range they take.
+    pub fn insert_layers(&mut self, at: usize, layers: Vec<Layer>) -> Range<usize> {
+        let (at, n) = (at.min(self.layers.len()), layers.len());
+        self.layers.splice(at..at, layers);
+        if n > 0 && self.active >= at {
+            self.active += n;
         }
         self.mark_modified();
-        at
+        at..at + n
+    }
+
+    /// Layer `i` shows a shape rendered beforehand for it (in its place:
+    /// see [`vectors::render_shape`]).
+    pub fn put_rendered(&mut self, i: usize, r: RenderedShape) {
+        self.layers[i].anchor_styles();
+        self.layers[i].set_rendered(r);
+        self.mark_modified();
+    }
+
+    /// Names for many copies at once (see [`Document::copy_name`]).
+    pub fn copy_namer(&self) -> CopyNamer {
+        CopyNamer {
+            used: self.layers.iter().map(|l| l.name.clone()).collect(),
+            next: HashMap::new(),
+        }
     }
 
     /// The layers `ids` side by side, in their order, where the topmost of
@@ -98,6 +130,33 @@ impl Document {
         self.fix_depths();
         self.mark_modified();
         range.end
+    }
+}
+
+/// Names of copies, "Logo copy", then "Logo copy 2"…, each one no layer
+/// has, without looking through all the layers for each.
+pub struct CopyNamer {
+    used: HashSet<String>,
+    /// For each stem, the number to try next.
+    next: HashMap<String, u32>,
+}
+
+impl CopyNamer {
+    /// The name of a new copy of a layer named `name` (taken).
+    pub fn name(&mut self, name: &str) -> String {
+        let stem = layers::copy_stem(name);
+        let n = self.next.entry(stem.to_owned()).or_insert(1);
+        loop {
+            let candidate = if *n == 1 {
+                t!("doc-layer-copy-name", name = stem)
+            } else {
+                t!("tools5-layer-copy-numbered", name = stem, number = *n)
+            };
+            *n += 1;
+            if self.used.insert(candidate.clone()) {
+                return candidate;
+            }
+        }
     }
 }
 
