@@ -4564,7 +4564,7 @@ mod tests {
     #[test]
     #[ignore = "heavy: 24 MP, timed"]
     fn content_boxes_at_24_mp() {
-        let noise = |w: u32, h: u32| RgbaImage::from_fn(w, h, |x, y| Rgba([(x * 7 ^ y * 13) as u8, x as u8, y as u8, 255]));
+        let noise = |w: u32, h: u32| RgbaImage::from_fn(w, h, |x, y| Rgba([((x * 7) ^ (y * 13)) as u8, x as u8, y as u8, 255]));
         let mut doc = Document::new(noise(6000, 4000), None);
         for i in 0..39 {
             doc.add_layer(format!("L{i}"), noise(1200, 800), (i * 100, i * 50));

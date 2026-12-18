@@ -1343,10 +1343,15 @@ impl AtelierApp {
                         work,
                     } = w;
                     let name = files::file_name(&path);
+                    let format = files::format_of(&path);
+                    let label = match export {
+                        true => format!("Export: {format}"),
+                        false => format!("Save: {format}"),
+                    };
                     let job = jobs::Task::start(
                         &self.ctx,
                         name,
-                        "Batch: write",
+                        label,
                         jobs::Runner::Background,
                         false,
                         move |cancel, _| work(cancel),

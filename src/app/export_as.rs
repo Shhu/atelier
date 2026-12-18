@@ -799,7 +799,7 @@ mod tests {
         let panics = |_: &_, _: &_| -> RgbaImage { panic!("flatten") };
         let ctx = h.ctx.clone();
         let mut d = ExportDialog::new(ExportOptions::default());
-        let task = jobs::Task::start(&ctx, "Flatten".into(), "Flatten", jobs::Runner::Background, false, panics);
+        let task = jobs::Task::start(&ctx, "Flatten".into(), "Export As: flatten", jobs::Runner::Background, false, panics);
         d.flat_job = Some(task);
         h.state_mut().export = Some(d);
         for _ in crate::testing::patience() {
@@ -815,7 +815,7 @@ mod tests {
         h.state_mut().status.set(String::new());
         h.state_mut().run(Action::ExportAs);
         let panics = |_: &_, _: &_| -> Preview { panic!("preview") };
-        let task = jobs::Task::start(&ctx, "Preview".into(), "Preview", jobs::Runner::Background, false, panics);
+        let task = jobs::Task::start(&ctx, "Preview".into(), "Export As: preview", jobs::Runner::Background, false, panics);
         let d = h.state_mut().export.as_mut().unwrap();
         d.job = Some((d.options.clone(), task));
         for _ in crate::testing::patience() {

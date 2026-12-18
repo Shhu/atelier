@@ -442,7 +442,7 @@ mod tests {
         h.state_mut().open_color_range();
         let panics = |_: &_, _: &_| -> (RgbaImage, f32) { panic!("reduce") };
         let ctx = h.ctx.clone();
-        let task = jobs::Task::start(&ctx, "Reduce".into(), "Reduce", jobs::Runner::Background, false, panics);
+        let task = jobs::Task::start(&ctx, "Reduce".into(), "Color Range: reduce", jobs::Runner::Background, false, panics);
         h.state_mut().sel.color_range.as_mut().unwrap().reduced = Reduced::Pending(task);
         for _ in crate::testing::patience() {
             h.run_steps(1);
