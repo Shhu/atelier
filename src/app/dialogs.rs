@@ -2062,9 +2062,10 @@ fn slider_row_mapped(
                 font,
                 color::MUTED,
             );
-            Rect::from_center_size(head.center(), vec2(field_w, 26.0))
+            Rect::from_center_size(head.center(), vec2(field_w, ui_kit::CONTROL_HEIGHT))
         } else {
-            Rect::from_min_size(head.right_top() - vec2(field_w, 0.0), vec2(field_w, 26.0))
+            let center = pos2(head.right() - field_w / 2.0, head.center().y);
+            Rect::from_center_size(center, vec2(field_w, ui_kit::CONTROL_HEIGHT))
         };
         // Named by its row for screen readers ("Cyan / Red" for a pair).
         let name = right.map_or_else(|| label.to_owned(), |right| format!("{label} / {right}"));
@@ -2155,7 +2156,7 @@ fn slider_row_mapped(
     *value != before
 }
 
-/// Compact value field of a slider (64 × 26): Geist Mono, unit in grey
+/// Compact value field of a slider (64 × 24, like the kit's fields): Geist Mono, unit in grey
 /// right after the value (`unit` carries its own space: " px", "°"), "+"
 /// before positive values of a two-sided range.
 #[allow(clippy::too_many_arguments)]
@@ -2239,7 +2240,7 @@ fn value_field(
         frame,
         egui::epaint::RectShape::new(
             rect,
-            6.0,
+            5.0,
             color::BG0,
             UiStroke::new(1.0, border),
             StrokeKind::Inside,
@@ -2309,11 +2310,11 @@ fn levels_editor(ui: &mut egui::Ui, ch: &mut LevelsChannel, hist: &[u32; 256], t
     ui.horizontal(|ui| {
         let w = (ui.available_width() - 2.0 * ui.spacing().item_spacing.x) / 3.0;
         let mut black = ch.in_black;
-        let field = ui.add_sized([w, 26.0], egui::DragValue::new(&mut black).range(0..=254));
+        let field = ui.add_sized([w, ui_kit::CONTROL_HEIGHT], egui::DragValue::new(&mut black).range(0..=254));
         ui_kit::claim_first_field(ui, field.id);
         named(ui, &field, &t!("ui6-levels-input-black"));
         let field = ui.add_sized(
-            [w, 26.0],
+            [w, ui_kit::CONTROL_HEIGHT],
             ui_kit::bounded_drag(
                 &mut ch.gamma,
                 crate::pixel_ops::MIN_GAMMA..=crate::pixel_ops::MAX_GAMMA,
@@ -2324,7 +2325,7 @@ fn levels_editor(ui: &mut egui::Ui, ch: &mut LevelsChannel, hist: &[u32; 256], t
         );
         named(ui, &field, &t!("ui6-levels-input-gamma"));
         let mut white = ch.in_white;
-        let field = ui.add_sized([w, 26.0], egui::DragValue::new(&mut white).range(1..=255));
+        let field = ui.add_sized([w, ui_kit::CONTROL_HEIGHT], egui::DragValue::new(&mut white).range(1..=255));
         named(ui, &field, &t!("ui6-levels-input-white"));
         ch.in_black = black.min(white.saturating_sub(1));
         ch.in_white = white.max(ch.in_black.saturating_add(1));
@@ -2345,12 +2346,12 @@ fn levels_editor(ui: &mut egui::Ui, ch: &mut LevelsChannel, hist: &[u32; 256], t
     ui.horizontal(|ui| {
         let w = (ui.available_width() - ui.spacing().item_spacing.x) / 2.0;
         let field = ui.add_sized(
-            [w, 26.0],
+            [w, ui_kit::CONTROL_HEIGHT],
             ui_kit::bounded_drag(&mut ch.out_black, 0..=255),
         );
         named(ui, &field, &t!("ui6-levels-output-black"));
         let field = ui.add_sized(
-            [w, 26.0],
+            [w, ui_kit::CONTROL_HEIGHT],
             ui_kit::bounded_drag(&mut ch.out_white, 0..=255),
         );
         named(ui, &field, &t!("ui6-levels-output-white"));

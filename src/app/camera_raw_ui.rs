@@ -1163,7 +1163,7 @@ impl RawWindow {
         let ppp = ctx.pixels_per_point();
         let (rect, response) = ui.allocate_exact_size(size, Sense::click_and_drag());
         let painter = ui.painter_at(rect);
-        painter.rect_filled(rect, 4.0, color::BG0);
+        painter.rect_filled(rect, 8.0, color::BG0);
         let panes: Vec<(usize, Rect)> = if self.view.side_by_side {
             let half = (rect.width() - 4.0) / 2.0;
             vec![
@@ -1384,7 +1384,7 @@ impl RawWindow {
     fn histogram(&mut self, ui: &mut egui::Ui) {
         let (rect, _) = ui.allocate_exact_size(vec2(SIDE, 110.0), Sense::hover());
         let painter = ui.painter_at(rect);
-        painter.rect_filled(rect, 6.0, color::BG0);
+        painter.rect_filled(rect, 8.0, color::BG0);
         if let Some(h) = &self.preview.histogram {
             // Square root: a peak does not flatten the rest.
             let max = h
