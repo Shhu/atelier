@@ -49,6 +49,8 @@ const MAX_POINTS: usize = 200_000;
 const HEAVY_POINTS: usize = 50_000;
 /// Farthest the outlines are simplified to stay within [`MAX_POINTS`] (px).
 const SIMPLIFY_MAX: f64 = 0.5;
+/// Parts of less area than this are dropped from the results (px²).
+const MIN_AREA: f64 = 0.01;
 /// Most dashes outlined (more: the stroke outlined solid).
 const MAX_DASHES: f64 = 100_000.0;
 /// Most points a stroke's outline may take before its union (more: the
@@ -92,12 +94,13 @@ fn usable(q: Pt) -> bool {
 
 /// Where the work on `path` is done from: the center of its anchors (in
 /// whole pixels), so that the polygons and fitted curves keep their
-/// precision far from the origin.
+/// precision far from the origin, and are made however far it is (geom
+/// N7: nothing was made past [`FAR`]).
 fn local_origin(path: &Path) -> Pt {
     let mut b: Option<[f32; 4]> = None;
     for a in path.subpaths.iter().flat_map(|s| &s.anchors) {
         let q = a.p;
-        if usable(q) {
+        if q.x.is_finite() && q.y.is_finite() {
             b = Some(b.map_or([q.x, q.y, q.x, q.y], |b| {
                 [b[0].min(q.x), b[1].min(q.y), b[2].max(q.x), b[3].max(q.y)]
             }));
@@ -792,8 +795,9 @@ pub fn outline_stroke_within(shape: &Shape, stop: &AtomicBool) -> Result<Path, S
 /// Areas as a path: each outer contour added, its holes subtracted; the
 /// largest first, so that an island in another's hole comes after it.
 fn areas_to_path_within(mut parts: Areas, stop: &AtomicBool) -> Result<Path, Stopped> {
-    parts.retain(|s| s.first().is_some_and(|c| c.len() >= 3));
     let size = |s: &Vec<Vec<P>>| signed_area(&s[0]).abs();
+    // Near a collapse, slivers of no area are left (geom m4).
+    parts.retain(|s| s.first().is_some_and(|c| c.len() >= 3) && size(s) >= MIN_AREA);
     parts.sort_by(|a, b| size(b).total_cmp(&size(a)));
     let mut subpaths = Vec::new();
     for (n, shape) in parts.into_iter().enumerate() {
@@ -803,7 +807,12 @@ fn areas_to_path_within(mut parts: Areas, stop: &AtomicBool) -> Result<Path, Sto
         for (k, c) in shape.iter().enumerate() {
             let points: Vec<Pt> = c.iter().map(|p| pt(p[0] as f32, p[1] as f32)).collect();
             let mut s = fit(&points, true, FIT);
-            if s.anchors.len() < 2 {
+            // Fitted to fewer than three points: open, nothing to fill (its
+            // holes with it).
+            if !s.closed || s.anchors.len() < 2 {
+                if k == 0 {
+                    break;
+                }
                 continue;
             }
             s.op = if k == 0 {
@@ -1649,12 +1658,15 @@ mod tests {
     #[test]
     fn far_from_the_origin_an_offset_keeps_its_precision() {
         // geom N7: 194 anchors and 1.7 px off at 5e6 px.
-        for at in [0.0f32, 1.0e6, 5.0e6] {
+        // Past 1e7 px, made too (it was empty), within what f32 keeps there
+        // (2 px steps, measured in f32 too).
+        for at in [0.0f32, 1.0e6, 5.0e6, 2.0e7] {
             let c = at + 50.0;
             let p = circle(pt(c, c), 50.0);
             let o = offset_path(&p, 5.0, Join::Round, 4.0);
             let s = &o.subpaths[0];
-            assert!(s.anchors.len() <= 12, "{at}: {} anchors", s.anchors.len());
+            let (most, off) = if at > 1.0e7 { (24, 4.0) } else { (12, 0.6) };
+            assert!(s.anchors.len() <= most, "{at}: {} anchors", s.anchors.len());
             let mut worst = 0.0f64;
             for seg in s.segments() {
                 for k in 0..=8 {
@@ -1663,7 +1675,7 @@ mod tests {
                     worst = worst.max((r - 55.0).abs());
                 }
             }
-            assert!(worst < 0.6, "{at}: {worst} px off");
+            assert!(worst < off, "{at}: {worst} px off");
         }
     }
 
@@ -1718,5 +1730,17 @@ mod tests {
         let b = path_area(&offset_path(&notched, -10.0, Join::Bevel, 4.0));
         assert!(close(m, 80.0 * 30.0 + 30.0 * 50.0, 1.0), "miter {m}");
         assert!(close(b - m, 50.0, 1.0), "bevel {b}");
+    }
+
+    #[test]
+    fn an_offset_near_collapse_leaves_no_open_slivers() {
+        // geom m4: 1000 squares of 3 px shrunk by 1.48 gave 1000 open parts
+        // of 2 anchors.
+        let p = squares(1000, 3.0);
+        for d in [-1.4f32, -1.45, -1.48, -1.49, -1.5] {
+            let o = offset_path(&p, d, Join::Miter, 4.0);
+            assert!(o.subpaths.iter().all(|s| s.closed && s.anchors.len() >= 3), "{d}");
+        }
+        assert_eq!(offset_path(&p, -1.4, Join::Miter, 4.0).subpaths.len(), 1000);
     }
 }
