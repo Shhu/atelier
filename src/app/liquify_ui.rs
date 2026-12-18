@@ -482,9 +482,9 @@ impl Workspace {
             && r[0] < r[2]
             && r[1] < r[3]
         {
-            preview.update(r, &render);
+            preview.update(r, render);
         }
-        if !preview.fill(ctx, "liquify", &render) {
+        if !preview.fill(ctx, "liquify", render) {
             ctx.request_repaint();
         }
         let (cols, rows) = self.editor.mesh.nodes();

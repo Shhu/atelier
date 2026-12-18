@@ -1038,8 +1038,8 @@ fn against_blur(image: &mut RgbaImage, passes: &[Pass], f: impl Fn(f32, f32) -> 
         let row = image.width() as usize * 4;
         par_rows(image.as_mut(), row, |_, band| {
             for p in band.chunks_exact_mut(4) {
-                for c in 0..3 {
-                    p[c] = f(p[c] as f32, p[c] as f32).round().clamp(0.0, 255.0) as u8;
+                for v in &mut p[..3] {
+                    *v = f(*v as f32, *v as f32).round().clamp(0.0, 255.0) as u8;
                 }
             }
         });
