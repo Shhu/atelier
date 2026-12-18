@@ -70,6 +70,11 @@
     <display_length compare="ge">768</display_length>
   </requires>
   <releases>
+    <release version="0.6.0" date="2026-12-18">
+      <description>
+        <p>Vector tools and Image Trace (pixels into shape layers), SVG import and export, Type on a Path, gradient strokes, Offset Path, Outline Stroke, Repeat and Blend. Panels dock in tabs or float. A more compact look. Opening, saving and batches run in the background, and memory use is much lower on traced documents.</p>
+      </description>
+    </release>
     <release version="0.5.5" date="2026-12-17">
       <description>
         <p>Opens PDF and Illustrator (.ai) files: an Import PDF dialog chooses the page, crop box, resolution, mode and anti-aliasing, and the page opens as pixels.</p>
