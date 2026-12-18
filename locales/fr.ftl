@@ -3976,3 +3976,9 @@ file-status-place-cancelled = « { $name } » n'a pas été placé.
 
 ## Layer menu: the submenu of the new layers, groups and artboards
 menu-layer-new-submenu = Nouveau
+
+## Panel docking: tabs that don't fit, and hiding the panels
+# A tab strip's button (and its tooltip) listing the tabs too narrow to show.
+dock-more-tabs = Autres panneaux
+# Window menu (Shift+Tab): hides the panels, docked and floating, but not the tool bar and options bar.
+dock-menu-hide-side = Masquer les panneaux sauf les outils
