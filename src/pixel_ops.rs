@@ -1579,6 +1579,12 @@ pub fn content_box(image: &RgbaImage) -> Option<[u32; 4]> {
         }
         vec![(x0, y0, x1, y1)]
     };
+    // Its four corners showing: the whole of it (most layers: no scan,
+    // nor threads woken).
+    let corner = |x: usize, y: usize| raw[(y * w.max(1) + x) * 4 + 3] > 0;
+    if w > 0 && rows > 0 && [(0, 0), (w - 1, 0), (0, rows - 1), (w - 1, rows - 1)].iter().all(|&(x, y)| corner(x, y)) {
+        return Some([0, 0, w as u32, rows as u32]);
+    }
     // A large image in bands, on all the cores (a mostly transparent one
     // is read whole).
     let parts = if raw.len() < 1 << 20 || SERIAL.with(Cell::get) {

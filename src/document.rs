@@ -4555,6 +4555,36 @@ mod tests {
         assert_eq!(doc.active_layer().pixel_at(4, 5), Some(RED.0));
     }
 
+    /// Heavy: the boxes of what layers hold (Move's snap targets, what a
+    /// Photoshop document would lose) on a 24 MP noise background and 39
+    /// noise layers, each read once, timed and printed (QA19 react: 56-63
+    /// ms on the first Move press, 70 ms for the PSD save's question; here
+    /// 58-84 ms before their corners were looked at first, 0.0 ms now).
+    /// Run alone: `cargo test --release -- --ignored content_boxes_at_24_mp --nocapture`.
+    #[test]
+    #[ignore = "heavy: 24 MP, timed"]
+    fn content_boxes_at_24_mp() {
+        let noise = |w: u32, h: u32| RgbaImage::from_fn(w, h, |x, y| Rgba([(x * 7 ^ y * 13) as u8, x as u8, y as u8, 255]));
+        let mut doc = Document::new(noise(6000, 4000), None);
+        for i in 0..39 {
+            doc.add_layer(format!("L{i}"), noise(1200, 800), (i * 100, i * 50));
+        }
+        let started = std::time::Instant::now();
+        let boxes = doc.layers.iter().filter_map(Layer::content_bounds).count();
+        let first = started.elapsed();
+        for l in &mut doc.layers {
+            l.bounds.set(None);
+        }
+        let started = std::time::Instant::now();
+        let notes = doc.psd_losses();
+        println!(
+            "CONTENT BOXES: {boxes} layers {:.1} ms; psd_losses {:.1} ms ({} notes)",
+            first.as_secs_f64() * 1000.0,
+            started.elapsed().as_secs_f64() * 1000.0,
+            notes.len()
+        );
+    }
+
     #[test]
     fn expand_for_painting_covers_canvas() {
         let mut doc = Document::new(RgbaImage::from_pixel(2, 2, RED), None);
