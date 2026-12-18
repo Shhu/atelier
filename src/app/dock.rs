@@ -58,6 +58,11 @@ impl Panel {
         }
     }
 
+    /// It shows something of the image (with none open, it says so).
+    pub(super) fn needs_image(self) -> bool {
+        !matches!(self, Panel::Actions | Panel::Swatches)
+    }
+
     pub(super) fn title(self) -> String {
         match self {
             Panel::Properties => t!("panel-properties"),
@@ -244,10 +249,6 @@ impl Dock {
             let g = self.group(loc);
             g.active == k && !g.collapsed
         })
-    }
-
-    pub(super) fn docked(&self, panel: Panel) -> bool {
-        matches!(self.find(panel), Some((Loc::Column(_), _)))
     }
 
     /// Shows `panel`: in front of its group if it is open, otherwise

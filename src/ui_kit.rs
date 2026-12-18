@@ -916,9 +916,11 @@ fn number_field_in<N: Numeric>(
         medium(11.0),
         color::LABEL,
     );
+    // A point higher than the middle: its larger text then sits on the
+    // label's baseline.
     let value_rect = Rect::from_min_max(
-        pos2(label_rect.right() + 4.0, rect.top() + 1.0),
-        pos2(rect.right() - 4.0, rect.bottom() - 1.0),
+        pos2(label_rect.right() + 4.0, rect.top()),
+        pos2(rect.right() - 4.0, rect.bottom() - 2.0),
     );
     let mut child = ui.new_child(
         egui::UiBuilder::new()

@@ -1029,8 +1029,8 @@ pub struct AtelierApp {
     last_lock: layer_locks::LastLock,
     /// Opacity digit just typed, and when (for 4 then 5: 45%).
     last_digit: Option<(u32, f64)>,
-    /// Give focus to the layer Name field (double-click in the list).
-    focus_name: bool,
+    /// A layer's name edited in its row (double-click in the list).
+    layer_rename: Option<right_panel::LayerRename>,
     /// A text field had the keyboard at the end of the last frame (an Esc
     /// that has just taken its focus away is still its own).
     typing: bool,
@@ -1757,7 +1757,7 @@ impl AtelierApp {
             last_paint: None,
             last_lock: Default::default(),
             last_digit: None,
-            focus_name: false,
+            layer_rename: None,
             typing: false,
             paste_chord: PasteChord::default(),
             swallowed_press: false,
@@ -4597,9 +4597,10 @@ impl AtelierApp {
             .response
             .rect);
         ctx.data_mut(|d| d.insert_temp(title_bar_id(), title_bar.unwrap_or(Rect::NOTHING)));
-        // Tab hides the bars and panels around the canvas, floating ones too.
+        // Tab hides the bars and panels around the canvas, floating ones too
+        // (Shift+Tab the panels only).
         let chrome = self.chrome_shown();
-        dialogs::set_panels_hidden(&ctx, !chrome);
+        dialogs::set_panels_hidden(&ctx, !self.panels_shown());
         self.dock_begin();
         if chrome {
             egui::Panel::top("options_bar")

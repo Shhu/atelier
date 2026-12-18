@@ -14,9 +14,9 @@ const ROW: f32 = 24.0;
 #[derive(Default)]
 pub(super) struct HistoryPanel {
     pub open: bool,
-    /// History position last shown (the current step is scrolled to when
-    /// it changes).
-    shown: Option<(u64, u64)>,
+    /// History position last shown, and the list's height (the current
+    /// step is scrolled to when either changes).
+    shown: Option<(u64, u64, u32)>,
     /// Active document, its history position and the number of tabs when
     /// the histories were last trimmed (see `trim_histories`).
     pub budget_key: Option<(u64, u64, usize)>,
@@ -29,7 +29,7 @@ impl AtelierApp {
     pub(super) fn history_panel(&mut self, ui: &mut egui::Ui) {
         let Some(doc) = &self.doc else { return };
         let (names, done) = doc.history();
-        let position = (doc.uid(), doc.history_step());
+        let position = (doc.uid(), doc.history_step(), ui.available_height().round() as u32);
         let scroll = self.history.shown != Some(position);
         // The opened state, unless steps were forgotten since.
         let title = match doc.history_forgotten() {

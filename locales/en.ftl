@@ -1147,7 +1147,7 @@ uip-status-swatch-added = Added to Swatches: { $hex }
 uip-swatches-title = Swatches
 uip-swatches-recent = Recently used colors
 uip-swatches-new-tip = Create new swatch from the foreground color
-uip-swatches-hint = Click: foreground · { $background }: background · { $delete }: delete
+uip-swatches-hint = Click: foreground · { $background }: background · { $delete }: delete
 
 ## View, Window and Edit menus
 

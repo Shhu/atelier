@@ -20,8 +20,8 @@ pub(super) const SIDE_WIDTH: f32 = 252.0;
 pub(super) const SIDE_MIN: f32 = 220.0;
 pub(super) const SIDE_MAX: f32 = 480.0;
 
-/// Tab hides the tool bar, the options bar and the side panel; Shift+Tab
-/// only the side panel.
+/// Tab hides the tool bar, the options bar and the panels; Shift+Tab
+/// only the panels.
 pub(super) const SHORTCUT_PANELS: KeyboardShortcut =
     KeyboardShortcut::new(Modifiers::NONE, Key::Tab);
 pub(super) const SHORTCUT_SIDE_PANEL: KeyboardShortcut =
@@ -133,7 +133,7 @@ pub(super) struct Workspace {
     pub dock_ui: DockUi,
     /// Tab: the tool bar, options bar and side panel are hidden.
     pub hide_all: bool,
-    /// Shift+Tab, Window › Layers or Properties: the side panel is hidden.
+    /// Shift+Tab: the panels are hidden (docked and floating).
     pub hide_side: bool,
     /// View › Screen Mode.
     pub screen: ScreenMode,
@@ -220,7 +220,8 @@ pub(super) enum Command {
 /// open. Says whether it is open.
 pub(super) fn toggle_panel(workspace: &mut Workspace, panel: Panel) -> bool {
     let dock = &mut workspace.layout.dock;
-    let column_hidden = workspace.hide_side && dock.docked(panel);
+    // (Shift+Tab hides the floating panels too.)
+    let column_hidden = workspace.hide_side && dock.is_open(panel);
     if workspace.hide_all {
         workspace.hide_all = false;
         dock.open(panel);
@@ -229,7 +230,7 @@ pub(super) fn toggle_panel(workspace: &mut Workspace, panel: Panel) -> bool {
     } else {
         dock.open(panel);
     }
-    if dock.docked(panel) {
+    if dock.is_open(panel) {
         workspace.hide_side = false;
     }
     dock.is_open(panel)
@@ -413,8 +414,14 @@ impl AtelierApp {
         !self.workspace.hide_all
     }
 
-    /// The side panel (Properties and Layers) is shown.
+    /// The side panel (Properties and Layers) is shown: not hidden, and
+    /// not empty (the canvas then takes its room).
     pub(super) fn side_shown(&self) -> bool {
+        self.panels_shown() && !self.workspace.layout.dock.column.is_empty()
+    }
+
+    /// The panels, docked and floating, aren't hidden (Tab, Shift+Tab).
+    pub(super) fn panels_shown(&self) -> bool {
         !self.workspace.hide_all && !self.workspace.hide_side
     }
 
@@ -628,6 +635,13 @@ impl AtelierApp {
                 self.workspace.hide_all,
                 Some(&SHORTCUT_PANELS),
                 Action::Workspace(Command::TogglePanels),
+            ),
+            Check(
+                t!("dock-menu-hide-side"),
+                true,
+                self.workspace.hide_side && !self.workspace.hide_all,
+                Some(&SHORTCUT_SIDE_PANEL),
+                Action::Workspace(Command::ToggleSidePanel),
             ),
             Submenu(
                 t!("dock-menu-workspace"),
