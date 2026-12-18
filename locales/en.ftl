@@ -3986,3 +3986,7 @@ dock-more-tabs = More Panels
 dock-menu-hide-side = Hide Panels
 
 recovery-status-cancelled = Recovery cancelled: the documents will be offered again at the next start.
+
+## A cancelled save whose writer is still ending (shown with "…"): the
+## file's name.
+file-status-save-cancelling = Cancelling the save of "{ $name }"
