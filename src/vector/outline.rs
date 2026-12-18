@@ -1671,18 +1671,34 @@ mod tests {
         let full = offset_path(&p, 2.0, Join::Round, 4.0);
         let whole = t.elapsed();
         assert!(!full.subpaths.is_empty());
-        let stop = std::sync::Arc::new(AtomicBool::new(false));
-        let flag = std::sync::Arc::clone(&stop);
-        let worker = std::thread::spawn(move || {
-            let r = offset_path_within(&p, 2.0, Join::Round, 4.0, &flag);
-            (r.err(), std::time::Instant::now())
-        });
-        std::thread::sleep(whole / 4);
-        let asked = std::time::Instant::now();
-        stop.store(true, Ordering::Relaxed);
-        let (err, ended) = worker.join().unwrap();
-        assert_eq!(err, Some(Stopped::Cancelled));
-        assert!(ended.saturating_duration_since(asked) < whole / 2, "{whole:?}");
+        // A run can end before the stop is asked (a warm second run is
+        // faster than the first): that says nothing, so try again with an
+        // earlier stop.
+        let p = std::sync::Arc::new(p);
+        let mut wait = whole / 4;
+        let mut seen = false;
+        for _ in 0..6 {
+            let stop = std::sync::Arc::new(AtomicBool::new(false));
+            let flag = std::sync::Arc::clone(&stop);
+            let path = std::sync::Arc::clone(&p);
+            let worker = std::thread::spawn(move || {
+                let r = offset_path_within(&path, 2.0, Join::Round, 4.0, &flag);
+                (r.err(), std::time::Instant::now())
+            });
+            std::thread::sleep(wait);
+            let asked = std::time::Instant::now();
+            stop.store(true, Ordering::Relaxed);
+            let (err, ended) = worker.join().unwrap();
+            if err.is_none() && ended <= asked {
+                wait /= 2;
+                continue;
+            }
+            assert_eq!(err, Some(Stopped::Cancelled));
+            assert!(ended.saturating_duration_since(asked) < whole / 2, "{whole:?}");
+            seen = true;
+            break;
+        }
+        assert!(seen, "the work always ended before the stop");
     }
 
     /// Pixels where the outlined stroke and the drawn one differ by more
