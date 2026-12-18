@@ -339,3 +339,15 @@ fn damaged_files_never_crash() {
         }
     });
 }
+
+/// A file past what is read is too large, not damaged (a 100 MP document
+/// exported as SVG takes ~400 MB, which is read).
+#[test]
+fn files_past_the_limit_are_too_large() {
+    let path = crate::testing::test_dir("svg-too-large").join("big.svg");
+    std::fs::File::create(&path).unwrap().set_len(MAX_BYTES + 1).unwrap();
+    let read = Source::read(&path, &mut Budget::new());
+    assert!(matches!(read, Err(FileError::FileTooLarge(MAX_BYTES))), "{:?}", read.err());
+    const { assert!(MAX_BYTES >= 1 << 30) };
+    let _ = std::fs::remove_file(&path);
+}

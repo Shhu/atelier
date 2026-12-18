@@ -14,6 +14,9 @@
 //!   8-bit RGBA PNG (stored as is: PNG is already compressed);
 //! - `masks/<n>.png`: its mask, 8-bit grayscale PNG;
 //! - `channels/<n>.png`: the n-th saved selection, 8-bit grayscale PNG;
+//! - `paths/<n>.bin`: a path too long for the manifest (a trace's), in
+//!   binary (see `native/vectors.rs`); the manifest names it in place of
+//!   its anchors (older versions open such a shape layer as pixels);
 //! - `thumbnail.png`: the flattened image, at most 256 px on a side
 //!   (recent files);
 //! - `color-profile.icc`: color profile of the pixels, if they have one;
@@ -84,8 +87,12 @@ const PROOF_PROFILE: &str = "proof-profile.icc";
 const EXIF: &str = "metadata/exif.bin";
 const PSD_RESOURCES: &str = "metadata/photoshop-resources.bin";
 const THUMBNAIL_SIZE: u32 = 256;
-/// Read limit of the manifest and color profile (damaged files).
+/// Read limit of the manifest and color profile (damaged files); the
+/// largest manifest written.
 const MAX_SMALL_ENTRY: u64 = 64 << 20;
+/// Read limit of a manifest written by Atelier 0.5.5 or older, which
+/// held long paths (traces) at ~400 bytes an anchor.
+const MAX_OLD_MANIFEST: u64 = 4 << 30;
 
 /// Whether `path` names an Atelier document (by its extension).
 pub fn is_native(path: &Path) -> bool {
@@ -255,6 +262,11 @@ struct LayerEntry {
     /// Shape the pixels are the rendering of.
     #[serde(default)]
     shape: Option<vectors::ShapeEntry>,
+    /// The shape instead, when its path is in an entry of its own: apart,
+    /// so that an Atelier that doesn't read those opens the layer as
+    /// pixels rather than as a shape without its path.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    long_shape: Option<vectors::ShapeEntry>,
     /// A group that is an artboard (its corner: the layer's position).
     #[serde(default)]
     artboard: Option<ArtboardEntry>,
@@ -1051,9 +1063,17 @@ pub(super) fn write(
         })
         .transpose()
     };
+    let mut paths = vectors::PathWriter::new();
     for (i, layer) in layers.iter().enumerate() {
         let image = store(&mut files, format!("layers/{i}.png"), pngs.next().flatten())?;
-        entries.push(layer_entry(layer, image));
+        let mut entry = layer_entry(layer, image);
+        if let Some(shape) = layer.shape.as_deref() {
+            match paths.shape(shape)? {
+                (s, false) => entry.shape = Some(s),
+                (s, true) => entry.long_shape = Some(s),
+            }
+        }
+        entries.push(entry);
     }
     for (i, layer) in layers.iter().enumerate() {
         if layer.mask.is_some() {
@@ -1124,8 +1144,12 @@ pub(super) fn write(
             .map(|s| SamplerEntry { x: s.x, y: s.y })
             .collect(),
         channels,
-        paths: doc.paths.iter().map(vectors::saved_path_entry).collect(),
-        work_path: doc.work_path.as_ref().map(vectors::path_entry),
+        paths: doc
+            .paths
+            .iter()
+            .map(|p| paths.saved(p))
+            .collect::<Result<_, _>>()?,
+        work_path: doc.work_path.as_ref().map(|p| paths.entry(p)).transpose()?,
         proof: (super::ProofSetup {
             colors: false,
             gamut: false,
@@ -1151,13 +1175,20 @@ pub(super) fn write(
             }),
     };
 
+    // Never a manifest the reader would refuse.
+    let json = serde_json::to_vec_pretty(&manifest).map_err(std::io::Error::from)?;
+    if json.len() as u64 > MAX_SMALL_ENTRY {
+        return Err(FileError::FileTooLarge(MAX_SMALL_ENTRY));
+    }
+    // Deflated by `encode` already.
+    files.extend(paths.encode());
     let mut zip = ZipWriter::new(out);
     let stored = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
     zip.start_file("mimetype", stored).map_err(zip_error)?;
     zip.write_all(MIMETYPE.as_bytes())?;
     let deflated = stored.compression_method(CompressionMethod::Deflated);
     zip.start_file(MANIFEST, deflated).map_err(zip_error)?;
-    serde_json::to_writer_pretty(&mut zip, &manifest).map_err(std::io::Error::from)?;
+    zip.write_all(&json)?;
     files.push((THUMBNAIL.into(), thumbnail?));
     if let Some(profile) = &doc.icc_profile {
         files.push((PROFILE.into(), profile.to_vec()));
@@ -1635,7 +1666,9 @@ fn layer_entry(layer: &super::Layer, image: Option<String>) -> LayerEntry {
             shadow_blend: blend_entry(b.shadow_blend),
         }),
         text: layer.text.as_ref().map(text_entry),
-        shape: layer.shape.as_deref().map(vectors::shape_entry),
+        // Filled in by `write`.
+        shape: None,
+        long_shape: None,
         artboard: layer.artboard.map(|a| ArtboardEntry {
             width: a.size.0,
             height: a.size.1,
@@ -1779,7 +1812,7 @@ fn read_archive(
 ) -> Result<Document, FileError> {
     check_overlaps(zip)?;
     let mut claims = Claims::new(budget, depth);
-    let manifest = read_manifest(zip)?;
+    let manifest = read_manifest(zip, claims.budget)?;
     check_size(manifest.width, manifest.height)?;
     if manifest.layers.is_empty() {
         return Err(FileError::Damaged);
@@ -1938,7 +1971,9 @@ fn read_archive(
         }
         layer.effects = fx;
         layer.text = entry.text.map(|t| text_data(t, layer.image()));
-        layer.shape = entry.shape.map(|s| Box::new(vectors::shape_of(&s)));
+        if let Some(s) = entry.shape.as_ref().or(entry.long_shape.as_ref()) {
+            layer.shape = Some(Box::new(vectors::shape_read(s, zip, &mut claims)?));
+        }
         layer.keep_cover();
         if let Some(e) = entry.smart.filter(|_| layer.has_pixels()) {
             let s = smart::smart_of(e, zip, &mut contents, layer.offset, folder, &mut claims)?;
@@ -1987,8 +2022,15 @@ fn read_archive(
             mask: Arc::new(decode_gray(&png, canvas)?),
         });
     }
-    doc.paths = manifest.paths.iter().map(vectors::saved_path_of).collect();
-    doc.work_path = manifest.work_path.as_ref().map(vectors::path_of);
+    doc.paths = manifest
+        .paths
+        .iter()
+        .map(|p| vectors::saved_path_read(p, zip, &mut claims))
+        .collect::<Result<_, _>>()?;
+    doc.work_path = match &manifest.work_path {
+        Some(p) => Some(vectors::path_read(p, zip, &mut claims)?),
+        None => None,
+    };
     doc.active = manifest.active.min(doc.layers.len() - 1);
     doc.icc_profile = icc_profile;
     doc.file_metadata = file_metadata;
@@ -2117,8 +2159,29 @@ fn open(path: &Path) -> Result<ZipArchive<BufReader<File>>, FileError> {
 
 /// The manifest, after checking the file is an Atelier document of a
 /// version this Atelier reads.
-fn read_manifest(zip: &mut ZipArchive<impl Read + Seek>) -> Result<Manifest, FileError> {
-    let data = read_entry(zip, MANIFEST, MAX_SMALL_ENTRY).map_err(|e| match e {
+fn read_manifest(
+    zip: &mut ZipArchive<impl Read + Seek>,
+    budget: &mut Budget,
+) -> Result<Manifest, FileError> {
+    // Atelier 0.5.5 and older wrote long paths (traces) in the manifest:
+    // past what is written now, such a manifest is still read, its bytes
+    // taken from the budget.
+    let size = match zip.by_name(MANIFEST) {
+        Ok(e) if e.size() > MAX_SMALL_ENTRY => {
+            if e.size() > MAX_OLD_MANIFEST {
+                return Err(FileError::FileTooLarge(MAX_OLD_MANIFEST));
+            }
+            if e.compressed_size().saturating_mul(DEFLATE_RATIO) < e.size() {
+                return Err(FileError::Damaged);
+            }
+            e.size()
+        }
+        _ => MAX_SMALL_ENTRY,
+    };
+    if size > MAX_SMALL_ENTRY {
+        budget.take_bytes(size)?;
+    }
+    let data = read_entry(zip, MANIFEST, size).map_err(|e| match e {
         FileError::Io(e) => FileError::Io(e),
         _ => FileError::NotNative,
     })?;

@@ -786,8 +786,8 @@ fn record(
     }
 }
 
-/// A mask's data: its box, default color, flags and, if not neutral, its
-/// density and feather.
+/// A mask's data: its box, default color, flags (link, enabled) and, if
+/// not neutral, its density and feather.
 fn mask_data(x: &mut Writer, m: &crate::document::Mask, (mw, mh): (u32, u32), (ox, oy): (i64, i64)) {
     x.i32(oy as i32);
     x.i32(ox as i32);
@@ -795,7 +795,10 @@ fn mask_data(x: &mut Writer, m: &crate::document::Mask, (mw, mh): (u32, u32), (o
     x.i32((ox + mw as i64) as i32);
     x.u8(m.default);
     let params = m.density < 1.0 || m.feather > 0.0;
-    x.u8(if m.enabled { 0 } else { 2 } | if params { 16 } else { 0 });
+    // Bit 0 ("position relative to layer"): set by Photoshop on a mask
+    // unlinked from its layer, clear on a linked one.
+    let unlinked = u8::from(!m.linked());
+    x.u8(unlinked | if m.enabled { 0 } else { 2 } | if params { 16 } else { 0 });
     if params {
         x.u8(3);
         x.u8((m.density.clamp(0.0, 1.0) * 255.0).round() as u8);

@@ -6,6 +6,7 @@ use std::ffi::OsString;
 use std::fs::File;
 use std::io::{BufReader, BufWriter, Read, Seek, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
 
 use image::codecs::gif::GifEncoder;
 use image::codecs::webp::{WebPDecoder, WebPEncoder};
@@ -64,6 +65,9 @@ pub enum FileError {
     /// A vector file asking for far more work than any drawing needs
     /// (references nested too deeply, too many operations): crafted.
     TooComplex,
+    /// A file, or a part of one, past what Atelier reads (the limit, in
+    /// bytes).
+    FileTooLarge(u64),
 }
 
 impl From<std::io::Error> for FileError {
@@ -125,6 +129,10 @@ impl std::fmt::Display for FileError {
             FileError::NotPdfCompatible => t!("pdf-error-not-pdf-compatible"),
             FileError::PdfProtected => t!("pdf-error-protected"),
             FileError::TooComplex => t!("fix16-sec-error-too-complex"),
+            FileError::FileTooLarge(limit) => t!(
+                "fix18-native-error-file-too-large",
+                size = (*limit as f64 / f64::from(1 << 20)).round()
+            ),
         };
         f.write_str(&text)
     }
@@ -1094,7 +1102,18 @@ pub(super) fn flatten_on_white(image: &RgbaImage) -> image::RgbImage {
 /// completely written. On error the target is untouched.
 pub fn write_atomic(
     path: &Path,
-    write: impl FnOnce(&mut BufWriter<File>) -> Result<(), FileError>,
+    write: impl FnOnce(&mut BufWriter<Until<'_>>) -> Result<(), FileError>,
+) -> Result<(), FileError> {
+    write_atomic_until(path, &AtomicBool::new(false), write)
+}
+
+/// [`write_atomic`], stopped once `cancel` is set: the file at `path`
+/// then stays as it was (its writes fail, and it is checked last before
+/// the file is replaced).
+pub fn write_atomic_until(
+    path: &Path,
+    cancel: &AtomicBool,
+    write: impl FnOnce(&mut BufWriter<Until<'_>>) -> Result<(), FileError>,
 ) -> Result<(), FileError> {
     // Through a symbolic link, the file it points to is replaced (or
     // created), not the link.
@@ -1121,11 +1140,14 @@ pub fn write_atomic(
         }
         // Held while written: no other window takes it for one a crash left.
         let _ = file.try_lock();
-        let mut out = BufWriter::new(file);
+        let mut out = BufWriter::new(Until { file, cancel });
         write(&mut out)?;
-        let file = out.into_inner().map_err(|e| e.into_error())?;
+        let Until { file, .. } = out.into_inner().map_err(|e| e.into_error())?;
         file.sync_all()?;
         drop(file);
+        if cancel.load(std::sync::atomic::Ordering::Relaxed) {
+            return Err(cancelled().into());
+        }
         rename_retrying(&tmp, &target)?;
         // The rename itself survives a power cut.
         #[cfg(unix)]
@@ -1138,6 +1160,37 @@ pub fn write_atomic(
         let _ = std::fs::remove_file(&tmp);
     }
     result
+}
+
+/// The error of a write cancelled (not `Interrupted`: `write_all` would
+/// try again).
+fn cancelled() -> std::io::Error {
+    std::io::Error::other("cancelled")
+}
+
+/// A file whose writes fail once `cancel` is set.
+pub struct Until<'a> {
+    file: File,
+    cancel: &'a AtomicBool,
+}
+
+impl Write for Until<'_> {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        if self.cancel.load(std::sync::atomic::Ordering::Relaxed) {
+            return Err(cancelled());
+        }
+        self.file.write(buf)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.file.flush()
+    }
+}
+
+impl Seek for Until<'_> {
+    fn seek(&mut self, pos: std::io::SeekFrom) -> std::io::Result<u64> {
+        self.file.seek(pos)
+    }
 }
 
 /// `std::fs::rename`, tried again for a moment on Windows: an antivirus or
@@ -1421,7 +1474,7 @@ mod tests {
         std::fs::write(&target, b"original").unwrap();
         std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o600)).unwrap();
         write_atomic(&target, |out| {
-            let mode = out.get_ref().metadata()?.permissions().mode() & 0o777;
+            let mode = out.get_ref().file.metadata()?.permissions().mode() & 0o777;
             assert_eq!(mode, 0o600, "readable by others while written");
             Ok(out.write_all(b"secret")?)
         })

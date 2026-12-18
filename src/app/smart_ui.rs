@@ -1056,6 +1056,11 @@ impl AtelierApp {
             }
         } else {
             self.save_as_dialog();
+            // Still being written: the close goes on once it is.
+            if let Some(saving) = &mut self.saving {
+                saving.then = ask.then;
+                return;
+            }
         }
         if self.doc.as_ref().is_some_and(|d| d.modified) {
             return;
