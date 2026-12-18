@@ -2067,8 +2067,9 @@ mod tests {
                             jobs.push(part[..end].to_owned());
                         }
                     }
-                    // And those given to `jobs::Task` (its own tests aside).
-                    if path.file_name().is_some_and(|n| n != "jobs.rs") {
+                    // And those given to `jobs::Task` (its own tests, and
+                    // this one, aside).
+                    if path.file_name().is_some_and(|n| n != "jobs.rs" && n != "diagnostics.rs") {
                         for part in text.split("\", jobs::Runner::").collect::<Vec<_>>().iter().rev().skip(1) {
                             if let Some(start) = part.rfind('"') {
                                 jobs.push(part[start + 1..].to_owned());
