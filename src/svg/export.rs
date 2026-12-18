@@ -181,7 +181,7 @@ fn fills(
             x: offset.0 as f32,
             y: offset.1 as f32,
         };
-        let fill = area_of(area::fill(&parts), &parts, d, decimals);
+        let fill = area_of(area::fill(&parts, &job.cancel)?, &parts, d, decimals);
         let n = done.fetch_add(1, Ordering::Relaxed) + 1;
         job.progress.store(n * 1000 / total.max(1), Ordering::Relaxed);
         Some((i, fill))
@@ -918,9 +918,18 @@ impl Writer<'_> {
         // The box masks cover: what the shape shows, with room for joins.
         let room = if stroked { stroke.width * 2.0 * 4.0 + 2.0 } else { 2.0 };
         let cover = Bounds::of(b.min, b.max).expand(room);
-        let area = area.or_else(|| {
-            need_area.then(|| area_of(area::fill(&parts), &parts, d, self.o.decimals))
-        });
+        // Computed beforehand (see `fills`), else here.
+        let area = match area {
+            Some(a) => Some(a),
+            None if need_area => {
+                // Cancelled.
+                let Some(fill) = area::fill(&parts, &self.job.cancel) else {
+                    return Vec::new();
+                };
+                Some(area_of(fill, &parts, d, self.o.decimals))
+            }
+            None => None,
+        };
         // A gradient along or across the stroke: SVG has none, the stroke
         // as an image.
         let as_image = stroked

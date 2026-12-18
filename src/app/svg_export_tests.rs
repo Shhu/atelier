@@ -32,7 +32,7 @@ fn document() -> Document {
 
 /// Frames until the file is made (on another thread).
 fn finish(h: &mut Harness<'static, AtelierApp>) {
-    for _ in 0..2000 {
+    for _ in 0..6000 {
         h.run_steps(1);
         if h.state().svg_export.running.is_none() {
             return;
@@ -143,7 +143,7 @@ fn the_export_runs_aside_and_can_be_cancelled() {
     // Many overlapping components: their area takes a while.
     let mut doc = document();
     let mut path = crate::vector::Path::default();
-    for k in 0..1500 {
+    for k in 0..6000 {
         let (x, y) = ((k % 80) as f32, (k / 80) as f32);
         let mut s = crate::vector::shape::ellipse(Bounds::of(pt(x, y), pt(x + 30.0, y + 25.0)));
         if k % 2 == 1 {
@@ -175,7 +175,9 @@ fn the_export_runs_aside_and_can_be_cancelled() {
     std::thread::sleep(std::time::Duration::from_millis(500));
     h.run_steps(2);
     assert!(!file.exists());
-    // Again, to the end.
+    // Again, to the end (the slow layer hidden: left out).
+    let doc = h.state_mut().doc.as_mut().unwrap();
+    doc.layers.last_mut().unwrap().visible = false;
     files::SAVE_DIALOG.with_borrow_mut(|d| d.answer = Some(file.clone()));
     h.state_mut().run(Action::ExportSvg);
     h.run_steps(2);

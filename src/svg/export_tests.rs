@@ -665,6 +665,35 @@ fn progress_and_cancel() {
     assert!(export_with(&doc, &options(), "t", &job).is_none());
 }
 
+/// Cancel stops a shape's area being computed, not only between layers.
+#[test]
+fn cancel_stops_within_a_shape() {
+    let mut doc = canvas(200, 200);
+    let mut subpaths = Vec::new();
+    for k in 0..2400 {
+        let (x, y) = ((k % 40) as f32 * 2.0, (k / 40) as f32 * 2.0);
+        let mut s = crate::vector::shape::ellipse(Bounds::of(pt(x, y), pt(x + 60.0, y + 50.0)));
+        if k % 2 == 1 {
+            s.op = PathOp::Subtract;
+        }
+        subpaths.push(s);
+    }
+    add(&mut doc, filled(subpaths, Paint::Color([0, 0, 0])));
+    let started = std::time::Instant::now();
+    assert!(export_with(&doc, &options(), "t", &Job::default()).is_some());
+    let whole = started.elapsed();
+    let job = Job::default();
+    let cancel = Arc::clone(&job.cancel);
+    let started = std::time::Instant::now();
+    let stopper = std::thread::spawn(move || {
+        std::thread::sleep(whole / 10);
+        cancel.store(true, Ordering::Relaxed);
+    });
+    assert!(export_with(&doc, &options(), "t", &job).is_none());
+    let _ = stopper.join();
+    assert!(started.elapsed() < whole * 3 / 4, "{:?} of {whole:?}", started.elapsed());
+}
+
 /// Export As SVG of a large trace (Image Trace's High Fidelity Photo):
 /// time, size, heap. `cargo test --release svg_export_of_a_large_trace -- --ignored --nocapture`.
 #[cfg(target_os = "linux")]
