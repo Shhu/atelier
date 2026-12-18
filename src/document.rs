@@ -74,7 +74,7 @@ pub use file_io::{
     file_size, file_thumbnail,
 };
 pub use file_io::{encode_cmyk, has_cmyk};
-pub use file_io::{ImageMetadata, encode_image, write_atomic};
+pub use file_io::{ImageMetadata, encode_image, write_atomic, write_atomic_until};
 pub use masks::{Mask, NewMask, set_display_level};
 #[cfg(test)]
 pub(crate) use masks::TEST_BIG_FEATHERS;

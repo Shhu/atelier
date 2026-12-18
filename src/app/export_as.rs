@@ -4,6 +4,7 @@
 //! color space (converted to sRGB, profile embedded); Quick Export as PNG
 //! (Alt+Shift+Ctrl+'); the Export steps of the actions.
 
+use std::io::Write as _;
 use std::sync::Arc;
 
 use image::RgbaImage;
@@ -39,6 +40,11 @@ const PREVIEW: f32 = 240.0;
 
 /// A preview of the file, and its size in bytes (`None`: not known).
 type Preview = (ColorImage, Option<usize>);
+
+/// An export written on another thread (given its cancel flag): what a
+/// Photoshop document could not keep.
+pub(super) type ExportWork =
+    Box<dyn FnOnce(&std::sync::atomic::AtomicBool) -> Result<Vec<String>, crate::document::FileError> + Send>;
 
 /// The Export As window: its settings, the flattened image, the preview
 /// of the file and its size, computed in the background.
@@ -336,36 +342,48 @@ impl AtelierApp {
         options: &ExportOptions,
         path: &Path,
     ) -> Result<Vec<String>, crate::i18n::Message> {
-        let Some(doc) = &self.doc else {
+        let Some(work) = self.export_later(options, path) else {
             return Ok(Vec::new());
         };
-        let failed = |e: crate::document::FileError| {
+        work(&std::sync::atomic::AtomicBool::new(false)).map_err(|e| {
             tm!(
                 "file-status-export-failed",
                 name = files::file_name(path),
                 error = crate::i18n::Message::of(|| e.to_string())
             )
-        };
-        if options.use_proof
-            && options.format == ExportFormat::Psd
-            && crate::document::has_cmyk(options.format)
-            && let Some(proof) = self.proof_converter()
-        {
-            let c = proof.conversion();
-            return doc
-                .export_cmyk(path, ExportFormat::Psd, options.quality, &c)
-                .map_err(failed);
-        }
+        })
+    }
+
+    /// [`Self::write_export`] to run on another thread: the document taken
+    /// along (its pixels shared, not copied), stopped (the file left as it
+    /// was) once the flag it is given is set. `None`: no document.
+    pub(super) fn export_later(&self, options: &ExportOptions, path: &Path) -> Option<ExportWork> {
+        let doc = self.doc.as_ref()?;
+        let (path, quality) = (path.to_path_buf(), options.quality);
         if options.format == ExportFormat::Psd {
-            return doc
-                .export(path, ExportFormat::Psd, options.quality)
-                .map_err(failed);
+            let copy = doc.duplicate();
+            let cmyk = self
+                .proof_converter()
+                .filter(|_| options.use_proof && crate::document::has_cmyk(options.format));
+            return Some(Box::new(move |cancel| {
+                if cancel.load(std::sync::atomic::Ordering::Relaxed) {
+                    return Err(std::io::Error::other("cancelled").into());
+                }
+                match cmyk {
+                    Some(proof) => copy.export_cmyk(&path, ExportFormat::Psd, quality, &proof.conversion()),
+                    None => copy.export(&path, ExportFormat::Psd, quality),
+                }
+            }));
         }
-        let icc = doc.icc_profile.as_deref().map(Vec::as_slice);
+        let icc = doc.icc_profile.clone();
         let (proof, srgb) = (self.proof_converter(), self.srgb_source(options));
-        let bytes = export_bytes(doc.flatten(), options, icc, proof.as_ref(), srgb.as_ref());
-        crate::export::write(path, &bytes.map_err(failed)?).map_err(failed)?;
-        Ok(Vec::new())
+        let (flatten, options) = (doc.flatten_later(), options.clone());
+        Some(Box::new(move |cancel| {
+            let icc = icc.as_deref().map(Vec::as_slice);
+            let bytes = export_bytes(flatten(), &options, icc, proof.as_ref(), srgb.as_ref())?;
+            crate::document::write_atomic_until(&path, cancel, |out| Ok(out.write_all(&bytes)?))?;
+            Ok(Vec::new())
+        }))
     }
 
     /// The document's profile, when Convert to sRGB has to convert from it.

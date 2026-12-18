@@ -27,7 +27,7 @@ pub(super) struct PsdAsk {
 /// A document being read off the UI thread.
 pub(super) struct Opening {
     path: PathBuf,
-    job: vector_import::Job<(Result<crate::document::Opened, crate::document::FileError>, Duration)>,
+    pub(super) job: vector_import::Job<(Result<crate::document::Opened, crate::document::FileError>, Duration)>,
 }
 
 /// A document being saved off the UI thread: the edits wait for it (it
