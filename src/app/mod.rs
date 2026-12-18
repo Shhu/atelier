@@ -495,7 +495,7 @@ impl Tool {
     /// The tool bar's slots, like Photoshop's: one per group, showing the
     /// group's last used tool; the others are in the slot's menu and
     /// cycle with Shift + the group's key.
-    const GROUPS: [&'static [Tool]; 19] = [
+    const GROUPS: [&'static [Tool]; 20] = [
         &[Tool::Transform, Tool::Artboard],
         &[Tool::Select, Tool::Ellipse],
         &[Tool::FreeLasso, Tool::PolyLasso, Tool::Lasso],
@@ -534,6 +534,9 @@ impl Tool {
             Tool::Shape(vector_tools::ShapeTool::Polygon),
             Tool::Shape(vector_tools::ShapeTool::Line),
             Tool::Shape(vector_tools::ShapeTool::Custom),
+        ],
+        // The figures, without a key: Shift+U keeps the six shapes.
+        &[
             Tool::Shape(vector_tools::ShapeTool::Star),
             Tool::Shape(vector_tools::ShapeTool::Spiral),
             Tool::Shape(vector_tools::ShapeTool::Arc),
@@ -658,6 +661,13 @@ impl Tool {
             Tool::Pen(vector_tools::PenTool::Pen | vector_tools::PenTool::Freeform) => Key::P,
             Tool::Pen(_) => return None,
             Tool::PathSelect | Tool::DirectSelect => Key::A,
+            Tool::Shape(
+                vector_tools::ShapeTool::Star
+                | vector_tools::ShapeTool::Spiral
+                | vector_tools::ShapeTool::Arc
+                | vector_tools::ShapeTool::RectGrid
+                | vector_tools::ShapeTool::PolarGrid,
+            ) => return None,
             Tool::Shape(_) => Key::U,
         })
     }
@@ -1909,11 +1919,20 @@ impl AtelierApp {
     /// the last used tool of its group, Shift + the key the next one.
     fn tool_for_key(&self, pressed: Tool, shift: bool) -> Tool {
         let index = pressed.group();
-        // The tools of the group with that key (not the anchor point tools).
-        let group: Vec<Tool> = Tool::GROUPS[index]
+        // The tools of the group with that key (not the anchor point
+        // tools); with the tools without a key when it is the only one
+        // with it (Eraser, then Scissors and Knife).
+        let tools = Tool::GROUPS[index];
+        let keyed = tools
+            .iter()
+            .filter(|t| t.shortcut() == pressed.shortcut())
+            .count();
+        let group: Vec<Tool> = tools
             .iter()
             .copied()
-            .filter(|t| t.shortcut() == pressed.shortcut())
+            .filter(|t| {
+                t.shortcut() == pressed.shortcut() || (keyed == 1 && t.shortcut().is_none())
+            })
             .collect();
         let last = self
             .group_tool

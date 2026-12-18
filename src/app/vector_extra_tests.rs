@@ -459,14 +459,16 @@ fn the_cutting_tools_share_the_erasers_slot_and_keep_e() {
     let eraser = Tool::Eraser.group();
     assert_eq!(Tool::Pen(PenTool::Scissors).group(), eraser);
     assert_eq!(Tool::Pen(PenTool::Knife).group(), eraser);
-    assert_eq!(
+    // The figures have a slot of their own (Shift+U keeps the shapes).
+    assert_ne!(
         Tool::Shape(ShapeTool::Star).group(),
         Tool::Shape(ShapeTool::Rectangle).group()
     );
+    // E gives the slot's last tool, Shift+E the next one, round.
     h.state_mut().set_tool(Tool::Pen(PenTool::Knife));
     h.key_press(Key::E);
     h.run_steps(2);
-    assert!(h.state().tool == Tool::Eraser);
+    assert!(h.state().tool == Tool::Pen(PenTool::Knife));
     h.key_press_modifiers(Modifiers::SHIFT, Key::E);
     h.run_steps(2);
     assert!(h.state().tool == Tool::Eraser);

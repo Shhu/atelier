@@ -120,14 +120,14 @@ fn tool_groups_and_keys() {
     press(&mut h, false, Key::B);
     assert!(press(&mut h, false, Key::O) == Tool::Burn);
     // Blur, Sharpen and Smudge have no key, like Photoshop (nor the anchor
-    // point tools, Scissors and Knife).
+    // point tools, Scissors, Knife and the five figures).
     assert!(Tool::Blur.shortcut().is_none());
     assert!(
         Tool::ALL
             .into_iter()
             .filter(|t| t.shortcut().is_none())
             .count()
-            == 8
+            == 13
     );
 }
 

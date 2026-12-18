@@ -552,3 +552,41 @@ fn greyed_vector_commands_say_why() {
     h.run_steps(2);
     assert_eq!(h.state().why_unavailable(Action::ImageTrace), t!("trc-status-no-pixels"));
 }
+
+// ---- Tool groups ---------------------------------------------------------------------
+
+/// Shift+U cycles the six shapes (the figures are a group of their own,
+/// without a key); E gives the Eraser group's last tool, Scissors and
+/// Knife included, and Shift+E goes through all three.
+#[test]
+fn tool_keys_cycle_their_groups() {
+    use vector_tools::{PenTool, ShapeTool};
+    let mut h = app(1280.0, 720.0);
+    h.state_mut().set_tool(Tool::Shape(ShapeTool::Rectangle));
+    h.run_steps(2);
+    let mut seen = vec![];
+    for _ in 0..6 {
+        h.key_press_modifiers(Modifiers::SHIFT, Key::U);
+        h.run_steps(2);
+        seen.push(h.state().tool);
+    }
+    assert_eq!(seen.last(), Some(&Tool::Shape(ShapeTool::Rectangle)), "{seen:?}");
+    assert!(!seen.contains(&Tool::Shape(ShapeTool::Star)), "{seen:?}");
+    assert_ne!(Tool::Shape(ShapeTool::Star).group(), Tool::Shape(ShapeTool::Rectangle).group());
+
+    // Knife picked from the flyout, then another tool: E gives it back.
+    h.state_mut().set_tool(Tool::Pen(PenTool::Knife));
+    h.run_steps(2);
+    h.key_press(Key::B);
+    h.run_steps(2);
+    h.key_press(Key::E);
+    h.run_steps(2);
+    assert_eq!(h.state().tool, Tool::Pen(PenTool::Knife));
+    let mut cycle = vec![];
+    for _ in 0..3 {
+        h.key_press_modifiers(Modifiers::SHIFT, Key::E);
+        h.run_steps(2);
+        cycle.push(h.state().tool);
+    }
+    assert_eq!(cycle, [Tool::Eraser, Tool::Pen(PenTool::Scissors), Tool::Pen(PenTool::Knife)]);
+}
