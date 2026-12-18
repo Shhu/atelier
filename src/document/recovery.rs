@@ -39,7 +39,7 @@ pub struct About {
 }
 
 /// A document found in a folder left behind.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Left {
     pub about: About,
     pub document: PathBuf,

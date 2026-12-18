@@ -147,6 +147,56 @@ fn modified_documents_come_back_after_a_crash() {
     assert_eq!(folders(), 0, "closed as asked: nothing left");
 }
 
+/// The documents left behind are read off the UI thread, as Open reads
+/// (before, a large one froze the window while it opened): the window
+/// draws meanwhile, Esc cancels and they are offered again at the next
+/// start; let through, they open.
+#[test]
+fn recovery_reads_off_the_ui_thread() {
+    let root = crate::testing::test_dir("recovery20-task");
+    let mut h = app(Some(picture()), Some(&root));
+    {
+        let app = h.state_mut();
+        let doc = app.doc.as_mut().unwrap();
+        doc.active_layer_mut().pixels_mut().put_pixel(3, 3, Rgba([1, 2, 3, 255]));
+        doc.mark_modified();
+        app.write_recovery_now();
+    }
+    let before = h.state().doc.as_ref().unwrap().flatten();
+    h.state_mut().crash_recovery();
+    drop(h);
+
+    let mut h = app(None, Some(&root));
+    vector_import::TEST_MOMENT.set(Some(std::time::Duration::ZERO));
+    let hold = Arc::new(std::sync::Mutex::new(()));
+    jobs::TEST_HOLD.set(Some(Arc::clone(&hold)));
+    let guard = hold.lock().unwrap();
+    h.get_by_label(&t!("safety14-recovery-open")).click();
+    for _ in 0..30 {
+        h.step();
+    }
+    assert!(h.state().recovery.asking(), "read aside, edits waiting");
+    assert!(h.state().doc.is_none());
+    h.key_press(egui::Key::Escape);
+    h.run_steps(2);
+    drop(guard);
+    vector_import::TEST_MOMENT.set(None);
+    jobs::TEST_HOLD.set(None);
+    assert!(!h.state().recovery.asking());
+    assert!(h.state().doc.is_none());
+    assert_eq!(h.state().status, t!("recovery-status-cancelled"));
+    drop(h);
+
+    // Offered again, and opened.
+    let mut h = app(None, Some(&root));
+    assert!(h.state().recovery.asking());
+    h.get_by_label(&t!("safety14-recovery-open")).click();
+    h.run_steps(2);
+    let doc = h.state().doc.as_ref().unwrap();
+    assert!(doc.modified);
+    assert_eq!(doc.flatten(), before);
+}
+
 /// Save As a PSD file that can't hold everything: asked before anything is
 /// written; saved anyway, the document stays modified and the close that
 /// asked goes on.

@@ -4,6 +4,7 @@
 //! the window's close: a workspace whose work is nowhere else, or work
 //! under way that hasn't reached its document (or its files) yet.
 
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
 use super::*;
@@ -28,6 +29,8 @@ pub(super) struct Recovery {
     failed: bool,
     /// What windows that ended without closing their documents left.
     offer: Vec<(Folder, Vec<Left>)>,
+    /// Those being read back (off the UI thread).
+    reading: Option<Reading>,
     /// The window's close waits for work under way.
     close_waits: bool,
 }
@@ -51,10 +54,17 @@ impl Recovery {
         recovery
     }
 
-    /// What earlier windows left is being offered.
+    /// What earlier windows left is being offered, or read back.
     pub(super) fn asking(&self) -> bool {
-        !self.offer.is_empty()
+        !self.offer.is_empty() || self.reading.is_some()
     }
+}
+
+/// The documents left behind being read back: each folder's, then each
+/// one read in turn (or why not).
+struct Reading {
+    folders: Vec<(Folder, Vec<Left>)>,
+    job: vector_import::Job<Vec<Result<crate::document::Document, crate::document::FileError>>>,
 }
 
 impl Drop for Recovery {
@@ -177,6 +187,7 @@ impl AtelierApp {
 
     /// At start: "Recover documents?" for what earlier windows left.
     pub(super) fn recovery_window(&mut self, ctx: &egui::Context) {
+        self.recovery_read(ctx);
         if self.recovery.offer.is_empty() {
             return;
         }
@@ -212,9 +223,7 @@ impl AtelierApp {
         }
         let offer = std::mem::take(&mut self.recovery.offer);
         if out.ok {
-            for (folder, left) in offer {
-                self.recover(folder, &left);
-            }
+            self.recover(offer);
         } else if out.other {
             for (folder, _) in offer {
                 folder.remove();
@@ -223,35 +232,103 @@ impl AtelierApp {
         // Cancelled: offered again at the next start (unlocked).
     }
 
-    /// Opens the documents a folder left, as modified documents; they
-    /// become this window's recovery files. The folder goes once all are
-    /// back.
-    fn recover(&mut self, folder: Folder, left: &[Left]) {
-        let mut all = true;
-        for l in left {
-            match crate::document::Document::recovered(l) {
-                Ok(doc) => {
-                    let (uid, state) = (doc.uid(), doc.state_id());
-                    if let Some(own) = &self.recovery.folder {
-                        own.take(l, uid);
-                        self.recovery.written.insert(uid, state);
-                    }
-                    self.add_tab(doc);
+    /// Reads the documents the folders left, off the UI thread (shown,
+    /// cancellable, as Open); they open as modified documents once read.
+    fn recover(&mut self, folders: Vec<(Folder, Vec<Left>)>) {
+        let left: Vec<Left> = folders.iter().flat_map(|(_, l)| l.iter().cloned()).collect();
+        let name = match left.as_slice() {
+            [one] => one.about.name.clone(),
+            _ => t!("safety14-recovery-title"),
+        };
+        let wait = match self.automate.running() {
+            true => vector_import::Wait::Done,
+            false => vector_import::Wait::Moment,
+        };
+        let count = left.len().max(1) as u32;
+        let work = move |cancel: &AtomicBool, done: &AtomicU32| {
+            let mut read = Vec::with_capacity(left.len());
+            for (i, l) in left.iter().enumerate() {
+                if cancel.load(Ordering::Relaxed) {
+                    break;
                 }
-                Err(e) => {
-                    all = false;
-                    self.report_error(tm!(
-                        "status-open-failed",
-                        path = l.about.name.clone(),
-                        error = crate::i18n::Message::of(|| e.to_string())
-                    ));
+                read.push(crate::document::Document::recovered(l));
+                done.store((i as u32 + 1) * 1000 / count, Ordering::Relaxed);
+            }
+            read
+        };
+        match vector_import::start(&self.ctx, name, wait, true, work) {
+            vector_import::Started::Done(read) => self.recovered(folders, read),
+            vector_import::Started::Running(job) => {
+                self.recovery.reading = Some(Reading { folders, job });
+            }
+        }
+    }
+
+    /// The documents left behind being read: shown, cancellable; opened
+    /// once read. Cancelled, they are offered again at the next start.
+    fn recovery_read(&mut self, ctx: &egui::Context) {
+        let Some(r) = &self.recovery.reading else { return };
+        match r.job.poll() {
+            Some(read) => {
+                if let Some(r) = self.recovery.reading.take() {
+                    self.recovered(r.folders, read);
+                }
+            }
+            None => {
+                if r.job.show(ctx, "recovery_busy")
+                    && let Some(r) = self.recovery.reading.take()
+                {
+                    r.job.cancel();
+                    self.status.set(t!("recovery-status-cancelled"));
                 }
             }
         }
-        if all {
-            folder.remove();
+    }
+
+    /// The documents the folders left, read: opened as modified documents,
+    /// which become this window's recovery files. A folder goes once all
+    /// of its documents are back (else it is offered again at the next
+    /// start).
+    fn recovered(
+        &mut self,
+        folders: Vec<(Folder, Vec<Left>)>,
+        read: Result<Vec<Result<crate::document::Document, crate::document::FileError>>, jobs::Failed>,
+    ) {
+        let Ok(read) = read else {
+            self.task_failed(&t!("safety14-recovery-title"));
+            return;
+        };
+        let mut read = read.into_iter();
+        let mut count = 0;
+        for (folder, left) in folders {
+            let mut all = true;
+            for l in &left {
+                match read.next() {
+                    Some(Ok(doc)) => {
+                        let (uid, state) = (doc.uid(), doc.state_id());
+                        if let Some(own) = &self.recovery.folder {
+                            own.take(l, uid);
+                            self.recovery.written.insert(uid, state);
+                        }
+                        self.add_tab(doc);
+                        count += 1;
+                    }
+                    Some(Err(e)) => {
+                        all = false;
+                        self.report_error(tm!(
+                            "status-open-failed",
+                            path = l.about.name.clone(),
+                            error = crate::i18n::Message::of(|| e.to_string())
+                        ));
+                    }
+                    None => all = false,
+                }
+            }
+            if all {
+                folder.remove();
+            }
         }
-        self.status.set(t!("safety14-status-recovered", count = left.len()));
+        self.status.set(t!("safety14-status-recovered", count = count));
     }
 
     /// Work that lands in a document, or writes files, still under way.
