@@ -2346,7 +2346,7 @@ files3-status-paste-into-no-selection = Paste Into needs a selection.
 files3-export-no-metadata = { $format } files hold no metadata.
 files3-status-artboards-busy = Artboards are still being exported.
 
-## Painting and retouching (fix3 tools)
+## Painting and retouching
 
 tools3-status-source-empty = Nothing copied: the source area is empty (Sample: { $sample }).
 tools3-status-layer-hidden = Could not paint: "{ $name }" is hidden. Show it with its eye in the Layers panel.
@@ -2356,7 +2356,7 @@ tools3-rasterize-ok = Rasterize
 tools3-bucket-all-layers = All Layers
 tools3-bucket-all-layers-tip = Picks the area from all the visible layers, fills on the active layer
 
-## Layer › Remove Background (fix3 tools)
+## Layer › Remove Background
 
 tools3-status-remove-background-pixels = Remove Background works on a pixel, type, shape or smart object layer.
 
@@ -3925,7 +3925,7 @@ fix18-clip-status-pasted-layers = { $count ->
 }
 fix18-clip-status-cut-last-layer = Cannot cut: a document keeps at least one layer.
 
-## fix18 native: file limits, saving, group nesting
+## File limits, saving, group nesting
 ## A file (or a part of one) past what Atelier reads; $size: an amount with its unit.
 fix18-native-error-file-too-large = the file is too large (more than { $size })
 ## Status bar: Save cancelled from its busy indicator.

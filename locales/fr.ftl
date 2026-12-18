@@ -2348,7 +2348,7 @@ files3-status-paste-into-no-selection = Coller dedans demande une sélection.
 files3-export-no-metadata = Les fichiers { $format } ne contiennent pas de métadonnées.
 files3-status-artboards-busy = Des plans de travail sont encore en cours d'exportation.
 
-## Painting and retouching (fix3 tools)
+## Painting and retouching
 
 tools3-status-source-empty = Rien de copié : la zone source est vide (Échantillon : { $sample }).
 tools3-status-layer-hidden = Impossible de peindre : « { $name } » est masqué. Affichez-le avec son œil dans le panneau Calques.
@@ -2358,7 +2358,7 @@ tools3-rasterize-ok = Pixelliser
 tools3-bucket-all-layers = Tous les calques
 tools3-bucket-all-layers-tip = Prend la zone d'après tous les calques visibles, remplit le calque actif
 
-## Layer › Remove Background (fix3 tools)
+## Layer › Remove Background
 
 tools3-status-remove-background-pixels = Supprimer l'arrière-plan s'applique à un calque de pixels, de texte, de forme ou à un objet dynamique.
 
@@ -3930,7 +3930,7 @@ fix18-clip-status-pasted-layers = { $count ->
 }
 fix18-clip-status-cut-last-layer = Coupe impossible : un document garde au moins un calque.
 
-## fix18 native: file limits, saving, group nesting
+## File limits, saving, group nesting
 ## A file (or a part of one) past what Atelier reads; $size: an amount with its unit.
 fix18-native-error-file-too-large = le fichier est trop volumineux (plus de { $size })
 ## Status bar: Save cancelled from its busy indicator.
