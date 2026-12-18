@@ -979,8 +979,12 @@ pub(super) fn panel_pos(ctx: &egui::Context, id: &'static str) -> Pos2 {
             let (width, height) = own.map_or((PANEL_WIDTH, 160.0), |r| (r.width(), r.height()));
             place.1 = free_place(ctx, &others, width, height);
             place.3 = pass;
-            // Over those placed before it, as its place assumes.
-            ctx.move_to_top(egui::LayerId::new(egui::Order::Foreground, egui::Id::new(id)));
+            // Over those placed before it, as its place assumes (unless
+            // hidden with the panels: that would show it).
+            let layer = egui::LayerId::new(egui::Order::Foreground, egui::Id::new(id));
+            if !ctx.data(|d| d.get_temp::<bool>(panels_hidden_id()).unwrap_or(false)) {
+                ctx.move_to_top(layer);
+            }
             place.1
         }
         Some(place) => {
