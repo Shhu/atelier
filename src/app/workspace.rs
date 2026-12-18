@@ -756,8 +756,8 @@ impl AtelierApp {
                     ))
                     .color(ui_kit::color::LABEL),
                 );
-                ui.hyperlink_to(t!("ui3-menu-website"), WEBSITE);
-                ui.hyperlink_to(t!("ui3-about-source"), REPOSITORY);
+                ui_kit::link(ui, &t!("ui3-menu-website"), WEBSITE);
+                ui_kit::link(ui, &t!("ui3-about-source"), REPOSITORY);
             },
         );
         if out.ok || out.cancel {
@@ -954,6 +954,11 @@ impl AtelierApp {
                 combo(alt.plus(shift), &t!("input14-key-letter")),
             ),
             (t!("input14-shortcuts-channels"), combo(ctrl, "2–9")),
+            // Not in the Layer menu.
+            (
+                t!("input6-menu-stamp-visible"),
+                shortcut(super::SHORTCUT_STAMP_VISIBLE),
+            ),
             (
                 t!("input14-shortcuts-documents"),
                 both(
@@ -1168,10 +1173,10 @@ mod tests {
         click(&mut h, layer);
         h.run_steps(2);
         let first = h
-            .get_all_by_label_contains(&t!("menu-layer-new"))
+            .get_all_by_label_contains(&t!("menu-layer-new-submenu"))
             .map(|n| n.rect())
             .min_by(|a, b| a.top().total_cmp(&b.top()))
-            .expect("Layer › New Layer");
+            .expect("Layer › New");
         assert!(first.top() >= ui_kit::chrome::TITLE_BAR, "{first:?}");
         let window = h.ctx.content_rect();
         let last = t!("menu-layer-split");

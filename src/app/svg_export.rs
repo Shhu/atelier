@@ -231,7 +231,7 @@ impl AtelierApp {
         match outcome {
             None => {
                 let name = files::file_name(&path);
-                self.status.set(t!("retouch-status-cancelled", name = name.as_str()));
+                self.status.set(t!("file-status-export-cancelled", name = name.as_str()));
             }
             Some(Ok(notes)) if notes.is_empty() => {
                 self.status.set(t!("file-status-exported", path = shown));

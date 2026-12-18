@@ -65,6 +65,8 @@ pub enum FileError {
     /// A vector file asking for far more work than any drawing needs
     /// (references nested too deeply, too many operations): crafted.
     TooComplex,
+    /// A file whose compressed contents decode to more than Atelier reads.
+    TooLargeUnpacked,
     /// A file, or a part of one, past what Atelier reads (the limit, in
     /// bytes).
     FileTooLarge(u64),
@@ -119,19 +121,20 @@ impl std::fmt::Display for FileError {
             ),
             FileError::OutOfMemory(memory) => t!(
                 "files5-error-out-of-memory",
-                memory = (*memory as f64 / f64::from(1 << 30)).round().max(1.0)
+                memory = crate::i18n::memory(*memory)
             ),
             FileError::LowMemory(free) => t!(
                 "files6-error-low-memory",
-                free = (*free as f64 / f64::from(1 << 30)).round().max(1.0)
+                free = crate::i18n::memory(*free)
             ),
             FileError::NestedTooDeep(max) => t!("readers14-error-nested", max = *max),
             FileError::NotPdfCompatible => t!("pdf-error-not-pdf-compatible"),
             FileError::PdfProtected => t!("pdf-error-protected"),
-            FileError::TooComplex => t!("fix16-sec-error-too-complex"),
+            FileError::TooComplex => t!("file-error-too-complex"),
+            FileError::TooLargeUnpacked => t!("file-error-too-large-unpacked"),
             FileError::FileTooLarge(limit) => t!(
                 "fix18-native-error-file-too-large",
-                size = (*limit as f64 / f64::from(1 << 20)).round()
+                size = crate::i18n::memory(*limit)
             ),
         };
         f.write_str(&text)

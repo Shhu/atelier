@@ -146,7 +146,7 @@ fn compressed_streams_are_counted_first() {
     assert!(bomb.len() < 1 << 20);
     let started = Instant::now();
     let read = PdfFile::from_bytes(Arc::new(bomb), false);
-    assert!(matches!(read, Err(FileError::TooComplex)), "{:?}", read.err());
+    assert!(matches!(read, Err(FileError::TooLargeUnpacked)), "{:?}", read.err());
     assert!(started.elapsed() < Duration::from_secs(20));
     // 64 MB inflated with 80 MB free: asked first.
     let big = file(&deflated(64));
@@ -265,7 +265,7 @@ fn contents_are_counted_as_listed() {
         listing("/MediaBox [0 0 10 10]", &list, ("/Filter /FlateDecode", &content), &[])
     };
     let read = PdfFile::from_bytes(Arc::new(file(100)), false);
-    assert!(matches!(read, Err(FileError::TooComplex)), "{:?}", read.err());
+    assert!(matches!(read, Err(FileError::TooLargeUnpacked)), "{:?}", read.err());
     // Ten times: 40 MB, taken from the memory free.
     crate::document::set_test_free_memory(Some(60 << 20));
     let read = PdfFile::from_bytes(Arc::new(file(10)), false);

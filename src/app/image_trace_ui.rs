@@ -437,10 +437,10 @@ impl TraceWindow {
             } else {
                 icon::CARET_RIGHT
             };
-            if ui
-                .add(egui::Button::new(format!("{arrow} {}", t!("trc-advanced"))).frame(false))
-                .clicked()
-            {
+            let advanced =
+                ui.add(egui::Button::new(format!("{arrow} {}", t!("trc-advanced"))).frame(false));
+            ui_kit::tab_button(ui, &advanced);
+            if advanced.clicked() {
                 self.advanced = !self.advanced;
             }
             if self.advanced {
@@ -701,8 +701,8 @@ impl AtelierApp {
                 let mut a = self.image_trace.applying.take().expect("applying");
                 a.pending = None;
                 self.image_trace.window = Some(a);
-                let gb = i18n::short_decimal(need as f64 / 1e9);
-                self.status_cannot(t!("trc-status-low-memory", memory = gb));
+                let memory = i18n::memory(need);
+                self.status_cannot(t!("trc-status-low-memory", memory = memory));
             }
             Some(Ok(_)) => {
                 self.image_trace.applying = None;

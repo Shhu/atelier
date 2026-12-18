@@ -156,13 +156,13 @@ impl PdfFile {
             if pages.is_empty() {
                 return Err(FileError::Empty);
             }
-            let decoded = streams::decoded_size(pdf.objects()).ok_or(FileError::TooComplex)?;
+            let decoded = streams::decoded_size(pdf.objects()).ok_or(FileError::TooLargeUnpacked)?;
             // A page's streams joined (once more, a stream listed twice
             // counting twice).
             let joined = (pdf.pages().iter())
                 .map(|p| streams::contents_size(p.raw()))
                 .try_fold(0, |most, n| Some(n?.max(most)))
-                .ok_or(FileError::TooComplex)?;
+                .ok_or(FileError::TooLargeUnpacked)?;
             budget.take_bytes(decoded.saturating_add(joined))?;
             Ok(Self {
                 data: Arc::clone(&data),

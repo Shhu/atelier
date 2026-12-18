@@ -290,7 +290,7 @@ fn escape_stops_the_rendering() {
     let name = files::file_name(&path);
     assert_eq!(
         h.state().status,
-        t!("retouch-status-cancelled", name = name.as_str())
+        t!("files6-status-open-cancelled", name = name.as_str())
     );
 }
 

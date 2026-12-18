@@ -223,7 +223,7 @@ impl AtelierApp {
     pub(super) fn open_anyway_window(&mut self, ctx: &egui::Context) {
         let Some(ask) = &self.open_anyway else { return };
         let name = file_name(&ask.path);
-        let free = (ask.free as f64 / f64::from(1 << 30)).round().max(1.0);
+        let free = crate::i18n::memory(ask.free);
         let center = ctx.content_rect().center();
         let out = dialogs::floating_dialog(
             ctx,

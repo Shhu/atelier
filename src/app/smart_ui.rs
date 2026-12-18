@@ -661,7 +661,7 @@ impl AtelierApp {
                 {
                     r.job.cancel();
                     let name = r.job.name.as_str();
-                    self.status.set(t!("retouch-status-cancelled", name = name));
+                    self.status.set(t!("file-status-place-cancelled", name = name));
                 }
             }
         }

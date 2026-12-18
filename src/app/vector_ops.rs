@@ -130,7 +130,7 @@ pub(super) enum Dialog {
 pub(super) struct VectorOps {
     pub dialog: Option<Dialog>,
     offset: OffsetSettings,
-    each: Each,
+    pub(super) each: Each,
     repeat: RepeatSettings,
     blend: BlendSettings,
     pub preview: bool,
@@ -1120,7 +1120,7 @@ impl AtelierApp {
             Err(Refusal::Cancelled) => return,
             Err(why) => {
                 if why == Refusal::Nothing {
-                    self.vop_report(key.0, 0);
+                    self.vop_report(key, 0);
                 } else {
                     self.vop_refused(key.0, why);
                 }
@@ -1134,7 +1134,7 @@ impl AtelierApp {
         if n == 0 {
             doc.discard_step();
         }
-        self.vop_report(key.0, n);
+        self.vop_report(key, n);
     }
 
     fn vop_refused(&mut self, d: Option<Dialog>, why: Refusal) {
@@ -1143,11 +1143,11 @@ impl AtelierApp {
             Refusal::TooMany(count) => self.status_cannot(t!(
                 "vop-status-too-many",
                 what = what.as_str(),
-                count = count,
-                max = MAX_COPIES
+                count = i18n::grouped(count as u64),
+                max = i18n::grouped(MAX_COPIES as u64)
             )),
             Refusal::TooLarge(bytes) => {
-                let size = i18n::decimal(bytes as f64 / 1e9, 1);
+                let size = i18n::memory(bytes);
                 self.status_cannot(t!(
                     "vop-status-too-large",
                     what = what.as_str(),
@@ -1161,7 +1161,8 @@ impl AtelierApp {
         }
     }
 
-    fn vop_report(&mut self, d: Option<Dialog>, n: usize) {
+    /// `copy`: Transform Each made copies (else it changed the shapes).
+    fn vop_report(&mut self, (d, copy): Task, n: usize) {
         let what = command_name(d.filter(|d| !matches!(d, Dialog::Blend(_))));
         if n == 0 && matches!(d, Some(Dialog::Each(..))) {
             // Transform Each left as it was.
@@ -1181,6 +1182,9 @@ impl AtelierApp {
         }
         self.status.set(match d {
             Some(Dialog::Blend(_)) => t!("vop-status-blend", count = n),
+            Some(Dialog::Each(..)) if !copy => {
+                t!("vop-status-transformed", what = what.as_str(), count = n)
+            }
             _ => t!("vop-status-done", what = what.as_str(), count = n),
         });
     }
@@ -1270,7 +1274,7 @@ impl AtelierApp {
             if !copy && let Some(shown) = self.vop.shown.take_if(|s| s.d == d) {
                 // Already done: the preview stays.
                 self.vop.stop();
-                self.vop_report(Some(d), shown.count);
+                self.vop_report((Some(d), false), shown.count);
                 return;
             }
             self.drop_vop_preview();

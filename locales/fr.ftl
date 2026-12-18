@@ -2574,8 +2574,8 @@ diag-kind-text = { $count ->
    *[other] { $count } calques de texte
 }
 diag-kind-shape = { $count ->
-    [one] { $count } forme créée
-   *[other] { $count } formes créées
+    [one] { $count } calque de forme
+   *[other] { $count } calques de forme
 }
 diag-kind-smart = { $count ->
     [one] { $count } objet dynamique
@@ -2812,7 +2812,7 @@ hist5-delete-layers = Supprimer les calques
 ## Files too large to save or to open
 
 files5-error-layer-too-large = le calque « { $name } » est trop grand pour être enregistré ({ $width } × { $height } px) : recadrez-le ou réduisez-le
-files5-error-out-of-memory = l'ouvrir demanderait plus de mémoire que cet ordinateur n'en a ({ $memory } Go)
+files5-error-out-of-memory = l'ouvrir demanderait plus de mémoire que cet ordinateur n'en a ({ $memory })
 
 ## What saving over a file in its format would lose
 
@@ -2900,9 +2900,9 @@ hist6-subject-searching-again = L'image a changé pendant la recherche : nouvel
 
 ## Files needing more memory than is free
 
-files6-error-low-memory = l'ouvrir demande plus de mémoire qu'il n'y en a de libre maintenant (environ { $free } Go)
+files6-error-low-memory = l'ouvrir demande plus de mémoire qu'il n'y en a de libre maintenant (environ { $free })
 files6-open-anyway-title = Ouvrir quand même ?
-files6-open-anyway-text = « { $name } » demande plus de mémoire qu'il n'y en a de libre maintenant (environ { $free } Go). L'ouvrir peut ralentir l'ordinateur le temps que les autres programmes rendent de la mémoire, et peut échouer s'ils ne le peuvent pas.
+files6-open-anyway-text = « { $name } » demande plus de mémoire qu'il n'y en a de libre maintenant (environ { $free }). L'ouvrir peut ralentir l'ordinateur le temps que les autres programmes rendent de la mémoire, et peut échouer s'ils ne le peuvent pas.
 files6-open-anyway-ok = Ouvrir quand même
 files6-status-open-cancelled = « { $name } » n'a pas été ouvert.
 
@@ -2952,9 +2952,8 @@ tools6-menu-align-bottom = Bords inférieurs
 tools6-menu-align-left = Bords gauches
 tools6-menu-align-center-h = Centres horizontaux
 tools6-menu-align-right = Bords droits
-tools6-menu-distribute = Répartir
-tools6-menu-distribute-h = Horizontalement
-tools6-menu-distribute-v = Verticalement
+tools6-menu-distribute-h = Répartir horizontalement
+tools6-menu-distribute-v = Répartir verticalement
 tools6-side-align-to-selection = Aligner sur la sélection
 
 ## Command palette: entries only the palette lists
@@ -3661,21 +3660,21 @@ shp-knife-hint = Faites glisser à travers des tracés fermés pour les découpe
 
 ## Vector figures, Scissors and Knife: status bar hints
 shp-hint-exact = valeurs précises
-shp-hint-points = plus / moins de branches
+shp-hint-points = ± branches
 shp-hint-inner-radius = garder le rayon intérieur
 shp-hint-shoulders = aligner les épaules
 shp-hint-upright = pointe en haut
-shp-hint-segments = plus / moins de segments
+shp-hint-segments = ± segments
 shp-hint-decay = modifier la décroissance
 shp-hint-slope = pente
 shp-hint-concave = concave / convexe
 shp-hint-closed = ouvert / fermé
 shp-hint-flip = retourner
 shp-hint-equal = longueurs égales
-shp-hint-rows = plus / moins de rangées
-shp-hint-columns = plus / moins de colonnes
-shp-hint-concentric = plus / moins de cercles
-shp-hint-radial = plus / moins de rayons
+shp-hint-rows = ± rangées
+shp-hint-columns = ± colonnes
+shp-hint-concentric = ± cercles
+shp-hint-radial = ± rayons
 shp-hint-scissors = couper le tracé
 shp-hint-knife = découper
 shp-hint-knife-straight = découpe droite
@@ -3737,6 +3736,7 @@ svg-note-blend = les modes de fusion de { $names }
 svg-note-adjustments = les calques de réglage { $names }
 svg-note-patterns = les remplissages de motif { $names }
 svg-note-gradients = les dégradés exacts de { $names } (dégradés inclinés et en losange approchés)
+svg-note-stroke-gradients = les contours en dégradé de { $names } (enregistrés comme images)
 
 ## Vector operations: Layer › Path, Repeat and Blend submenus, Edit › Transform › Transform Each
 vop-menu-offset-path = Décalage du tracé…
@@ -3784,7 +3784,7 @@ vop-spacing-h = Écart horizontal
 vop-spacing-v = Écart vertical
 vop-axis = Axe
 ## Mirror repeat: distance between the shapes and their reflection
-vop-gap = Espacement
+vop-gap = Écart
 vop-spacing = Espacement
 vop-smooth-color = Couleur lissée
 vop-specified-steps = Nombre de pas spécifié
@@ -3900,18 +3900,14 @@ dock-menu-workspace = Espace de travail
 
 ## Image Trace: a tracing that failed, layers that would need more memory
 ## than is free, and the command palette's keywords.
-trc-failed = Ces réglages n'ont pas pu être vectorisés.
-trc-status-low-memory = Les calques vectorisés demanderaient plus de mémoire qu'il n'y en a de libre maintenant (environ { $memory } Go) : essayez moins de couleurs.
+trc-failed = L'image n'a pas pu être vectorisée avec ces réglages.
+trc-status-low-memory = Les calques vectorisés demanderaient environ { $memory }, plus que la mémoire libre maintenant : essayez moins de couleurs.
 trc-palette-keywords = vectoriser vectorisation tracer bitmap
 
 
 ## Vector operations: too much to make ($what: the command's name)
 vop-status-too-many = { $what } : { $count } copies, plus que les { $max } permises.
-vop-status-too-large = { $what } : les nouveaux calques demanderaient environ { $size } Go, plus que la mémoire libre.
-
-
-## Vector files refused: references nested too deeply, too many operations
-fix16-sec-error-too-complex = le fichier demande bien plus de calculs qu'aucun dessin n'en exige
+vop-status-too-large = { $what } : les nouveaux calques demanderaient environ { $size }, plus que la mémoire libre.
 
 
 ## Figure tools: status bar hints of the grids (one per kind)
@@ -3920,9 +3916,6 @@ shp-hint-skew-rows = incliner les rangées
 shp-hint-skew-columns = incliner les colonnes
 shp-hint-skew-circles = incliner les cercles
 shp-hint-skew-radial-lines = incliner les rayons
-
-## Export As SVG: what the file could not hold (in its status note)
-svg-note-stroke-gradients = les contours en dégradé de { $names } (sous forme d'images)
 
 ## Edit › Copy and Cut without a selection: the layers themselves
 fix18-clip-status-copied-layers = { $count ->
@@ -3936,8 +3929,8 @@ fix18-clip-status-pasted-layers = { $count ->
 fix18-clip-status-cut-last-layer = Coupe impossible : un document garde au moins un calque.
 
 ## fix18 native: file limits, saving, group nesting
-## A file (or a part of one) past what Atelier reads; size in megabytes.
-fix18-native-error-file-too-large = le fichier est trop volumineux (plus de { $size } Mo)
+## A file (or a part of one) past what Atelier reads; $size: an amount with its unit.
+fix18-native-error-file-too-large = le fichier est trop volumineux (plus de { $size })
 ## Status bar: Save cancelled from its busy indicator.
 fix18-native-status-save-cancelled = « { $name } » n'a pas été enregistré.
 ## Status bar: Group Layers refused, it would nest layers too deeply.

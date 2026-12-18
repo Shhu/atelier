@@ -1399,6 +1399,11 @@ pub(super) fn floating_dialog(
     let mut background = Vec::new();
     let content = |ui: &mut egui::Ui| {
         background = ui.stack().iter().map(|s| s.id).collect();
+        // A dialog: Tab goes through all its controls (a panel group: its
+        // fields only).
+        if !tabbed {
+            ui_kit::dialog_layer(ui);
+        }
         ui.set_width(width);
         ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
 
@@ -1432,13 +1437,18 @@ pub(super) fn floating_dialog(
         } else {
             t!("dialog-close-tip")
         };
-        if ui_kit::icon_button(&mut buttons, icon::X, &close_tip, true).clicked() {
+        // Not Tab stops, like a title bar's buttons.
+        let close = ui_kit::icon_button(&mut buttons, icon::X, &close_tip, true);
+        ui_kit::skip_tab(ui.ctx(), close.id);
+        if close.clicked() {
             out.cancel = true;
         }
         if let Some(enabled) = reset {
             let tip = t!("dialog-adjust-reset");
             let reset_icon = icon::ARROW_COUNTER_CLOCKWISE;
-            if ui_kit::icon_button(&mut buttons, reset_icon, &tip, enabled).clicked() {
+            let reset = ui_kit::icon_button(&mut buttons, reset_icon, &tip, enabled);
+            ui_kit::skip_tab(ui.ctx(), reset.id);
+            if reset.clicked() {
                 out.reset = true;
             }
         }
@@ -1583,7 +1593,6 @@ pub(super) fn floating_dialog(
     let wants_field = again
         || (opening
             && if modal { first_field } else { filter_field }
-            && super::focus_hunt(ctx).is_none()
             && ctx.memory(|m| m.focused()).is_none());
     if wants_field {
         ui_kit::want_first_field(ctx, true);
@@ -1612,7 +1621,11 @@ pub(super) fn floating_dialog(
             if ctx.input(|i| i.key_pressed(Key::Escape)) {
                 out.cancel = true;
             }
-            if ok_enabled && ctx.input(|i| i.key_pressed(Key::Enter)) {
+            // Not when it presses the button that has the keyboard.
+            if ok_enabled
+                && ctx.input(|i| i.key_pressed(Key::Enter))
+                && !ui_kit::enter_presses_focus(ctx)
+            {
                 out.ok = true;
             }
         }
@@ -1712,6 +1725,10 @@ fn footer_button(ui: &mut egui::Ui, label: &str, primary: bool, enabled: bool) -
     );
     ui.painter()
         .galley(rect.center() - galley.size() / 2.0, galley, fg);
+    if enabled {
+        ui_kit::tab_button(ui, &response);
+    }
+    ui_kit::focus_ring(ui, &response, 7.0);
     // Painted: named for screen readers (a greyed OK reads as disabled).
     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, label));
     response
@@ -1852,6 +1869,11 @@ pub(super) fn full_segmented<T: PartialEq + Copy>(
         if response.clicked() {
             *value = *option;
         }
+    }
+    let ids: Vec<egui::Id> = (0..options.len()).map(|i| group.id.with(i)).collect();
+    let chosen = options.iter().position(|o| o.0 == *value);
+    if let Some(k) = ui_kit::segment_keys(ui, &ids, chosen) {
+        *value = options[k].0;
     }
 }
 
@@ -2255,7 +2277,14 @@ fn value_field(
     let layout = egui::Layout::right_to_left(egui::Align::Center).with_main_align(align);
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(value_rect).layout(layout));
     ui_kit::frameless(&mut child);
-    child.spacing_mut().interact_size = value_rect.size();
+    // The caret after the last digit, not against it.
+    let room = if child.memory(|m| m.has_focus(child.next_auto_id())) {
+        ui_kit::CARET_ROOM
+    } else {
+        0.0
+    };
+    child.add_space(room);
+    child.spacing_mut().interact_size = vec2(value_rect.width() - room, value_rect.height());
     child.spacing_mut().button_padding.x = 0.0;
     let response = child.add(
         ui_kit::bounded_drag(value, range)
@@ -2730,18 +2759,20 @@ pub(super) fn curves_editor(
         };
         let [mut x, mut y] = curve.points()[i];
         ui_kit::field_label(ui, &t!("dialog-curves-input"));
-        ui.add(
+        let field = ui.add(
             egui::DragValue::new(&mut x)
                 .range(0.0..=255.0)
                 .fixed_decimals(0),
         );
+        ui_kit::tab_stop(ui, field.id, field.id);
         ui.add_space(8.0);
         ui_kit::field_label(ui, &t!("dialog-curves-output"));
-        ui.add(
+        let field = ui.add(
             egui::DragValue::new(&mut y)
                 .range(0.0..=255.0)
                 .fixed_decimals(0),
         );
+        ui_kit::tab_stop(ui, field.id, field.id);
         curve.set(i, x, y);
     });
 }

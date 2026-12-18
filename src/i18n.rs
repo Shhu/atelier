@@ -263,6 +263,33 @@ pub fn short_decimal(value: f64) -> String {
     }
 }
 
+/// A count with its thousands grouped: "3,000" in English, "3 000" in
+/// French (narrow no-break space).
+pub fn grouped(n: u64) -> String {
+    let digits = n.to_string();
+    let separator = t!("number-group-separator");
+    let mut out = String::new();
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push_str(&separator);
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// An amount of memory, with its unit: whole megabytes under a gigabyte
+/// ("350 MB", at least 1), gigabytes with a decimal above ("1.3 GB").
+/// Decimal units (1 GB = 10⁹ bytes) everywhere, like download sizes.
+pub fn memory(bytes: u64) -> String {
+    let mb = bytes as f64 / 1e6;
+    if mb < 999.5 {
+        t!("models-size-mb", size = format!("{:.0}", mb.max(1.0)))
+    } else {
+        t!("models-size-gb", size = decimal(mb / 1000.0, 1))
+    }
+}
+
 /// A number typed by the user: either decimal separator is accepted; "nan"
 /// and "inf" are not numbers.
 pub fn parse_decimal(text: &str) -> Option<f64> {

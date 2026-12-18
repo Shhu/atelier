@@ -181,7 +181,7 @@ fn the_export_runs_aside_and_can_be_cancelled() {
     // stopped without writing (else it would say exported).
     finish(&mut h);
     let name = files::file_name(&file);
-    assert_eq!(h.state().status, t!("retouch-status-cancelled", name = name.as_str()));
+    assert_eq!(h.state().status, t!("file-status-export-cancelled", name = name.as_str()));
     assert!(!file.exists());
     let left: Vec<_> = std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.file_name()).collect();
     assert!(left.is_empty(), "no temporary left: {left:?}");

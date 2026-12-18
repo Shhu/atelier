@@ -319,8 +319,9 @@ fn layers_needing_more_memory_than_is_free_are_not_made() {
     settle(&mut h, |a| a.image_trace.window.is_some());
     crate::document::set_test_free_memory(None);
     assert_eq!(doc(&h).layers.len(), 1);
-    // A few hundred kilobytes: about 0 GB.
-    let said = t!("trc-status-low-memory", memory = "0");
+    // A few hundred kilobytes: in megabytes (not "about 0 GB").
+    let said = t!("trc-status-low-memory", memory = i18n::memory(1));
+    assert!(said.contains("1\u{a0}MB"), "{said}");
     assert_eq!(h.state().status.to_string(), said);
     assert!(!doc(&h).can_undo());
     // With the memory: made.

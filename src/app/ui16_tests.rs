@@ -340,6 +340,11 @@ fn palette_text_contrast() {
         ("disabled on the rail", DISABLED, BG1),
         ("disabled on a disabled button", DISABLED, over(disabled_button, BG2)),
         ("a disabled control's label", faded_label, BG2),
+        ("label on the selection", LABEL, SELECTION),
+        ("disabled on a raised segment", DISABLED, RAISED),
+        ("disabled on a button", DISABLED, BG3),
+        ("disabled on a hovered button", DISABLED, BUTTON_HOVER),
+        ("accent on the selection", ACCENT, SELECTION),
     ] {
         let ratio = contrast(fg, bg);
         assert!(ratio >= 4.5, "{what}: {ratio:.2}");
@@ -366,57 +371,14 @@ fn focused_name(h: &H) -> Option<String> {
     }))
 }
 
-/// The names Tab walks through (at most `n` presses).
-fn tab_walk(h: &mut H, n: usize) -> Vec<String> {
-    let mut seen = vec![focused_name(h).unwrap_or_else(|| "none".into())];
-    for _ in 0..n {
-        h.key_press(egui::Key::Tab);
-        h.run_steps(3);
-        seen.push(focused_name(h).unwrap_or_else(|| "none".into()));
-    }
-    seen
-}
-
-/// Tab and Shift+Tab go from text field to text field of a dialog and
-/// round, never resting on a button, the title bar or nothing (Image Size
-/// went W, H, Cancel; Offset Path and Layer Style lost the keyboard).
-#[test]
-fn tab_stays_on_the_fields_of_a_dialog() {
-    let spin = |key: &str| format!("SpinButton {}", i18n::tr(key, None));
-    let cases: Vec<(Action, [String; 2])> = vec![
-        (Action::ImageSize, ["SpinButton W".into(), "SpinButton H".into()]),
-        (Action::LayerStyle(None), [spin("panel-opacity"), spin("core-fill-opacity")]),
-        (Action::CanvasSize, ["SpinButton W".into(), "SpinButton H".into()]),
-        (
-            Action::VectorOps(vector_ops::Command::OffsetPath),
-            [spin("vop-offset"), spin("vop-miter-limit")],
-        ),
-    ];
-    for (action, [a, b]) in cases {
-        let mut h = app(1280.0, 720.0);
-        on_shapes(&mut h);
-        h.state_mut().run(action);
-        h.run_steps(4);
-        let walk = tab_walk(&mut h, 5);
-        let (a, b) = (a.as_str(), b.as_str());
-        assert_eq!(walk, [a, b, a, b, a, b], "Tab");
-        let mut back = vec![];
-        for _ in 0..3 {
-            h.key_press_modifiers(Modifiers::SHIFT, egui::Key::Tab);
-            h.run_steps(3);
-            back.push(focused_name(&h).unwrap_or_else(|| "none".into()));
-        }
-        assert_eq!(back, [a, b, a], "Shift+Tab");
-    }
-}
-
-/// A kit button, icon button, checkbox or switch holding the keyboard
-/// shows it with an accent ring (they all looked unfocused).
+/// A kit button, icon button, checkbox or switch given the keyboard (with
+/// Tab) shows it with an accent ring (they all looked unfocused); not one
+/// focused by a click.
 #[test]
 fn controls_holding_the_keyboard_show_a_ring() {
     for kind in 0..4 {
         let mut on = false;
-        let focus = std::rc::Rc::new(std::cell::Cell::new(false));
+        let focus = std::rc::Rc::new(std::cell::Cell::new(0u8));
         let wanted = focus.clone();
         let mut h = Harness::new_ui(move |ui| {
             if ui.ctx().cumulative_pass_nr() == 0 {
@@ -429,9 +391,12 @@ fn controls_holding_the_keyboard_show_a_ring() {
                 2 => ui_kit::checkbox(ui, &mut on, "Resample"),
                 _ => ui_kit::switch(ui, &mut on, "Shadow"),
             };
-            if wanted.take() {
-                r.request_focus();
+            match wanted.get() {
+                1 => r.request_focus(),
+                2 => ui_kit::focus_by_keyboard(ui.ctx(), r.id),
+                _ => {}
             }
+            wanted.set(0);
         });
         let ring = |h: &Harness<'_, ()>| {
             h.output().shapes.iter().any(|c| match &c.shape {
@@ -441,9 +406,13 @@ fn controls_holding_the_keyboard_show_a_ring() {
         };
         h.run_steps(3);
         assert!(!ring(&h), "{kind}: no ring before");
-        focus.set(true);
+        // Focused otherwise than with Tab (a click): no ring.
+        focus.set(1);
         h.run_steps(3);
-        assert!(ring(&h), "{kind}: a ring once focused");
+        assert!(!ring(&h), "{kind}: no ring for a click's focus");
+        focus.set(2);
+        h.run_steps(3);
+        assert!(ring(&h), "{kind}: a ring once given the keyboard");
     }
 }
 
@@ -505,27 +474,43 @@ fn a_number_field_typed_in_keeps_its_unit() {
 
 // ---- Texts -----------------------------------------------------------------------
 
-/// At 1280 px in French, the figure tools' status bar keeps the modifier
-/// hints (they were the ones dropped), and each grid speaks of its own
-/// rows, columns, circles or radial lines.
+/// At 1280 px, in French and English, the figure tools' status bar keeps
+/// the modifier hints (they were the ones dropped), and each grid shows
+/// its own skew hints, not the other grid's.
 #[test]
 fn figure_hints_keep_their_modifiers_and_speak_of_their_grid() {
     use vector_tools::ShapeTool;
-    for (tool, own, other) in [
-        (ShapeTool::Arc, None, None),
-        (ShapeTool::RectGrid, Some("shp-hint-skew-rows"), Some("shp-hint-skew-circles")),
-        (ShapeTool::PolarGrid, Some("shp-hint-skew-circles"), Some("shp-hint-skew-rows")),
-    ] {
-        let mut h = start(builder(1280.0, 720.0), Lang::Fr);
-        h.state_mut().set_tool(Tool::Shape(tool));
-        h.run_steps(2);
-        h.hover_at(pos2(500.0, 400.0));
-        h.run_steps(3);
-        assert!(h.query_by_label(&t!("hint-from-center")).is_some(), "{tool:?}: Alt");
-        assert!(h.query_by_label(&t!("vector-hint-square")).is_some() || tool == ShapeTool::Arc, "{tool:?}: Shift");
-        if let (Some(own), Some(other)) = (own, other) {
-            let (own, other) = (i18n::tr(own, None), i18n::tr(other, None));
-            assert!(own != other && h.query_by_label(&other).is_none(), "{tool:?}: {other}");
+    for lang in [Lang::Fr, Lang::En] {
+        for (tool, own, other) in [
+            (ShapeTool::Arc, None, None),
+            (ShapeTool::Star, None, None),
+            (ShapeTool::RectGrid, Some(["shp-hint-skew-rows", "shp-hint-skew-columns"]), Some("shp-hint-skew-circles")),
+            (ShapeTool::PolarGrid, Some(["shp-hint-skew-circles", "shp-hint-skew-radial-lines"]), Some("shp-hint-skew-rows")),
+        ] {
+            let mut h = start(builder(1280.0, 720.0), lang);
+            h.state_mut().set_tool(Tool::Shape(tool));
+            h.run_steps(2);
+            h.hover_at(pos2(500.0, 400.0));
+            h.run_steps(3);
+            let shown = |key: &str| h.query_by_label(&i18n::tr(key, None)).is_some();
+            match tool {
+                ShapeTool::Star => {
+                    for key in ["shp-hint-upright", "shp-hint-inner-radius", "shp-hint-shoulders", "shp-hint-points"] {
+                        assert!(shown(key), "{lang:?} Star: {key}");
+                    }
+                }
+                ShapeTool::Arc => assert!(shown("hint-from-center"), "{lang:?} Arc: Alt"),
+                _ => {
+                    assert!(shown("hint-from-center"), "{lang:?} {tool:?}: Alt");
+                    assert!(shown("vector-hint-square"), "{lang:?} {tool:?}: Shift");
+                }
+            }
+            if let (Some(own), Some(other)) = (own, other) {
+                for key in own {
+                    assert!(shown(key), "{lang:?} {tool:?}: its own {key}");
+                }
+                assert!(!shown(other), "{lang:?} {tool:?}: {other}");
+            }
         }
     }
     i18n::set_lang(Lang::En);

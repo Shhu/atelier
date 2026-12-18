@@ -52,7 +52,7 @@ pub mod color {
     /// Keyboard key (kbd) borders, slider rails.
     pub const KBD_LINE: Color32 = Color32::from_rgb(0x2a, 0x2e, 0x37);
     /// Hovered button.
-    pub const BUTTON_HOVER: Color32 = Color32::from_rgb(0x2c, 0x31, 0x3c);
+    pub const BUTTON_HOVER: Color32 = Color32::from_rgb(0x29, 0x2e, 0x38);
     /// Color swatch borders.
     pub const SWATCH_LINE: Color32 = Color32::from_rgb(0x5a, 0x5f, 0x6a);
     /// Outline of an unchecked checkbox, track of a switch that is off: at
@@ -64,8 +64,9 @@ pub mod color {
     /// Field labels, hints, section titles (4.5:1 on hovered buttons and
     /// selected rows).
     pub const LABEL: Color32 = Color32::from_rgb(0x97, 0x9e, 0xaa);
-    /// Disabled text and icons, hidden layers (4.5:1 on the panels).
-    pub const DISABLED: Color32 = Color32::from_rgb(0x80, 0x87, 0x93);
+    /// Disabled text and icons, hidden layers (4.5:1 on the panels, on
+    /// buttons, hovered or raised).
+    pub const DISABLED: Color32 = Color32::from_rgb(0x8e, 0x95, 0xa1);
     /// Accent: the active tool, selection, filled part of sliders, focus,
     /// primary button.
     pub const ACCENT: Color32 = Color32::from_rgb(0x8f, 0xa2, 0xff);
@@ -77,7 +78,7 @@ pub mod color {
     pub const ACCENT_SOFT: Color32 = Color32::from_rgb(0x26, 0x30, 0x4a);
     /// Selected text and chosen list items: the accent, dark enough for
     /// light and secondary text over it (4.5:1).
-    pub const SELECTION: Color32 = Color32::from_rgb(0x2f, 0x3a, 0x6c);
+    pub const SELECTION: Color32 = Color32::from_rgb(0x28, 0x31, 0x5c);
     /// Selected state text, links.
     pub const ACCENT_TEXT: Color32 = Color32::from_rgb(0xae, 0xb9, 0xff);
     /// Text laid over the accent.
@@ -487,6 +488,9 @@ pub fn icon_button(ui: &mut Ui, glyph: &str, tip: &str, enabled: bool) -> Respon
     response.widget_info(|| {
         egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, spoken_name(glyph, tip))
     });
+    if enabled {
+        tab_button(ui, &response);
+    }
     response
 }
 
@@ -494,6 +498,7 @@ pub fn icon_button(ui: &mut Ui, glyph: &str, tip: &str, enabled: bool) -> Respon
 pub fn icon_toggle(ui: &mut Ui, glyph: &str, tip: &str, on: &mut bool) -> Response {
     let lit = if *on { Lit::Soft } else { Lit::Off };
     let mut response = icon_cell(ui, glyph, tip, true, lit, ICON_BUTTON, ICON_GLYPH);
+    tab_control(ui, &response);
     if response.clicked() {
         *on = !*on;
         response.mark_changed();
@@ -528,19 +533,6 @@ fn describe(ui: &Ui, response: &Response, name: &str, tip: &str) {
     if !tip.is_empty() && tip != name {
         ui.ctx()
             .accesskit_node_builder(response.id, |node| node.set_description(tip));
-    }
-}
-
-/// A 1.5 px accent ring around a control that holds the keyboard (not
-/// one the focus only passes over, a frame at a time).
-fn focus_ring(ui: &Ui, response: &Response, radius: f32) {
-    if response.has_focus() && ui.memory(|m| m.had_focus_last_frame(response.id)) {
-        ui.painter().rect_stroke(
-            response.rect.expand(2.0),
-            radius + 2.0,
-            Stroke::new(1.5, color::ACCENT),
-            StrokeKind::Outside,
-        );
     }
 }
 
@@ -693,6 +685,9 @@ pub fn keyed_button(
     }
     painter.galley(pos2(x, rect.center().y - galley.size().y / 2.0), galley, fg);
     focus_ring(ui, &response, 5.0);
+    if enabled {
+        tab_button(ui, &response);
+    }
     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, label));
     response
 }
@@ -748,38 +743,64 @@ pub fn want_first_field(ctx: &egui::Context, on: bool) -> bool {
     })
 }
 
-/// Text fields drawn in a frame, in order: (window, field Tab goes to,
-/// id it has while typed in).
+// ------------------------------------------------------------ keyboard
+
+/// What a Tab stop is: how Space and Enter work it.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum StopKind {
+    /// A text or number field, `typed_as` while typed in.
+    Field(egui::Id),
+    /// A checkbox, switch, drop-down or segment: Space works it, Enter
+    /// stays the dialog's OK.
+    Control,
+    /// A button or link: Space and Enter press it.
+    Button,
+}
+
+/// The Tab stops drawn in a frame, in drawing order, and the dialogs'
+/// layers (where Tab goes through every control; elsewhere, through the
+/// fields only).
 #[derive(Clone, Default)]
 struct TabStops {
     pass: u64,
-    stops: Vec<(egui::LayerId, egui::Id, egui::Id)>,
+    stops: Vec<(egui::LayerId, egui::Id, StopKind)>,
+    dialogs: Vec<egui::LayerId>,
+    /// The last frame's stops, for keys read before the widgets are drawn.
+    last: Vec<(egui::LayerId, egui::Id, StopKind)>,
 }
 
 fn tab_stops_id() -> egui::Id {
     egui::Id::new("tab-stops")
 }
 
-/// A text field (`target`; `typed_as` while typed in) that Tab and
-/// Shift+Tab go to from the others of its window, wrapping round: drawn
-/// after the field, it keeps egui from walking the focus one widget at a
-/// time (past checkboxes, buttons, and out of the dialog).
-pub fn tab_stop(ui: &Ui, target: egui::Id, typed_as: egui::Id) {
-    if !ui.is_enabled() || !ui.is_visible() {
-        return;
-    }
-    let ctx = ui.ctx();
+fn with_stops<R>(ctx: &egui::Context, f: impl FnOnce(&mut TabStops) -> R) -> R {
     let pass = ctx.cumulative_pass_nr();
-    let layer = ui.layer_id();
     ctx.data_mut(|d| {
         let list = d.get_temp_mut_or_default::<TabStops>(tab_stops_id());
         if list.pass != pass {
             list.pass = pass;
-            list.stops.clear();
+            list.last = std::mem::take(&mut list.stops);
+            list.dialogs.clear();
         }
-        list.stops.push((layer, target, typed_as));
-    });
-    ctx.memory_mut(|m| {
+        f(list)
+    })
+}
+
+fn add_stop(ui: &Ui, id: egui::Id, kind: StopKind) {
+    if !ui.is_enabled() || !ui.is_visible() {
+        return;
+    }
+    let layer = ui.layer_id();
+    with_stops(ui.ctx(), |s| s.stops.push((layer, id, kind)));
+}
+
+/// A text field (`target`; `typed_as` while typed in) that Tab and
+/// Shift+Tab go to from the others of its window, wrapping round. The
+/// app moves the focus (see [`next_tab_stop`]), not egui, which would walk
+/// it one widget at a time and out of the dialog.
+pub fn tab_stop(ui: &Ui, target: egui::Id, typed_as: egui::Id) {
+    add_stop(ui, target, StopKind::Field(typed_as));
+    ui.memory_mut(|m| {
         m.set_focus_lock_filter(
             typed_as,
             egui::EventFilter {
@@ -792,25 +813,366 @@ pub fn tab_stop(ui: &Ui, target: egui::Id, typed_as: egui::Id) {
     });
 }
 
-/// The field Tab (`back`: Shift+Tab) goes to from the field `from`,
-/// among those of its window drawn in this frame.
-pub fn next_tab_stop(ctx: &egui::Context, from: egui::Id, back: bool) -> Option<egui::Id> {
-    let pass = ctx.cumulative_pass_nr();
-    let list = ctx.data(|d| d.get_temp::<TabStops>(tab_stops_id()))?;
-    if list.pass != pass {
+/// A control of a dialog that Tab stops at (checkbox, switch, drop-down,
+/// segment): Space works it, Enter is the dialog's OK.
+pub fn tab_control(ui: &Ui, response: &Response) {
+    add_stop(ui, response.id, StopKind::Control);
+}
+
+/// A button (or link) of a dialog that Tab stops at: Space and Enter
+/// press it.
+pub fn tab_button(ui: &Ui, response: &Response) {
+    add_stop(ui, response.id, StopKind::Button);
+}
+
+/// Tab passes `id` by (a dialog's header buttons, like a title bar's).
+pub fn skip_tab(ctx: &egui::Context, id: egui::Id) {
+    with_stops(ctx, |s| s.stops.retain(|stop| stop.1 != id));
+}
+
+/// The window drawn in `ui` is a dialog: Tab goes through all its
+/// controls, not only its fields.
+pub fn dialog_layer(ui: &Ui) {
+    let layer = ui.layer_id();
+    with_stops(ui.ctx(), |s| {
+        if !s.dialogs.contains(&layer) {
+            s.dialogs.push(layer);
+        }
+    });
+}
+
+fn keyboard_focus_id() -> egui::Id {
+    egui::Id::new("keyboard-focus")
+}
+
+/// The control given the keyboard with Tab (not with a click), while it
+/// has it: the only one shown with a focus ring, kept by a non-text
+/// control.
+pub fn keyboard_focus(ctx: &egui::Context) -> Option<egui::Id> {
+    let id = ctx.data(|d| d.get_temp::<egui::Id>(keyboard_focus_id()))?;
+    ctx.memory(|m| m.has_focus(id)).then_some(id)
+}
+
+pub fn set_keyboard_focus(ctx: &egui::Context, id: Option<egui::Id>) {
+    ctx.data_mut(|d| match id {
+        Some(id) => {
+            d.insert_temp(keyboard_focus_id(), id);
+        }
+        None => {
+            d.remove::<egui::Id>(keyboard_focus_id());
+        }
+    });
+}
+
+/// Gives `id` the keyboard, as Tab does (with its focus ring).
+pub fn focus_by_keyboard(ctx: &egui::Context, id: egui::Id) {
+    ctx.memory_mut(|m| m.request_focus(id));
+    set_keyboard_focus(ctx, Some(id));
+}
+
+fn tab_target_id() -> egui::Id {
+    egui::Id::new("tab-target")
+}
+
+/// Gives `id` the keyboard at the start of the next frame, as Tab does:
+/// the field left then sees it lost the keyboard (and keeps what was
+/// typed), the one reached that it gained it (and selects its text).
+pub fn tab_to(ctx: &egui::Context, id: egui::Id) {
+    ctx.data_mut(|d| d.insert_temp(tab_target_id(), id));
+    set_keyboard_focus(ctx, Some(id));
+}
+
+/// Before the widgets are drawn: the focus Tab asked for.
+pub fn focus_tab_target(ctx: &egui::Context) {
+    let target = ctx.data_mut(|d| {
+        let id = d.get_temp::<egui::Id>(tab_target_id());
+        d.remove::<egui::Id>(tab_target_id());
+        id
+    });
+    if let Some(id) = target {
+        ctx.memory_mut(|m| {
+            m.request_focus(id);
+            m.set_focus_lock_filter(id, ARROWS_STAY);
+        });
+    }
+}
+
+/// The kind of the stop `id`, in this frame or the last one.
+pub fn stop_kind(ctx: &egui::Context, id: egui::Id) -> Option<StopKind> {
+    with_stops(ctx, |s| {
+        s.stops
+            .iter()
+            .chain(&s.last)
+            .find(|(_, t, kind)| *t == id || matches!(kind, StopKind::Field(typed) if *typed == id))
+            .map(|s| s.2)
+    })
+}
+
+/// Enter presses the button that has the keyboard: not the dialog's OK.
+pub fn enter_presses_focus(ctx: &egui::Context) -> bool {
+    keyboard_focus(ctx).is_some_and(|id| stop_kind(ctx, id) == Some(StopKind::Button))
+}
+
+/// Before the widgets are drawn: Enter on a checkbox, a drop-down or a
+/// segment that has the keyboard is the dialog's OK, so egui mustn't
+/// work the control with it.
+pub fn enter_to_dialog(ctx: &egui::Context) {
+    if ctx.input(|i| i.key_pressed(egui::Key::Enter))
+        && let Some(id) = keyboard_focus(ctx)
+        && stop_kind(ctx, id) == Some(StopKind::Control)
+    {
+        ctx.memory_mut(|m| m.surrender_focus(id));
+        set_keyboard_focus(ctx, None);
+    }
+}
+
+/// Where Tab goes: the stop after (`back`: before) `from` among those of
+/// its window drawn in this frame, in reading order (rows top to bottom,
+/// left to right in a row), wrapping round. `from` none (or not a stop):
+/// the first (last) of `layer`. In a dialog every control is a stop;
+/// elsewhere only the fields.
+pub fn next_tab_stop(
+    ctx: &egui::Context,
+    from: Option<egui::Id>,
+    layer: Option<egui::LayerId>,
+    back: bool,
+) -> Option<(egui::Id, StopKind)> {
+    let (stops, dialogs) = with_stops(ctx, |s| (s.stops.clone(), s.dialogs.clone()));
+    let is_from = |(_, t, kind): &(egui::LayerId, egui::Id, StopKind)| {
+        Some(*t) == from || matches!(kind, StopKind::Field(typed) if Some(*typed) == from)
+    };
+    let layer = stops.iter().find(|s| is_from(s)).map(|s| s.0).or(layer)?;
+    let dialog = dialogs.contains(&layer);
+    let mut mine: Vec<(Rect, egui::Id, StopKind)> = ctx.viewport(|v| {
+        let widgets = &v.this_pass.widgets;
+        stops
+            .iter()
+            .filter(|(l, _, kind)| *l == layer && (dialog || matches!(kind, StopKind::Field(_))))
+            .filter_map(|(_, id, kind)| {
+                let w = widgets.get(*id)?;
+                (w.enabled && w.interact_rect.is_positive()).then_some((w.rect, *id, *kind))
+            })
+            .collect()
+    });
+    mine.dedup_by_key(|s| s.1);
+    reading_order(&mut mine);
+    let n = mine.len();
+    if n == 0 {
         return None;
     }
-    let (layer, _, _) = *list
-        .stops
-        .iter()
-        .find(|(_, t, typed)| *t == from || *typed == from)?;
-    let mine: Vec<_> = list.stops.iter().filter(|s| s.0 == layer).collect();
-    let i = mine
-        .iter()
-        .position(|(_, t, typed)| *t == from || *typed == from)?;
-    let n = mine.len();
-    let j = if back { (i + n - 1) % n } else { (i + 1) % n };
-    Some(mine[j].1)
+    let i = mine.iter().position(|(_, t, kind)| {
+        Some(*t) == from || matches!(kind, StopKind::Field(typed) if Some(*typed) == from)
+    });
+    let j = match (i, back) {
+        (Some(i), false) => (i + 1) % n,
+        (Some(i), true) => (i + n - 1) % n,
+        (None, false) => 0,
+        (None, true) => n - 1,
+    };
+    Some((mine[j].1, mine[j].2))
+}
+
+/// The first field of `layer` drawn in this frame, in reading order.
+pub fn first_field(ctx: &egui::Context, layer: egui::LayerId) -> Option<egui::Id> {
+    let stops = with_stops(ctx, |s| s.stops.clone());
+    let mut fields: Vec<(Rect, egui::Id, StopKind)> = ctx.viewport(|v| {
+        stops
+            .iter()
+            .filter(|(l, _, kind)| *l == layer && matches!(kind, StopKind::Field(_)))
+            .filter_map(|(_, id, kind)| {
+                let w = v.this_pass.widgets.get(*id)?;
+                (w.enabled && w.interact_rect.is_positive()).then_some((w.rect, *id, *kind))
+            })
+            .collect()
+    });
+    reading_order(&mut fields);
+    fields.first().map(|f| f.1)
+}
+
+/// Sorts rects in reading order: by rows (centers within half the
+/// shorter height), then from left to right.
+fn reading_order<T: Copy>(items: &mut Vec<(Rect, egui::Id, T)>) {
+    items.sort_by(|a, b| a.0.center().y.total_cmp(&b.0.center().y));
+    let mut row = 0usize;
+    let mut first: Option<Rect> = None;
+    let mut keyed: Vec<(usize, (Rect, egui::Id, T))> = Vec::with_capacity(items.len());
+    for item in items.iter() {
+        let r = item.0;
+        match first {
+            Some(f) if (r.center().y - f.center().y).abs() > f.height().min(r.height()) / 2.0 => {
+                row += 1;
+                first = Some(r);
+            }
+            None => first = Some(r),
+            _ => {}
+        }
+        keyed.push((row, *item));
+    }
+    keyed.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.0.left().total_cmp(&b.1.0.left())));
+    *items = keyed.into_iter().map(|k| k.1).collect();
+}
+
+/// The arrows on a group of segments (`ids`, the one chosen at
+/// `selected`): only the chosen one is a Tab stop; with the keyboard, ←/↑
+/// and →/↓ choose the one before or after. Returns the new choice.
+pub fn segment_keys(ui: &Ui, ids: &[egui::Id], selected: Option<usize>) -> Option<usize> {
+    let current = selected.unwrap_or(0);
+    let id = *ids.get(current)?;
+    add_stop(ui, id, StopKind::Control);
+    if !ui.memory(|m| m.has_focus(id)) {
+        return None;
+    }
+    ui.memory_mut(|m| m.set_focus_lock_filter(id, ARROWS_STAY));
+    let step = ui.input_mut(|i| {
+        let back = i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowLeft)
+            | i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp);
+        let next = i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowRight)
+            | i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown);
+        i32::from(next) - i32::from(back)
+    });
+    let to = (current as i32 + step).clamp(0, ids.len() as i32 - 1) as usize;
+    if step == 0 || (selected.is_some() && to == current) {
+        return None;
+    }
+    focus_by_keyboard(ui.ctx(), ids[to]);
+    Some(to)
+}
+
+/// A control that keeps the keyboard: Tab and the arrows are its own (the
+/// app moves the focus), Esc goes to the dialog.
+pub const ARROWS_STAY: egui::EventFilter = egui::EventFilter {
+    tab: true,
+    horizontal_arrows: true,
+    vertical_arrows: true,
+    escape: false,
+};
+
+fn ring_drawn_id() -> egui::Id {
+    egui::Id::new("focus-ring-drawn")
+}
+
+/// A 1.5 px accent ring around a control that holds the keyboard given
+/// with Tab (a click leaves none: the control doesn't keep the keyboard).
+pub fn focus_ring(ui: &Ui, response: &Response, radius: f32) {
+    if response.has_focus() && keyboard_focus(ui.ctx()) == Some(response.id) {
+        paint_ring(ui.painter(), response.rect, radius);
+        let pass = ui.ctx().cumulative_pass_nr();
+        ui.data_mut(|d| d.insert_temp(ring_drawn_id(), (pass, response.id)));
+    }
+}
+
+fn paint_ring(painter: &Painter, rect: Rect, radius: f32) {
+    painter.rect_stroke(
+        rect.expand(2.0),
+        radius + 2.0,
+        Stroke::new(1.5, color::ACCENT),
+        StrokeKind::Outside,
+    );
+}
+
+/// After the widgets: the ring of a control given the keyboard with Tab
+/// that doesn't draw its own (a segment, a drop-down, a link).
+pub fn ring_keyboard_focus(ctx: &egui::Context) {
+    let Some(id) = keyboard_focus(ctx) else {
+        return;
+    };
+    let pass = ctx.cumulative_pass_nr();
+    let drawn = ctx.data(|d| d.get_temp::<(u64, egui::Id)>(ring_drawn_id())) == Some((pass, id));
+    if drawn || matches!(stop_kind(ctx, id), None | Some(StopKind::Field(_))) {
+        return;
+    }
+    if let Some(w) = ctx.viewport(|v| v.this_pass.widgets.get(id).copied()) {
+        let painter = ctx.layer_painter(w.layer_id).with_clip_rect(w.interact_rect.expand(4.0));
+        paint_ring(&painter, w.rect, 5.0);
+    }
+}
+
+/// Up and down arrows on a drop-down that has the keyboard (closed):
+/// the option before or after the chosen one. Its options are found by
+/// drawing them aside, out of sight, the chosen one painted in a mark
+/// color; the arrow then clicks the next one (for screen readers' sake,
+/// egui takes a click request for any widget).
+fn combo_keys<R>(
+    ui: &Ui,
+    button: egui::Id,
+    add_contents: impl FnOnce(&mut Ui) -> R,
+) -> Option<R> {
+    const MARK: Color32 = Color32::from_rgb(1, 2, 3);
+    let ctx = ui.ctx().clone();
+    let memo = button.with("options");
+    let step = ui.input_mut(|i| {
+        let back = i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp)
+            | i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowLeft);
+        let next = i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown)
+            | i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowRight);
+        i32::from(next) - i32::from(back)
+    });
+    let known = ctx.data(|d| d.get_temp::<(Vec<egui::Id>, Option<usize>)>(memo));
+    let click = known.and_then(|(ids, chosen)| {
+        let to = match chosen {
+            Some(k) => (k as i32 + step).clamp(0, ids.len() as i32 - 1) as usize,
+            None if step > 0 => 0,
+            None => ids.len().checked_sub(1)?,
+        };
+        (step != 0 && Some(to) != chosen).then(|| ids.get(to).copied()).flatten()
+    });
+    if let Some(target) = click {
+        ctx.input_mut(|i| {
+            i.events.push(egui::Event::AccessKitActionRequest(
+                egui::accesskit::ActionRequest {
+                    action: egui::accesskit::Action::Click,
+                    target_node: target.accesskit_id(),
+                    target_tree: egui::accesskit::TreeId::ROOT,
+                    data: None,
+                },
+            ));
+        });
+    }
+    let layer = egui::LayerId::new(egui::Order::Background, button.with("options-layer"));
+    let far = Rect::from_min_size(pos2(-100_000.0, -100_000.0), vec2(400.0, 10_000.0));
+    let mut aside = Ui::new(
+        ctx.clone(),
+        button.with("options-ui"),
+        egui::UiBuilder::new().layer_id(layer).max_rect(far),
+    );
+    aside.visuals_mut().selection.bg_fill = MARK;
+    let inner = add_contents(&mut aside);
+    if let Some(target) = click {
+        ctx.input_mut(|i| i.consume_accesskit_action_requests(target, |_| true));
+    }
+    let options: Vec<(Rect, egui::Id)> = ctx.viewport(|v| {
+        v.this_pass
+            .widgets
+            .get_layer(layer)
+            .filter(|w| w.enabled && w.sense.senses_click())
+            .map(|w| (w.rect, w.id))
+            .collect()
+    });
+    let mut mark = None;
+    ctx.graphics_mut(|g| {
+        let list = g.entry(layer);
+        for i in 0..list.next_idx().0 {
+            list.mutate_shape(egui::layers::ShapeIdx(i), |s| {
+                if let egui::Shape::Rect(r) = &s.shape
+                    && r.fill == MARK
+                {
+                    mark = Some(r.rect.center());
+                }
+            });
+        }
+        *list = egui::layers::PaintList::default();
+    });
+    let ids: Vec<egui::Id> = options.iter().map(|o| o.1).collect();
+    // Clicked now, drawn as it was: the clicked one is chosen.
+    let chosen = match click {
+        Some(target) => ids.iter().position(|id| *id == target),
+        None => mark.and_then(|p| options.iter().position(|(r, _)| r.contains(p))),
+    };
+    ctx.data_mut(|d| d.insert_temp(memo, (ids, chosen)));
+    if click.is_some() {
+        ctx.request_repaint();
+    }
+    Some(inner)
 }
 
 /// The first field drawn in an opening dialog takes the keyboard at once,
@@ -840,6 +1202,10 @@ pub fn claimed_first_field(ctx: &egui::Context) -> Option<egui::Id> {
         id
     })
 }
+
+/// Room after the last digit of a right-aligned value being typed in, so
+/// that the caret doesn't touch it.
+pub const CARET_ROOM: f32 = 3.0;
 
 /// Numeric field with its label inside on the left ("X", "W", "Tolerance"…)
 /// and the value on the right, in Geist Mono; drag or type to change it.
@@ -933,7 +1299,8 @@ fn number_field_in<N: Numeric>(
     // Typed in, its unit stays in sight after the value ("50 px", not
     // "50"), a few pixels from the caret.
     let unit = suffix.trim();
-    if !empty && !unit.is_empty() && child.memory(|m| m.has_focus(child.next_auto_id())) {
+    let typed_in = child.memory(|m| m.has_focus(child.next_auto_id()));
+    if typed_in && !empty && !unit.is_empty() {
         let unit_rect = painter.text(
             pos2(value_rect.right() - 3.0, value_rect.center().y),
             Align2::RIGHT_CENTER,
@@ -942,6 +1309,9 @@ fn number_field_in<N: Numeric>(
             color::LABEL,
         );
         child.add_space(unit_rect.width() + 4.0);
+    } else if typed_in {
+        // The caret after the last digit, not against it.
+        child.add_space(CARET_ROOM);
     }
     let mut drag = bounded_drag(value, range)
         .suffix(if empty { "" } else { suffix })
@@ -1262,12 +1632,28 @@ pub fn combo_closing<R>(
             ..Default::default()
         },
     );
+    // Its id, as egui's ComboBox makes it.
+    let button = ui.make_persistent_id(egui::IdSalt::new(&id_salt));
+    // Closed with the keyboard on it: the arrows choose (Space opens it).
+    let keys = keyboard_focus(ui.ctx()) == Some(button)
+        && !egui::ComboBox::is_open(ui.ctx(), button)
+        && !ui.input(|i| i.key_pressed(egui::Key::Space) || i.key_pressed(egui::Key::Enter));
+    let mut contents = Some(add_contents);
+    if keys {
+        ui.memory_mut(|m| m.set_focus_lock_filter(button, ARROWS_STAY));
+        if let Some(f) = contents.take() {
+            combo_keys(ui, button, f);
+        }
+    }
     let shown = egui::ComboBox::from_id_salt(id_salt)
         .selected_text(text)
         .width(width)
         .height(320.0)
         .close_behavior(closing)
-        .show_ui(ui, add_contents);
+        .show_ui(ui, |ui| contents.take().map(|f| f(ui)));
+    let shown = egui::InnerResponse::new(shown.inner.flatten(), shown.response);
+    debug_assert_eq!(shown.response.id, button);
+    tab_control(ui, &shown.response);
     // Named by its label, its value apart ("Scale" and "100%", not
     // "Scale100%"); without one, by the `field_label` just above it.
     let above = || {
@@ -1337,6 +1723,12 @@ pub fn segmented<T: PartialEq + Copy>(
             changed = true;
         }
     }
+    let ids: Vec<egui::Id> = (0..options.len()).map(|i| group.id.with(i)).collect();
+    let chosen = options.iter().position(|o| o.0 == *value);
+    if let Some(k) = segment_keys(ui, &ids, chosen) {
+        *value = options[k].0;
+        changed = true;
+    }
     changed
 }
 
@@ -1354,6 +1746,8 @@ pub fn toggles(ui: &mut Ui, options: &mut [(&mut bool, &str, FontId, &str)]) -> 
             vec2(24.0, CONTROL_HEIGHT - 4.0),
         );
         let response = ui.interact(r.expand2(vec2(0.0, 2.0)), group.id.with(i), Sense::click());
+        tab_control(ui, &response);
+        focus_ring(ui, &response, 5.0);
         let on = **value;
         // Their labels are single letters or glyphs: the tooltip names them.
         let name = if tip.is_empty() { *label } else { *tip };
@@ -1381,6 +1775,39 @@ pub fn toggles(ui: &mut Ui, options: &mut [(&mut bool, &str, FontId, &str)]) -> 
     changed
 }
 
+/// Web link, a [`CONTROL_HEIGHT`] high target (its text alone is too
+/// small to hit); a Tab stop that Enter and Space open.
+pub fn link(ui: &mut Ui, text: &str, url: &str) -> Response {
+    let galley = ui.painter().layout_no_wrap(
+        text.to_owned(),
+        FontId::proportional(TEXT_SIZE),
+        color::ACCENT_TEXT,
+    );
+    let (rect, response) =
+        ui.allocate_exact_size(vec2(galley.size().x, CONTROL_HEIGHT), Sense::click());
+    tab_button(ui, &response);
+    let pos = pos2(rect.left(), rect.center().y - galley.size().y / 2.0);
+    let underline = response.hovered();
+    let width = galley.size().x;
+    let baseline = pos.y + galley.size().y;
+    ui.painter().galley(pos, galley, color::ACCENT_TEXT);
+    if underline {
+        ui.painter().hline(
+            rect.left()..=rect.left() + width,
+            baseline,
+            Stroke::new(1.0, color::ACCENT_TEXT),
+        );
+    }
+    focus_ring(ui, &response, 4.0);
+    if response.clicked() {
+        ui.ctx().open_url(egui::OpenUrl::new_tab(url));
+    }
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Link, true, text));
+    response
+        .on_hover_cursor(CursorIcon::PointingHand)
+        .on_hover_text(url)
+}
+
 /// Checkbox with label, clickable as a whole.
 pub fn checkbox(ui: &mut Ui, value: &mut bool, label: &str) -> Response {
     let font = FontId::proportional(TEXT_SIZE);
@@ -1389,6 +1816,7 @@ pub fn checkbox(ui: &mut Ui, value: &mut bool, label: &str) -> Response {
         .layout_no_wrap(label.to_owned(), font, color::MUTED);
     let (rect, mut response) =
         ui.allocate_exact_size(vec2(20.0 + galley.size().x, CONTROL_HEIGHT), Sense::click());
+    tab_control(ui, &response);
     if response.clicked() {
         *value = !*value;
         response.mark_changed();
@@ -1442,6 +1870,7 @@ fn paint_check(painter: &Painter, r: Rect, on: bool, hovered: bool) {
 pub fn switch(ui: &mut Ui, value: &mut bool, tip: &str) -> Response {
     // A 22 px target around the 16 px track.
     let (target, mut response) = ui.allocate_exact_size(vec2(26.0, 22.0), Sense::click());
+    tab_control(ui, &response);
     let rect = Rect::from_center_size(target.center(), vec2(26.0, 16.0));
     if response.clicked() {
         *value = !*value;
@@ -1466,6 +1895,7 @@ pub fn switch(ui: &mut Ui, value: &mut bool, tip: &str) -> Response {
 /// here (see [`picker_link`]).
 pub fn swatch(ui: &mut Ui, color: &mut Color32, size: f32, tip: &str) -> Response {
     let (rect, response) = ui.allocate_exact_size(Vec2::splat(size), Sense::click());
+    tab_button(ui, &response);
     let border = if response.hovered() {
         color::MUTED
     } else {
@@ -1479,6 +1909,7 @@ pub fn swatch(ui: &mut Ui, color: &mut Color32, size: f32, tip: &str) -> Respons
         Stroke::new(1.0, border),
         StrokeKind::Inside,
     );
+    focus_ring(ui, &response, 6.0);
     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::ColorButton, true, tip));
     picker_link(ui.ctx(), response, color, i18n::t!("uip-picker-title")).on_hover_text(tip)
 }

@@ -690,7 +690,9 @@ impl AtelierApp {
                             ui.selectable_value(&mut s.cmyk, Some(p.path), name);
                         }
                         ui.separator();
-                        load = ui.button(t!("color-settings-load-cmyk")).clicked();
+                        let button = ui.button(t!("color-settings-load-cmyk"));
+                        ui_kit::tab_button(ui, &button);
+                        load = button.clicked();
                     });
                 });
                 gap_between_blocks(ui);
@@ -868,7 +870,9 @@ impl AtelierApp {
                                 setup.custom = Some(p);
                             }
                         }
-                        load = ui.button(t!("color-proof-load")).clicked();
+                        let button = ui.button(t!("color-proof-load"));
+                        ui_kit::tab_button(ui, &button);
+                        load = button.clicked();
                     });
                     intent_combo(ui, "proof_intent", &mut setup.intent);
                     ui_kit::checkbox(ui, &mut setup.bpc, &t!("color-bpc"));
