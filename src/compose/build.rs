@@ -444,17 +444,17 @@ impl Builder<'_, '_> {
         if self.opts.no_styles == Some(i) || !l.styleable() {
             return (exterior, interior);
         }
-        // What an overlay spans: the content's box; without pixels, what
-        // the mask leaves of the canvas.
-        let content_box = match l.has_pixels() {
-            true => l.content_bounds().unwrap_or(l.rect()),
-            false => crate::document::styles_area_with(self.layers, i, self.canvas, self.opts)
-                .unwrap_or(self.canvas),
-        };
         let fx = &l.effects;
         if fx.gradient_overlay.enabled {
             let g = &fx.gradient_overlay;
-            let b = content_box;
+            // What it spans: the content's box (a scan of the pixels, so
+            // only for it); without pixels, what the mask leaves of the
+            // canvas.
+            let b = match l.has_pixels() {
+                true => l.content_bounds().unwrap_or(l.rect()),
+                false => crate::document::styles_area_with(self.layers, i, self.canvas, self.opts)
+                    .unwrap_or(self.canvas),
+            };
             interior.push(Interior::Gradient {
                 ramp: Box::new(Ramp::new(&g.fill)),
                 bounds: [b.x as f32, b.y as f32, b.w as f32, b.h as f32],

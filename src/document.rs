@@ -132,6 +132,14 @@ thread_local! {
         const { std::cell::Cell::new(None) };
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Tests: pixels read on this thread to find the content of layers
+    /// (see [`Layer::content_bounds`]).
+    pub(crate) static TEST_CONTENT_SCANNED: std::cell::Cell<u64> =
+        const { std::cell::Cell::new(0) };
+}
+
 /// What the undo history of a document may keep (see [`history_budgets`];
 /// in tests, [`HISTORY_BUDGET`] or as lowered on this thread). The
 /// documents set aside in other tabs share [`total_history_budget`] with it.
@@ -732,7 +740,13 @@ impl Layer {
             Some((rev, b)) if rev == self.rev => b,
             _ => {
                 let b = match &self.pixels {
-                    Pixels::Image(i) => content_box(i),
+                    Pixels::Image(i) => {
+                        #[cfg(test)]
+                        TEST_CONTENT_SCANNED.with(|c| {
+                            c.set(c.get() + u64::from(i.width()) * u64::from(i.height()));
+                        });
+                        content_box(i)
+                    }
                     Pixels::Cover(c, _) => c.content_box(),
                 };
                 self.bounds.set(Some((self.rev, b)));
@@ -1196,6 +1210,9 @@ pub struct Document {
     /// Pixels being painted under Lock Transparent Pixels: the layer and
     /// what it keeps its opacity from (see [`Self::begin_paint`]).
     alpha_guard: Option<(u64, Arc<RgbaImage>)>,
+    /// A brush stroke under way: the layer that grows where it paints, and
+    /// how far it may (see [`Self::begin_stroke`]).
+    growing: Option<(u64, PixelRect)>,
     /// The last RGBA stand-in of a targeted mask made (see
     /// `Document::target_layer`), for what it was made from.
     stand_in: std::cell::RefCell<Option<masks::StandIn>>,
@@ -1253,6 +1270,7 @@ impl Document {
             mask_target: None,
             swapped: None,
             alpha_guard: None,
+            growing: None,
             stand_in: Default::default(),
             filter_mask_target: false,
             embedded_in: None,
@@ -1449,6 +1467,7 @@ impl Document {
             mask_target: self.mask_target,
             swapped: self.swapped.clone(),
             alpha_guard: None,
+            growing: None,
             stand_in: Default::default(),
             filter_mask_target: self.filter_mask_target,
             // Never gives contents back to a smart object.
@@ -2469,6 +2488,7 @@ impl Document {
             let kept = doc.alpha_to_keep();
             doc.active_layer_mut().replace_pixels(image);
             doc.keep_alpha_of(kept.as_ref(), None);
+            doc.fit_active();
             true
         })
         .unwrap_or(false)
@@ -2490,6 +2510,7 @@ impl Document {
             let kept = doc.alpha_to_keep();
             doc.active_layer_mut().replace_pixels(image);
             doc.keep_alpha_of(kept.as_ref(), None);
+            doc.fit_active();
             true
         })
         .unwrap_or(false)
@@ -2764,7 +2785,17 @@ impl Document {
         }
         self.checkpoint(t!("menu-edit-clear"));
         edit_pixels(self.active_layer_mut(), &clip, clear);
+        self.fit_active();
         true
+    }
+
+    /// After a change that may leave the active layer with empty margins
+    /// (Clear, Cut, a filter): its frame keeps to what it holds (see
+    /// [`Self::fit_to_content`]). A targeted mask keeps its own.
+    fn fit_active(&mut self) {
+        if self.swapped.is_none() && !self.mask_targeted() {
+            self.fit_to_content(self.active);
+        }
     }
 
     /// "Remove Background": `mask` (same size as the active layer's image)

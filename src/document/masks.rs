@@ -17,6 +17,11 @@ use crate::mask_ops::par_rows;
 use crate::pixel_ops::blur;
 use crate::selection::Selection;
 
+/// What a layer painted grows by at least, on each side it grows (see
+/// [`Document::grow_to_paint`]): a multiple of the largest reduction
+/// block of the view.
+const GROW_STEP: i64 = 256;
+
 /// Layer mask.
 #[derive(Clone)]
 pub struct Mask {
@@ -1039,9 +1044,84 @@ impl Document {
         true
     }
 
+    /// [`Self::begin_paint`] for a brush stroke: a layer keeps its frame,
+    /// enlarged only where the brush goes (see [`Self::grow_to_paint`]),
+    /// not to the whole canvas at once.
+    pub fn begin_stroke(&mut self) -> bool {
+        if self.mask_targeted() || !self.layers[self.active].paintable() {
+            return self.begin_paint();
+        }
+        let layer = &self.layers[self.active];
+        let (id, rect) = (layer.id, layer.rect());
+        self.alpha_guard = self.alpha_to_keep().map(|kept| (id, kept));
+        // Under Lock Transparent Pixels, nothing appears where it has no
+        // pixels: it keeps its frame.
+        let canvas = self.full_rect();
+        let limit = match rect.w > 0 && rect.h > 0 {
+            true => rect.union(canvas),
+            false => canvas,
+        };
+        self.growing = (self.alpha_guard.is_none() && self.fits(limit)).then_some((id, limit));
+        true
+    }
+
+    /// During a brush stroke (see [`Self::begin_stroke`]): the layer grows
+    /// to hold `want` (canvas), by steps of [`GROW_STEP`] and a margin
+    /// (fewer copies as the brush goes on), within the canvas and what it
+    /// held. Returns how far its pixels moved in it (right, down) when it
+    /// grew.
+    pub fn grow_to_paint(&mut self, want: PixelRect) -> Option<(u32, u32)> {
+        let (id, limit) = self.growing?;
+        let layer = &mut self.layers[self.active];
+        if layer.id != id {
+            return None;
+        }
+        let want = intersect(want, limit)?;
+        let rect = layer.rect();
+        let empty = rect.w == 0 || rect.h == 0;
+        if !empty && rect.contains_rect(want) {
+            return None;
+        }
+        let span = |at: i64, len: u32, from: i64, to: i64, lo: i64, hi: i64| {
+            if empty {
+                return ((from - GROW_STEP).max(lo), (to + GROW_STEP).min(hi));
+            }
+            // Whole steps from where it was: reductions of the view move
+            // by whole blocks (see `compose::LevelCache`).
+            let margin = (i64::from(len) / 4).max(GROW_STEP);
+            let out = |by: i64| (by + margin + GROW_STEP - 1) / GROW_STEP * GROW_STEP;
+            let end = at + i64::from(len);
+            let a = if from < at { at - out(at - from) } else { at };
+            let b = if to > end { end + out(to - end) } else { end };
+            (a.max(lo), b.min(hi))
+        };
+        let (x0, x1) = span(rect.x, rect.w, want.x, want.right(), limit.x, limit.right());
+        let (y0, y1) = span(rect.y, rect.h, want.y, want.bottom(), limit.y, limit.bottom());
+        let size = ((x1 - x0) as u32, (y1 - y0) as u32);
+        let by = if empty {
+            (0, 0)
+        } else {
+            ((rect.x - x0) as u32, (rect.y - y0) as u32)
+        };
+        let image = match empty {
+            true => RgbaImage::new(size.0, size.1),
+            false => crate::pixel_ops::placed_in(&layer.flat_image(), by, size),
+        };
+        // What it holds is where it was: its box, known, stays known.
+        let known = layer.bounds.get().filter(|(rev, _)| *rev == layer.rev);
+        layer.replace_pixels(image);
+        if let Some((_, b)) = known {
+            let b = b.map(|[x, y, w, h]| [x + by.0, y + by.1, w, h]);
+            layer.bounds.set(Some((layer.rev, b)));
+        }
+        layer.reframe((x0, y0));
+        Some(by)
+    }
+
     /// The painting is over: the mask gets back its place; under Lock
     /// Transparent Pixels, the pixels their opacity from before it.
     pub fn end_paint(&mut self) {
+        self.growing = None;
         self.swap_out_mask();
         if let Some((id, kept)) = self.alpha_guard.take()
             && self.layers[self.active].id == id

@@ -82,6 +82,8 @@ mod quick_mask_tests;
 mod memory14_tests;
 #[cfg(test)]
 mod memory16_tests;
+#[cfg(test)]
+mod paint18_tests;
 mod render;
 #[cfg(test)]
 mod render_tests;
