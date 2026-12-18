@@ -8,8 +8,8 @@
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
-use std::time::Duration;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -34,8 +34,14 @@ const RESPONSE_TIMEOUT: Duration = Duration::from_secs(30);
 const WINDOW: Duration = Duration::from_secs(20);
 
 /// Slowest download (bytes per second) a server without ranges is
-/// waited for.
+/// waited for; slower for [`SLOW`] windows, any download stops.
 const MIN_SPEED: u64 = 16 << 10;
+/// Windows (see [`WINDOW`]) a download may stay below [`MIN_SPEED`], and
+/// (in halves) without receiving anything.
+const SLOW: u32 = 3;
+const STALL: u32 = 3;
+/// How often a blocked read looks whether its download was stopped.
+const POLL: Duration = Duration::from_millis(100);
 const MAX_REDIRECTS: usize = 5;
 /// No release of Atelier comes near it.
 pub const MAX_SIZE: u64 = 500 << 20;
@@ -214,7 +220,7 @@ pub fn github() -> Fetch {
         if cfg!(test) {
             return Err(Message::from("no network in tests"));
         }
-        let agent = agent(Some(RESPONSE_TIMEOUT));
+        let agent = agent(Some(RESPONSE_TIMEOUT), &Arc::default());
         let headers = [
             ("Accept", "application/vnd.github+json"),
             ("X-GitHub-Api-Version", "2022-11-28"),
@@ -298,8 +304,11 @@ pub fn trusted(url: &str) -> bool {
     host == "github.com" || host == "api.github.com" || host.ends_with(".githubusercontent.com")
 }
 
-fn agent(body: Option<Duration>) -> ureq::Agent {
-    ureq::Agent::config_builder()
+/// An agent whose reads stop within [`POLL`] once `watch` says so.
+fn agent(body: Option<Duration>, watch: &Arc<Watch>) -> ureq::Agent {
+    use ureq::unversioned::resolver::DefaultResolver;
+    use ureq::unversioned::transport::{Connector, DefaultConnector};
+    let config = ureq::Agent::config_builder()
         .timeout_connect(Some(CONNECT_TIMEOUT))
         .timeout_recv_response(Some(RESPONSE_TIMEOUT))
         .timeout_recv_body(body)
@@ -307,8 +316,117 @@ fn agent(body: Option<Duration>) -> ureq::Agent {
         // Followed here, each address checked.
         .max_redirects(0)
         .max_redirects_will_error(false)
-        .build()
-        .into()
+        .build();
+    let connector = DefaultConnector::default().chain(Watcher(Arc::clone(watch)));
+    ureq::Agent::with_parts(config, connector, DefaultResolver::default())
+}
+
+/// What a download's guard tells its reads (see [`guard`]).
+#[derive(Debug, Default)]
+struct Watch {
+    /// Stop now: cancelled, or too slow.
+    stop: AtomicBool,
+    /// Too slow (or stalled).
+    slow: AtomicBool,
+    /// Bytes received, by every request.
+    received: AtomicU64,
+}
+
+/// Wraps each connection (last, around TLS) in a [`Watched`].
+#[derive(Debug)]
+struct Watcher(Arc<Watch>);
+
+type Transport = Box<dyn ureq::unversioned::transport::Transport>;
+
+impl ureq::unversioned::transport::Connector<Transport> for Watcher {
+    type Out = Transport;
+
+    fn connect(
+        &self,
+        _: &ureq::unversioned::transport::ConnectionDetails,
+        chained: Option<Transport>,
+    ) -> Result<Option<Transport>, ureq::Error> {
+        Ok(chained.map(|inner| Box::new(Watched { inner, watch: Arc::clone(&self.0) }) as Transport))
+    }
+}
+
+/// A connection whose waits for the server are cut in [`POLL`]s, given up
+/// once its [`Watch`] says stop: a stalled server is left at once.
+#[derive(Debug)]
+struct Watched {
+    inner: Transport,
+    watch: Arc<Watch>,
+}
+
+impl ureq::unversioned::transport::Transport for Watched {
+    fn buffers(&mut self) -> &mut dyn ureq::unversioned::transport::Buffers {
+        self.inner.buffers()
+    }
+
+    fn transmit_output(
+        &mut self,
+        amount: usize,
+        timeout: ureq::unversioned::transport::NextTimeout,
+    ) -> Result<(), ureq::Error> {
+        self.inner.transmit_output(amount, timeout)
+    }
+
+    fn await_input(&mut self, timeout: ureq::unversioned::transport::NextTimeout) -> Result<bool, ureq::Error> {
+        let started = Instant::now();
+        loop {
+            if self.watch.stop.load(Ordering::Relaxed) {
+                let stopped = std::io::Error::new(std::io::ErrorKind::Interrupted, "download stopped");
+                return Err(ureq::Error::Io(stopped));
+            }
+            let left = timeout.after.saturating_sub(started.elapsed());
+            let slice = left.min(POLL);
+            let after = ureq::unversioned::transport::time::Duration::Exact(slice);
+            let next = ureq::unversioned::transport::NextTimeout { after, reason: timeout.reason };
+            match self.inner.await_input(next) {
+                Err(ureq::Error::Timeout(_)) if slice < left => {}
+                result => return result,
+            }
+        }
+    }
+
+    fn is_open(&mut self) -> bool {
+        self.inner.is_open()
+    }
+
+    fn is_tls(&self) -> bool {
+        self.inner.is_tls()
+    }
+}
+
+/// Watches a download until `done`: stops it once cancelled, when
+/// nothing came for [`STALL`] half windows, or less than [`MIN_SPEED`]
+/// for [`SLOW`] windows.
+fn guard(watch: &Watch, progress: &Progress, done: &AtomicBool, window: Duration) {
+    let (stall, slow) = (window * STALL / 2, window * SLOW);
+    let mut samples = std::collections::VecDeque::new();
+    let mut last = (Instant::now(), 0);
+    while !done.load(Ordering::Relaxed) {
+        let now = Instant::now();
+        let received = watch.received.load(Ordering::Relaxed);
+        if received != last.1 {
+            last = (now, received);
+        }
+        samples.push_back((now, received));
+        while samples.get(1).is_some_and(|&(t, _)| now.duration_since(t) >= slow) {
+            samples.pop_front();
+        }
+        let crawling = samples.front().is_some_and(|&(t, bytes)| {
+            let span = now.duration_since(t);
+            span >= slow && ((received - bytes) as f64) < MIN_SPEED as f64 * span.as_secs_f64()
+        });
+        let cancelled = progress.cancel.load(Ordering::Relaxed);
+        if cancelled || crawling || now.duration_since(last.0) > stall {
+            watch.slow.store(!cancelled, Ordering::Relaxed);
+            watch.stop.store(true, Ordering::Relaxed);
+            return;
+        }
+        std::thread::sleep(POLL / 2);
+    }
 }
 
 /// GET `url` from byte `from`, following redirects only to addresses
@@ -402,7 +520,8 @@ pub fn download(
 
 /// `url` (`size` bytes, `sha256`) to `dest`, through a partial file
 /// renamed once checked; requests of `window` at most, each going on from
-/// where the last stopped.
+/// where the last stopped; stopped at once when cancelled, stalled or too
+/// slow (see [`guard`]), even in the middle of a read.
 fn fetch_to(
     url: &str,
     size: u64,
@@ -412,16 +531,45 @@ fn fetch_to(
     window: Duration,
     trust: fn(&str) -> bool,
 ) -> Result<(), Failure> {
+    let watch = Arc::new(Watch::default());
+    let done = AtomicBool::new(false);
+    let result = std::thread::scope(|s| {
+        s.spawn(|| guard(&watch, progress, &done, window));
+        let result = transfer(url, size, sha256, dest, progress, window, trust, &watch);
+        done.store(true, Ordering::Relaxed);
+        result
+    });
+    match result {
+        Err(_) if progress.cancel.load(Ordering::Relaxed) => Err(Failure::Cancelled),
+        Err(_) if watch.slow.load(Ordering::Relaxed) => {
+            Err(Failure::Failed(tm!("ai-error-download-interrupted")))
+        }
+        result => result,
+    }
+}
+
+/// [`fetch_to`] under `watch`.
+#[allow(clippy::too_many_arguments)]
+fn transfer(
+    url: &str,
+    size: u64,
+    sha256: &str,
+    dest: &Path,
+    progress: &Progress,
+    window: Duration,
+    trust: fn(&str) -> bool,
+    watch: &Arc<Watch>,
+) -> Result<(), Failure> {
     let dir = dest.parent().unwrap_or(Path::new("."));
     let name = dest.file_name().unwrap_or_default().to_string_lossy();
     let partial = Partial(dest.with_file_name(format!("{name}.{}.part", std::process::id())));
     let mut out = std::fs::File::create(&partial.0).map_err(|e| write_error(e, dir))?;
     progress.total.store(size, Ordering::Relaxed);
     progress.downloading.store(true, Ordering::Relaxed);
-    // The whole file at a crawl (a server without ranges) still ends: a
-    // stalled one fails instead of blocking for ever.
+    // The whole file at a crawl (a server without ranges) still ends; a
+    // stalled or crawling one is stopped by the guard.
     let crawl = Duration::from_secs(60 + size / MIN_SPEED);
-    let (windowed, whole) = (agent(Some(window)), agent(Some(crawl)));
+    let (windowed, whole) = (agent(Some(window), watch), agent(Some(crawl), watch));
     let mut hasher = Sha256::new();
     let mut buffer = vec![0u8; 1 << 16];
     let mut total = 0u64;
@@ -464,6 +612,7 @@ fn fetch_to(
                 break;
             }
             total += n as u64;
+            watch.received.fetch_add(n as u64, Ordering::Relaxed);
             if total > size {
                 return Err(Failure::Failed(tm!("update-error-damaged")));
             }
@@ -1165,6 +1314,68 @@ mod tests {
         let any = |_: &str| true;
         fetch_to(&url, data.len() as u64, &sha256(&data), &dest, &progress, window, any).unwrap();
         assert_eq!(std::fs::read(&dest).unwrap(), data);
+    }
+
+    /// Serves the length of `size` bytes then only `bytes` every `pace`
+    /// (never ending if `bytes` is 0), ranges ignored.
+    fn trickle(size: usize, first: usize, bytes: usize, pace: Duration) -> String {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                std::thread::spawn(move || {
+                    let mut s = stream.unwrap();
+                    let mut request = Vec::new();
+                    let mut byte = [0u8];
+                    while !request.ends_with(b"\r\n\r\n") && s.read(&mut byte).is_ok_and(|k| k == 1) {
+                        request.push(byte[0]);
+                    }
+                    let _ = write!(s, "HTTP/1.1 200 OK\r\nContent-Length: {size}\r\nConnection: close\r\n\r\n");
+                    let _ = s.write_all(&vec![7; first]);
+                    let _ = s.flush();
+                    for _ in 0..600 {
+                        std::thread::sleep(pace);
+                        if bytes > 0 && (s.write_all(&vec![7; bytes]).is_err() || s.flush().is_err()) {
+                            return;
+                        }
+                    }
+                });
+            }
+        });
+        format!("http://127.0.0.1:{port}/f")
+    }
+
+    /// A server that stops sending, or sends too slowly, is left after a
+    /// few windows (it was waited for 60 s plus 1 s per 16 KB); Cancel
+    /// stops a read waiting for it at once (it waited for the window).
+    #[test]
+    fn stalled_or_crawling_downloads_stop() {
+        let dir = crate::testing::test_dir("update-stalled");
+        let dest = dir.join("atelier.exe.new");
+        let any = |_: &str| true;
+        let digest = sha256(b"never");
+        let interrupted = Err(Failure::Failed(tm!("ai-error-download-interrupted")));
+        let window = Duration::from_millis(200);
+        for (bytes, pace) in [(0, Duration::from_secs(1)), (100, Duration::from_millis(50))] {
+            let url = trickle(300_000, 70_000, bytes, pace);
+            let started = Instant::now();
+            let result = fetch_to(&url, 300_000, &digest, &dest, &Progress::default(), window, any);
+            assert_eq!(result, interrupted, "{bytes} bytes per {pace:?}");
+            assert!(started.elapsed() < Duration::from_secs(15), "{:?}", started.elapsed());
+        }
+        let url = trickle(300_000, 70_000, 0, Duration::from_secs(1));
+        let progress = Progress::default();
+        let started = Instant::now();
+        let result = std::thread::scope(|s| {
+            s.spawn(|| {
+                std::thread::sleep(Duration::from_millis(300));
+                progress.cancel.store(true, Ordering::Relaxed);
+            });
+            fetch_to(&url, 300_000, &digest, &dest, &progress, WINDOW, any)
+        });
+        assert_eq!(result, Err(Failure::Cancelled));
+        assert!(started.elapsed() < Duration::from_secs(5), "{:?}", started.elapsed());
+        assert_eq!(parts(&dir), 0);
     }
 
     /// The running .exe is renamed "….old" and the new one takes its
