@@ -2,6 +2,9 @@
 //! documents, every layer kept), drag and drop, the clipboard, and what
 //! counts as unsaved. Export As is in `export_as`.
 
+use std::sync::atomic::{AtomicBool, AtomicU32};
+use std::time::Duration;
+
 use super::file_dialog::Filter as _;
 use super::*;
 use crate::document::is_native;
@@ -19,6 +22,12 @@ pub(super) struct PsdAsk {
     notes: String,
     /// The close that asked for the save, to go on once saved.
     pub(super) then: Option<Confirm>,
+}
+
+/// A document being read off the UI thread.
+pub(super) struct Opening {
+    path: PathBuf,
+    job: vector_import::Job<(Result<crate::document::Opened, crate::document::FileError>, Duration)>,
 }
 
 /// A file whose opening needs more memory than is free: asked first.
@@ -66,10 +75,59 @@ impl AtelierApp {
             self.open_svg(path, memory);
             return;
         }
+        // Read off the UI thread: a large or crafted file leaves the
+        // window responsive, and can be cancelled (Batch waits).
+        let wait = match self.automate.running() {
+            true => vector_import::Wait::Done,
+            false => vector_import::Wait::Moment,
+        };
+        let file = path.to_path_buf();
+        let work = move |_: &AtomicBool, _: &AtomicU32| {
+            let started = std::time::Instant::now();
+            (Document::open_within(&file, memory), started.elapsed())
+        };
+        match vector_import::start(&self.ctx, file_name(path), wait, false, work) {
+            vector_import::Started::Done(read) => self.document_read(path, read),
+            vector_import::Started::Running(job) => {
+                self.opening = Some(Opening {
+                    path: path.to_path_buf(),
+                    job,
+                });
+            }
+        }
+    }
+
+    /// The document being read: shown, cancellable; opened once read.
+    pub(super) fn opening_window(&mut self, ctx: &egui::Context) {
+        let Some(o) = &self.opening else { return };
+        match o.job.poll() {
+            Some(read) => {
+                if let Some(o) = self.opening.take() {
+                    self.document_read(&o.path, read);
+                }
+            }
+            None => {
+                if o.job.show(ctx, "opening_busy")
+                    && let Some(o) = self.opening.take()
+                {
+                    o.job.cancel();
+                    let name = o.job.name;
+                    self.status.set(t!("files6-status-open-cancelled", name = name.as_str()));
+                }
+            }
+        }
+    }
+
+    /// The document at `path` read (`None`: the reading failed to run):
+    /// a new tab, or why not.
+    fn document_read(
+        &mut self,
+        path: &Path,
+        read: Option<(Result<crate::document::Opened, crate::document::FileError>, Duration)>,
+    ) {
+        let (opened, took) = read.unwrap_or((Err(crate::document::FileError::Damaged), Duration::ZERO));
         let shown = path.display().to_string();
-        let started = std::time::Instant::now();
-        let opened = Document::open_within(path, memory);
-        crate::diag::record(format!("Open: {}", format_of(path)), started.elapsed());
+        crate::diag::record(format!("Open: {}", format_of(path)), took);
         match opened {
             // An honest file larger than what is free: asked (Batch logs it).
             Err(crate::document::FileError::LowMemory(free)) if !self.automate.running() => {

@@ -1,17 +1,17 @@
 //! File › Open of an SVG file: the Rasterize SVG window (the size and
 //! resolution, proportions kept, anti-aliasing), the drawing on
-//! transparency. The file is read and drawn off the UI thread, the
-//! rendering can be cancelled, and a drawing larger than the free memory
-//! asks first, like any file.
+//! transparency. The file is read and drawn off the UI thread (see
+//! [`vector_import`]), both can be cancelled, and a drawing larger than
+//! the free memory asks first, like any file.
 
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc;
 
 use image::RgbaImage;
 
 use super::dialogs::{DialogSpec, block, floating_dialog, gap_between_blocks};
+use super::vector_import::{Reading, Rendering};
 use super::*;
-use crate::document::{FileError, MAX_RESOLUTION, MemoryUse, SvgImport};
+use crate::document::{MAX_RESOLUTION, MemoryUse, SvgImport};
 use crate::pdf::POINTS;
 use crate::svg::Source;
 
@@ -22,9 +22,9 @@ const PREVIEW: f32 = 200.0;
 /// drawing being rendered.
 #[derive(Default)]
 pub(super) struct SvgImports {
-    loading: Option<Loading>,
-    window: Option<Box<ImportWindow>>,
-    rendering: Option<Rendering>,
+    pub(super) loading: Option<Reading<Source>>,
+    pub(super) window: Option<Box<ImportWindow>>,
+    rendering: Option<Rendering<(Arc<Source>, SvgImport)>>,
     /// A drawing past the free memory, asked about (Open Anyway).
     pub(super) anyway: Option<(PathBuf, Arc<Source>, SvgImport)>,
 }
@@ -40,23 +40,6 @@ impl SvgImports {
     pub(super) fn working(&self) -> bool {
         self.rendering.is_some()
     }
-}
-
-struct Loading {
-    path: PathBuf,
-    memory: MemoryUse,
-    started: f64,
-    rx: mpsc::Receiver<Result<Source, FileError>>,
-}
-
-struct Rendering {
-    path: PathBuf,
-    source: Arc<Source>,
-    import: SvgImport,
-    started: f64,
-    progress: Arc<AtomicU32>,
-    cancel: Arc<AtomicBool>,
-    rx: mpsc::Receiver<Result<Option<Document>, FileError>>,
 }
 
 pub(super) struct ImportWindow {
@@ -134,7 +117,7 @@ impl ImportWindow {
         let source = Arc::clone(&self.source);
         let side = f64::from(PREVIEW * ctx.pixels_per_point());
         let ctx = ctx.clone();
-        std::thread::spawn(move || {
+        crate::vector_import::spawn(move || {
             let _job = crate::diag::job("Rasterize SVG: preview");
             let (w, h) = source.size();
             let k = side / w.max(h);
@@ -217,45 +200,42 @@ impl AtelierApp {
     /// Opens an SVG file: read on another thread within `memory`, then
     /// the Rasterize SVG window.
     pub(super) fn open_svg(&mut self, path: &Path, memory: MemoryUse) {
-        let (tx, rx) = mpsc::channel();
-        let ctx = self.ctx.clone();
-        let file = path.to_path_buf();
-        // What is free now, told here (the reading thread takes it).
-        let mut budget = memory.budget();
-        std::thread::spawn(move || {
-            let _job = crate::diag::job("Rasterize SVG: read");
-            let read = Source::read(&file, &mut budget);
-            let _ = tx.send(read);
-            ctx.request_repaint();
-        });
-        self.svg_import.loading = Some(Loading {
-            path: path.to_path_buf(),
-            memory,
-            started: self.ctx.input(|i| i.time),
-            rx,
-        });
+        let reading = vector_import::read(&self.ctx, path, memory, Source::read);
+        self.svg_import.loading = Some(reading);
     }
 
     /// The file being read, the window, the drawing being rendered.
     pub(super) fn svg_import_window(&mut self, ctx: &egui::Context) {
-        self.poll_svg_loading();
-        self.poll_svg_rendering();
-        if let Some(l) = &self.svg_import.loading {
-            filters_ui::busy_indicator(ctx, &files::file_name(&l.path), l.started);
-            return;
-        }
-        if let Some(r) = &self.svg_import.rendering {
-            let fraction = r.progress.load(Ordering::Relaxed) as f32 / 1000.0;
-            let name = files::file_name(&r.path);
-            if filters_ui::cancellable_indicator(
-                ctx,
-                "svg_import_busy",
-                &name,
-                r.started,
-                Some(fraction),
-            ) {
-                self.cancel_svg_rendering();
+        if let Some((path, memory, read)) =
+            self.poll_reading(ctx, "svg_import_busy", |a| &mut a.svg_import.loading)
+        {
+            match read {
+                Ok(source) => {
+                    let window = ImportWindow::new(path, Arc::new(source), memory);
+                    self.svg_import.window = Some(Box::new(window));
+                }
+                Err(e) => self.vector_opened(path, Err(e), |app, path, free| {
+                    app.open_anyway = Some(files::OpenAnyway {
+                        path,
+                        free,
+                        pdf: None,
+                    });
+                }),
             }
+        }
+        if let Some((path, asked, doc)) =
+            self.poll_rendering(ctx, "svg_import_busy", |a| &mut a.svg_import.rendering)
+        {
+            self.vector_opened(path, doc, |app, path, free| {
+                app.svg_import.anyway = Some((path.clone(), asked.0, asked.1));
+                app.open_anyway = Some(files::OpenAnyway {
+                    path,
+                    free,
+                    pdf: None,
+                });
+            });
+        }
+        if self.svg_import.loading.is_some() || self.svg_import.rendering.is_some() {
             return;
         }
         let Some(mut window) = self.svg_import.window.take() else {
@@ -289,115 +269,13 @@ impl AtelierApp {
         import: SvgImport,
         memory: MemoryUse,
     ) {
-        let progress = Arc::new(AtomicU32::new(0));
-        let cancel = Arc::new(AtomicBool::new(false));
-        let (tx, rx) = mpsc::channel();
-        let ctx = self.ctx.clone();
-        let (done, flag) = (Arc::clone(&progress), Arc::clone(&cancel));
         let (s, p, i) = (Arc::clone(&source), path.clone(), import.clone());
-        let mut budget = memory.budget();
-        std::thread::spawn(move || {
-            let _job = crate::diag::job("Rasterize SVG: render");
-            let doc = Document::from_svg(&s, &p, &i, &mut budget, Some(&flag), Some(&done));
-            let _ = tx.send(doc);
-            ctx.request_repaint();
-        });
-        self.svg_import.rendering = Some(Rendering {
-            path,
-            source,
-            import,
-            started: self.ctx.input(|i| i.time),
-            progress,
-            cancel,
-            rx,
-        });
-    }
-
-    /// The file is read: the window opens (a file that could not be read
-    /// says why).
-    fn poll_svg_loading(&mut self) {
-        let Some(loading) = &self.svg_import.loading else {
-            return;
-        };
-        let result = match loading.rx.try_recv() {
-            Ok(result) => result,
-            Err(mpsc::TryRecvError::Empty) => return,
-            Err(mpsc::TryRecvError::Disconnected) => Err(FileError::Damaged),
-        };
-        let Some(Loading { path, memory, .. }) = self.svg_import.loading.take() else {
-            return;
-        };
-        match result {
-            Ok(source) => {
-                let window = ImportWindow::new(path, Arc::new(source), memory);
-                self.svg_import.window = Some(Box::new(window));
+        let rendering = vector_import::render(&self.ctx, path, (source, import), memory, {
+            move |budget, cancel, progress| {
+                Document::from_svg(&s, &p, &i, budget, Some(cancel), Some(progress))
             }
-            Err(e) => self.svg_failed(path, None, e),
-        }
-    }
-
-    /// The drawing is rendered: a new document.
-    fn poll_svg_rendering(&mut self) {
-        let Some(rendering) = &self.svg_import.rendering else {
-            return;
-        };
-        let result = match rendering.rx.try_recv() {
-            Ok(result) => result,
-            Err(mpsc::TryRecvError::Empty) => return,
-            Err(mpsc::TryRecvError::Disconnected) => Err(FileError::Damaged),
-        };
-        let Some(r) = self.svg_import.rendering.take() else {
-            return;
-        };
-        match result {
-            Ok(Some(doc)) => {
-                let shown = r.path.display().to_string();
-                self.status.set(t!("status-opened", path = shown));
-                if !self.automate.running() {
-                    self.recent.add(&r.path);
-                }
-                self.add_tab(doc);
-            }
-            // Cancelled: said then.
-            Ok(None) => {}
-            Err(e) => self.svg_failed(r.path, Some((r.source, r.import)), e),
-        }
-    }
-
-    /// A file that could not be read or rendered: why; past the free
-    /// memory, asked whether to go on anyway.
-    fn svg_failed(
-        &mut self,
-        path: PathBuf,
-        asked: Option<(Arc<Source>, SvgImport)>,
-        e: FileError,
-    ) {
-        if let FileError::LowMemory(free) = e {
-            self.svg_import.anyway = asked.map(|(s, i)| (path.clone(), s, i));
-            self.open_anyway = Some(files::OpenAnyway {
-                path,
-                free,
-                pdf: None,
-            });
-            return;
-        }
-        let name = files::file_name(&path);
-        self.report_error(tm!(
-            "status-open-failed",
-            path = name,
-            error = crate::i18n::Message::of(|| e.to_string())
-        ));
-    }
-
-    /// Cancel of the rendering: nothing opens.
-    fn cancel_svg_rendering(&mut self) {
-        let Some(r) = self.svg_import.rendering.take() else {
-            return;
-        };
-        r.cancel.store(true, Ordering::Relaxed);
-        let name = files::file_name(&r.path);
-        self.status
-            .set(t!("retouch-status-cancelled", name = name.as_str()));
+        });
+        self.svg_import.rendering = Some(rendering);
     }
 }
 

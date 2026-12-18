@@ -1,9 +1,11 @@
 //! The system's file dialogs, always made here: owned by Atelier's window
 //! (in front of it, on its monitor, without a taskbar entry of their own),
 //! and with filters that take an extension in any case on Linux too
-//! (cameras write `IMG_0001.JPG`).
+//! (cameras write `IMG_0001.JPG`). In tests, never shown: a chooser
+//! gives what the test said it would ([`answer`]).
 
 use std::cell::Cell;
+use std::path::{Path, PathBuf};
 
 use raw_window_handle::{
     DisplayHandle, HandleError, HasDisplayHandle, HasWindowHandle, RawDisplayHandle,
@@ -48,11 +50,49 @@ impl HasDisplayHandle for Parent {
 }
 
 /// A new file dialog over Atelier's window.
-pub(super) fn new() -> rfd::FileDialog {
+pub(super) fn new() -> FileDialog {
     let dialog = rfd::FileDialog::new();
-    match PARENT.get() {
+    FileDialog(match PARENT.get() {
         Some((window, display)) => dialog.set_parent(&Parent(window, display)),
         None => dialog,
+    })
+}
+
+/// A system file dialog (only the calls Atelier makes).
+pub(super) struct FileDialog(rfd::FileDialog);
+
+impl FileDialog {
+    pub(super) fn set_title(self, title: impl Into<String>) -> Self {
+        Self(self.0.set_title(title))
+    }
+
+    pub(super) fn set_directory(self, dir: impl AsRef<Path>) -> Self {
+        Self(self.0.set_directory(dir))
+    }
+
+    pub(super) fn set_file_name(self, name: impl Into<String>) -> Self {
+        Self(self.0.set_file_name(name))
+    }
+
+    pub(super) fn pick_file(self) -> Option<PathBuf> {
+        #[cfg(test)]
+        return answer_of("file");
+        #[cfg(not(test))]
+        self.0.pick_file()
+    }
+
+    pub(super) fn pick_folder(self) -> Option<PathBuf> {
+        #[cfg(test)]
+        return answer_of("folder");
+        #[cfg(not(test))]
+        self.0.pick_folder()
+    }
+
+    pub(super) fn save_file(self) -> Option<PathBuf> {
+        #[cfg(test)]
+        return answer_of("save");
+        #[cfg(not(test))]
+        self.0.save_file()
     }
 }
 
@@ -61,10 +101,38 @@ pub(super) trait Filter: Sized {
     fn filter(self, name: impl Into<String>, extensions: &[&str]) -> Self;
 }
 
-impl Filter for rfd::FileDialog {
+impl Filter for FileDialog {
     fn filter(self, name: impl Into<String>, extensions: &[&str]) -> Self {
-        self.add_filter(name, &patterns(extensions))
+        Self(self.0.add_filter(name, &patterns(extensions)))
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Tests: what the next chooser gives, and the kinds asked ("file",
+    /// "folder", "save").
+    static ANSWER: std::cell::RefCell<(Option<PathBuf>, Vec<&'static str>)> =
+        Default::default();
+}
+
+/// Tests: the next chooser shown on this thread gives `path` (once).
+#[cfg(test)]
+pub(super) fn answer(path: Option<PathBuf>) {
+    ANSWER.with_borrow_mut(|a| a.0 = path);
+}
+
+/// Tests: the kinds of chooser asked for on this thread, taken.
+#[cfg(test)]
+pub(super) fn asked() -> Vec<&'static str> {
+    ANSWER.with_borrow_mut(|a| std::mem::take(&mut a.1))
+}
+
+#[cfg(test)]
+fn answer_of(kind: &'static str) -> Option<PathBuf> {
+    ANSWER.with_borrow_mut(|a| {
+        a.1.push(kind);
+        a.0.take()
+    })
 }
 
 /// What the dialog is given for `extensions`. GTK (also behind the Flatpak's

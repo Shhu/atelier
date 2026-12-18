@@ -72,6 +72,8 @@ pub(super) struct SmartUi {
     ready: Option<(u64, SmartRender)>,
     /// A file being placed.
     placing: Option<Placing>,
+    /// A file being read to be placed (past a moment).
+    reading: Option<PlacedRead>,
     /// Smart filter row being dragged: its layer and index.
     pub(super) drag: Option<(u64, usize)>,
     /// The window had the focus at the last frame.
@@ -103,7 +105,10 @@ pub(super) struct SmartUi {
 impl SmartUi {
     /// A rendering or the Blending Options keep the keyboard and the image.
     pub(super) fn busy(&self) -> bool {
-        self.rendering.is_some() || self.blending.is_some() || self.checking.is_some()
+        self.rendering.is_some()
+            || self.blending.is_some()
+            || self.checking.is_some()
+            || self.reading.is_some()
     }
 
     /// A dialog's preview kept for its OK.
@@ -187,6 +192,23 @@ struct Blending {
     opened: SmartFilter,
     filter: SmartFilter,
     preview: bool,
+}
+
+/// What a file read is placed for.
+#[derive(Clone, Copy)]
+enum Placed {
+    /// Place Embedded or Linked.
+    Place { linked: bool },
+    /// Replace Contents of the active smart object.
+    Replace,
+}
+
+/// A file being read off the UI thread to be placed.
+pub(super) struct PlacedRead {
+    path: PathBuf,
+    then: Placed,
+    doc: u64,
+    job: vector_import::Job<Result<(crate::document::Contents, bool), crate::document::FileError>>,
 }
 
 /// A file just placed, its Free Transform being prepared.
@@ -361,17 +383,8 @@ impl AtelierApp {
                 let Some(path) = self.pick_image(&t!("smart-menu-replace-contents")) else {
                     return;
                 };
-                let shown = path.display().to_string();
-                if let Some(doc) = &mut self.doc {
-                    match doc.replace_contents(&path) {
-                        Ok(()) => self.status.set(t!("smart-status-replaced", path = shown)),
-                        Err(e) => self.report_error(tm!(
-                            "status-import-failed",
-                            path = shown,
-                            error = crate::i18n::Message::of(|| e.to_string())
-                        )),
-                    }
-                    self.reset_pending();
+                if let Some(doc) = self.doc.as_ref().filter(|d| d.active_layer().smart.is_some()) {
+                    self.read_placed(&path, Placed::Replace, doc.resolution(), doc.uid());
                 }
             }
             PlaceLinked => {
@@ -569,43 +582,112 @@ impl AtelierApp {
         if self.refuse_new_layer_stuck() {
             return;
         }
-        let Some(doc) = &mut self.doc else {
+        let Some(doc) = &self.doc else {
             self.open_path(path);
             return;
         };
-        let shown = path.display().to_string();
-        match doc.place_file(path, linked) {
-            Ok(animated) => {
-                self.status.set(if animated {
-                    t!("file-status-imported-first-frame", path = shown)
-                } else {
-                    t!("smart-status-placed", path = shown)
+        self.read_placed(path, Placed::Place { linked }, doc.resolution(), doc.uid());
+    }
+
+    /// Reads the file at `path` at `ppi` for document `doc`, off the UI
+    /// thread (Batch waits for it): placed or put in as asked once read.
+    fn read_placed(&mut self, path: &Path, then: Placed, ppi: f64, doc: u64) {
+        let wait = match self.automate.running() {
+            true => vector_import::Wait::Done,
+            false => vector_import::Wait::Moment,
+        };
+        let file = path.to_path_buf();
+        let work = move |_: &std::sync::atomic::AtomicBool, _: &std::sync::atomic::AtomicU32| {
+            Document::read_placed(&file, ppi)
+        };
+        match vector_import::start(&self.ctx, files::file_name(path), wait, false, work) {
+            vector_import::Started::Done(read) => {
+                let read = read.unwrap_or(Err(crate::document::FileError::Damaged));
+                self.placed_read(path, then, doc, read);
+            }
+            vector_import::Started::Running(job) => {
+                self.smart.reading = Some(PlacedRead {
+                    path: path.to_path_buf(),
+                    then,
+                    doc,
+                    job,
                 });
-                self.reset_pending();
-                self.run(Action::Transform(transform::Command::Free));
-                if let Some(doc) = self.doc.as_ref().filter(|_| self.transform_pending()) {
-                    let name = if linked {
-                        t!("smart-hist-place-linked")
-                    } else {
-                        t!("smart-hist-place-embedded")
-                    };
-                    self.smart.placing = Some(Placing {
-                        path: path.to_path_buf(),
-                        linked,
-                        doc: doc.uid(),
-                        step: doc.history_step(),
-                        name,
-                        committing: false,
-                    });
+            }
+        }
+    }
+
+    /// The file being read to be placed: shown, cancellable; then placed.
+    fn placed_read_window(&mut self, ctx: &egui::Context) {
+        let Some(r) = &self.smart.reading else { return };
+        match r.job.poll() {
+            Some(read) => {
+                if let Some(r) = self.smart.reading.take() {
+                    let read = read.unwrap_or(Err(crate::document::FileError::Damaged));
+                    self.placed_read(&r.path, r.then, r.doc, read);
                 }
             }
-            Err(e) => {
-                self.report_error(tm!(
-                    "status-import-failed",
-                    path = shown,
-                    error = crate::i18n::Message::of(|| e.to_string())
-                ));
+            None => {
+                if r.job.show(ctx, "place_busy")
+                    && let Some(r) = self.smart.reading.take()
+                {
+                    r.job.cancel();
+                    let name = r.job.name;
+                    self.status.set(t!("retouch-status-cancelled", name = name.as_str()));
+                }
             }
+        }
+    }
+
+    /// The file at `path` read for document `doc` (still the one shown):
+    /// placed, then Free Transform to place it, like Photoshop; or the
+    /// active smart object's contents replaced.
+    fn placed_read(
+        &mut self,
+        path: &Path,
+        then: Placed,
+        doc: u64,
+        read: Result<(crate::document::Contents, bool), crate::document::FileError>,
+    ) {
+        let shown = path.display().to_string();
+        let Some(d) = self.doc.as_mut().filter(|d| d.uid() == doc) else {
+            return;
+        };
+        let (contents, animated) = match read {
+            Ok(read) => read,
+            Err(e) => {
+                let error = crate::i18n::Message::of(|| e.to_string());
+                self.report_error(tm!("status-import-failed", path = shown, error = error));
+                return;
+            }
+        };
+        let Placed::Place { linked } = then else {
+            d.replace_with(path, contents);
+            self.status.set(t!("smart-status-replaced", path = shown));
+            self.reset_pending();
+            return;
+        };
+        d.place_contents(path, linked, contents);
+        self.status.set(if animated {
+            t!("file-status-imported-first-frame", path = shown)
+        } else {
+            t!("smart-status-placed", path = shown)
+        });
+        self.reset_pending();
+        self.run(Action::Transform(transform::Command::Free));
+        if let Some(doc) = self.doc.as_ref().filter(|_| self.transform_pending()) {
+            let name = if linked {
+                t!("smart-hist-place-linked")
+            } else {
+                t!("smart-hist-place-embedded")
+            };
+            self.smart.placing = Some(Placing {
+                path: path.to_path_buf(),
+                linked,
+                doc: doc.uid(),
+                step: doc.history_step(),
+                name,
+                committing: false,
+            });
         }
     }
 
@@ -1308,6 +1390,7 @@ impl AtelierApp {
             }
             return;
         }
+        self.placed_read_window(ctx);
         self.link_check_window(ctx);
         self.link_save_window(ctx);
         self.filter_blending_window(ctx);
