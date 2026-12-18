@@ -468,3 +468,38 @@ fn a_blend_too_large_is_refused_with_its_reason() {
     let why = t!("vop-status-too-many", what = what.as_str(), count = 3000, max = 2000);
     assert_eq!(h.state().status, why);
 }
+
+#[test]
+fn ok_with_other_settings_waits_for_the_preview_under_way() {
+    // geom N6: OK while a preview of other settings ran started a second
+    // computation alongside it (twice the memory).
+    let mut h = app();
+    let red = doc(&h).layers[1].id;
+    h.state_mut().layer_set = vec![red];
+    // Many parts: a preview that takes a while.
+    let subpaths = (0..20_000)
+        .map(|k| {
+            let (x, y) = ((k % 80) as f32 * 3.0, (k / 80) as f32 * 2.0);
+            crate::vector::SubPath::polygon([pt(x, y), pt(x + 1.0, y), pt(x + 1.0, y + 1.0), pt(x, y + 1.0)])
+        })
+        .collect();
+    let d = h.state_mut().doc.as_mut().unwrap();
+    let mut s = (**d.layers[1].shape.as_ref().unwrap()).clone();
+    (s.path, s.live) = (crate::vector::Path { subpaths }, None);
+    d.set_shape(1, s);
+    d.active = 1;
+    h.state_mut().run(Action::VectorOps(Command::OffsetPath));
+    h.run_steps(1);
+    let first = h.state().vop_job().expect("a preview under way");
+    let Some(Dialog::Offset(mut o)) = h.state().vop.dialog else {
+        panic!("the dialog")
+    };
+    o.offset = 3.0;
+    h.state_mut().vop.dialog = Some(Dialog::Offset(o));
+    h.key_press(Key::Enter);
+    h.run_steps(1);
+    let second = h.state().vop_job().expect("applying");
+    settle(&mut h);
+    assert!(!second().1, "computed alongside the preview");
+    assert!(first().0 && second().0);
+}
