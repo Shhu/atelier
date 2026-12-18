@@ -930,6 +930,19 @@ fn number_field_in<N: Numeric>(
     // text field, once clicked).
     child.spacing_mut().button_padding.x = 3.0;
     child.spacing_mut().interact_size.x = value_w.max(36.0).min(value_rect.width());
+    // Typed in, its unit stays in sight after the value ("50 px", not
+    // "50"), a few pixels from the caret.
+    let unit = suffix.trim();
+    if !empty && !unit.is_empty() && child.memory(|m| m.has_focus(child.next_auto_id())) {
+        let unit_rect = painter.text(
+            pos2(value_rect.right() - 3.0, value_rect.center().y),
+            Align2::RIGHT_CENTER,
+            unit,
+            TextStyle::Monospace.resolve(ui.style()),
+            color::LABEL,
+        );
+        child.add_space(unit_rect.width() + 4.0);
+    }
     let mut drag = bounded_drag(value, range)
         .suffix(if empty { "" } else { suffix })
         .speed(0.5)

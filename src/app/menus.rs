@@ -903,7 +903,9 @@ pub(super) fn explained_menu_entries(
                         MenuEntry::Unavailable(_, why) => Some(why.clone()),
                         _ => None,
                     });
-                    let response = ui.add_enabled(false, egui::Button::new(text).right_text("⏵"));
+                    // The arrow no brighter than its greyed label.
+                    let arrow = egui::RichText::new("⏵").color(ui_kit::color::DISABLED);
+                    let response = ui.add_enabled(false, egui::Button::new(text).right_text(arrow));
                     let name = format!("{label} ⏵");
                     response.widget_info(|| {
                         egui::WidgetInfo::labeled(egui::WidgetType::Button, false, &name)

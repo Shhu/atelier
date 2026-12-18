@@ -480,3 +480,20 @@ fn small_controls_have_big_enough_targets() {
     let switches: Vec<_> = small(&h, 22.0).into_iter().filter(|s| s.contains("CheckBox") && s.contains("26.0")).collect();
     assert!(switches.is_empty(), "switches: {switches:?}");
 }
+
+/// A number field being typed in keeps its unit in sight ("25 px" became
+/// "25|", the caret against the last digit).
+#[test]
+fn a_number_field_typed_in_keeps_its_unit() {
+    let mut h = app(1280.0, 720.0);
+    h.state_mut().run(Action::ImageSize);
+    h.run_steps(4);
+    assert_eq!(focused_name(&h).as_deref(), Some("SpinButton W"));
+    let units = h
+        .output()
+        .shapes
+        .iter()
+        .filter(|c| matches!(&c.shape, egui::Shape::Text(t) if t.galley.text() == "px"))
+        .count();
+    assert_eq!(units, 1, "the unit of the field typed in");
+}
