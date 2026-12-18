@@ -42,6 +42,11 @@ impl AtelierApp {
                 doc.add_group();
                 true
             }
+            Action::GroupLayers if doc.group_too_deep(&indices) => {
+                let max = crate::document::MAX_GROUP_DEPTH;
+                self.status.set(t!("fix18-native-status-groups-too-deep", max = max));
+                return;
+            }
             Action::GroupLayers => doc.group_layers(&indices),
             Action::Ungroup => doc.ungroup(),
             Action::ToggleClipping => doc.toggle_clipping(),

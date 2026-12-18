@@ -1469,6 +1469,62 @@ mod interop_tests {
         assert_eq!(back.layers[1].mask.as_ref().unwrap().image(), &mask);
     }
 
+    /// A mask unlinked from its layer stays unlinked (flag bit 0, which
+    /// Photoshop sets on unlinked masks), a linked one linked: moved
+    /// after the round trip, each follows its layer or not as before.
+    #[test]
+    fn mask_links_survive_a_psd() {
+        let mut doc = Document::new(RgbaImage::from_pixel(40, 30, Rgba([255; 4])), None);
+        for (name, linked) in [("linked", true), ("unlinked", false)] {
+            doc.add_layer(name.into(), RgbaImage::from_pixel(10, 10, Rgba([200, 0, 0, 255])), (5, 6));
+            let mut m = Mask::new(GrayImage::from_pixel(8, 7, Luma([128])), (3, 4), 0, (5, 6));
+            m.set_linked(linked, (5, 6));
+            doc.active_layer_mut().mask = Some(m);
+        }
+        let (data, _) = write::document(&doc, None, false).unwrap();
+        let mut back = read::document(&data).unwrap().doc;
+        for (i, linked) in [(1, true), (2, false)] {
+            let (a, b) = (&doc.layers[i], &back.layers[i]);
+            let (ma, mb) = (a.mask.as_ref().unwrap(), b.mask.as_ref().unwrap());
+            assert_eq!(mb.linked(), linked, "{}", a.name);
+            assert_eq!(mb.origin(b.offset), ma.origin(a.offset));
+            assert_eq!(b.offset, a.offset);
+        }
+        // Moved: the unlinked mask stays where it was.
+        let unlinked = &mut back.layers[2];
+        unlinked.offset = (15, 16);
+        assert_eq!(unlinked.mask.as_ref().unwrap().origin((15, 16)), (3, 4));
+    }
+
+    /// Groups nested deeper than Atelier keeps: their layers go in the
+    /// deepest group kept, and the opening says so.
+    #[test]
+    fn groups_nested_too_deep_are_noted() {
+        let max = crate::document::MAX_GROUP_DEPTH;
+        let mut doc = Document::new(RgbaImage::from_pixel(8, 8, Rgba([255; 4])), None);
+        doc.add_layer("deep".into(), RgbaImage::from_pixel(2, 2, Rgba([0, 0, 255, 255])), (0, 0));
+        for _ in 0..max + 3 {
+            doc.add_group();
+        }
+        // Each layer in the group above it, past the limit, as another
+        // application's file may nest them.
+        let n = doc.layers.len();
+        for (i, l) in doc.layers.iter_mut().enumerate().skip(1) {
+            l.depth = (n - 1 - i) as u32;
+        }
+        assert_eq!(doc.layers[1].name, "deep");
+        let (data, _) = write::document(&doc, None, false).unwrap();
+        let opened = read::document(&data).unwrap();
+        let note = t!("fix18-native-psd-note-deep-groups", max = max);
+        assert!(opened.notes.contains(&note), "{:?}", opened.notes);
+        assert_eq!(opened.doc.layers.iter().map(|l| l.depth).max(), Some(max));
+        // Within the limit: no note.
+        let mut doc = Document::new(RgbaImage::from_pixel(8, 8, Rgba([255; 4])), None);
+        doc.add_group();
+        let (data, _) = write::document(&doc, None, false).unwrap();
+        assert!(read::document(&data).unwrap().notes.is_empty());
+    }
+
     /// Saving to a .psb writes a PSB, which Save keeps.
     #[test]
     fn a_psb_file_is_saved_as_a_psb() {

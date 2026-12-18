@@ -421,13 +421,16 @@ struct MaskData {
     vector_feather: Option<f64>,
 }
 
-/// The pixel mask the user made: its channel, box, default value, and
-/// whether it is off.
+/// The pixel mask the user made: its channel, box, default value,
+/// whether it is off, and whether it is unlinked from the layer (flag bit
+/// 0, "position relative to layer", which Photoshop sets on unlinked
+/// masks).
 struct UserMask {
     channel: i16,
     rect: [i32; 4],
     default: u8,
     disabled: bool,
+    unlinked: bool,
 }
 
 impl MaskData {
@@ -442,6 +445,7 @@ impl MaskData {
                 rect,
                 default,
                 disabled: disabled || flags & 2 != 0,
+                unlinked: flags & 1 != 0,
             }),
             None if vector && self.flags & 8 != 0 => None,
             None => Some(UserMask {
@@ -449,6 +453,7 @@ impl MaskData {
                 rect: self.rect,
                 default: self.default,
                 disabled,
+                unlinked: self.flags & 1 != 0,
             }),
         }
     }
@@ -1387,6 +1392,9 @@ pub(super) fn document_within(data: &[u8], mut budget: Budget) -> Result<Importe
             .map(|(((image, origin), u), md)| {
                 let mut m = Mask::new(image, origin, u.default, layer.offset);
                 m.enabled = !u.disabled;
+                if u.unlinked {
+                    m.set_linked(false, layer.offset);
+                }
                 m.density = md.density.map_or(1.0, |d| d as f32 / 255.0);
                 m.feather = md.feather.map_or(0.0, |f| f.clamp(0.0, 1000.0) as f32);
                 m
@@ -1425,6 +1433,11 @@ pub(super) fn document_within(data: &[u8], mut budget: Budget) -> Result<Importe
         doc.layers.push(layer);
     }
     link_groups(&mut doc);
+    // Deeper layers go in the deepest group Atelier keeps.
+    let max = crate::document::MAX_GROUP_DEPTH;
+    if doc.layers.iter().any(|l| l.depth > max) {
+        notes.lines.push(t!("fix18-native-psd-note-deep-groups", max = max));
+    }
     doc.fix_depths();
     // Files give a group no frame: it starts at what it holds.
     doc.frame_groups();

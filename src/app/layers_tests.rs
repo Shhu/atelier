@@ -258,3 +258,27 @@ fn layer_style_menu_item_turns_its_style_on() {
     assert!(!doc(&h).active_layer().effects.shadow.enabled);
     assert_eq!(doc(&h).layers.len(), 2, "one step");
 }
+
+/// Ctrl+G again and again: a group in a group up to the deepest nesting
+/// kept, then refused with a word in the status bar (before, empty groups
+/// piled up above the layer, flattened afterwards).
+#[test]
+fn group_layers_stops_at_the_deepest_nesting() {
+    let mut h = app();
+    let max = crate::document::MAX_GROUP_DEPTH;
+    for _ in 0..max + 6 {
+        // The blue layer, wherever it is now.
+        let blue = doc(&h).layers.iter().position(|l| l.name == "blue").unwrap();
+        h.state_mut().doc.as_mut().unwrap().active = blue;
+        h.key_press_modifiers(Modifiers::COMMAND, Key::G);
+        h.run_steps(1);
+    }
+    let d = doc(&h);
+    let blue = d.layers.iter().position(|l| l.name == "blue").unwrap();
+    assert_eq!(d.layers[blue].depth, max);
+    assert_eq!(d.layers.iter().filter(|l| l.is_group()).count(), max as usize);
+    assert_eq!(
+        h.state().status,
+        t!("fix18-native-status-groups-too-deep", max = max).as_str()
+    );
+}
