@@ -1471,7 +1471,7 @@ impl AtelierApp {
         // Shown through the filter mask the selection will give.
         if self.first_filter_takes_selection()
             && let Some(selection) = &self.selection
-            && layer.image().dimensions() == target.image.dimensions()
+            && layer.size() == target.image.dimensions()
         {
             let nothing = crate::pixel_ops::Clip::from([0, 0, 0, 0]);
             target.clip = Some(selection.clip(layer, doc.full_rect()).unwrap_or(nothing));

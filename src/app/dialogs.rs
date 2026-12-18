@@ -14,7 +14,8 @@ impl AtelierApp {
         let key = hash_of((layer.id, layer.rev(), layer.offset, self.split_gap));
         if self.split_preview.as_ref().is_none_or(|(k, _)| *k != key) {
             let (ox, oy) = (layer.offset.0 as f32, layer.offset.1 as f32);
-            let boxes = group_pixels(layer.image(), self.split_gap)
+            let (w, h) = layer.size();
+            let boxes = group_shown(layer.shown(), w as usize, h as usize, self.split_gap)
                 .boxes
                 .into_iter()
                 .map(|[x, y, w, h]| {

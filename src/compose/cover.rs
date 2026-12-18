@@ -71,15 +71,28 @@ impl Cover {
         })
     }
 
-    /// `image`, if it is `color` with an opacity, transparent pixels
-    /// being all zero (what a shape of that color renders to): its cover.
+    /// `image`, if it is `color` with an opacity (transparent pixels
+    /// whatever their color): its cover.
     pub fn from_rgba(image: &RgbaImage, color: [u8; 3]) -> Option<Cover> {
         let [r, g, b] = color;
+        let fits = image
+            .as_raw()
+            .par_chunks(4 << 12)
+            .all(|c| c.chunks_exact(4).all(|p| p[3] == 0 || p[..3] == [r, g, b]));
+        let (w, h) = image.dimensions();
+        fits.then(|| Self::from_fn(w, h, color, |x, y| image.get_pixel(x, y).0[3]))
+    }
+
+    /// `image`'s cover, if it gives back exactly the same pixels: those
+    /// that show of one color (that of the first one), the others all zero.
+    pub fn of_one_color(image: &RgbaImage) -> Option<Cover> {
+        let first = image.pixels().find(|p| p.0[3] > 0).map(|p| [p.0[0], p.0[1], p.0[2]]);
+        let [r, g, b] = first.unwrap_or([0; 3]);
         let fits = image.as_raw().par_chunks(4 << 12).all(|c| {
             c.chunks_exact(4).all(|p| p == [0; 4] || (p[..3] == [r, g, b] && p[3] > 0))
         });
         let (w, h) = image.dimensions();
-        fits.then(|| Self::from_fn(w, h, color, |x, y| image.get_pixel(x, y).0[3]))
+        fits.then(|| Self::from_fn(w, h, [r, g, b], |x, y| image.get_pixel(x, y).0[3]))
     }
 
     /// Tiles filled by `fill(col, row, pixels)` (row stride [`SIDE`],
@@ -184,29 +197,37 @@ impl Cover {
     /// The pixels as an image: the color, with the coverage as opacity
     /// (transparent pixels all zero).
     pub fn to_rgba(&self) -> RgbaImage {
+        #[cfg(test)]
+        made::note(self);
         let mut out = RgbaImage::new(self.width, self.height);
         let w = self.width as usize;
         if w == 0 || self.height == 0 {
             return out;
         }
+        out.par_chunks_exact_mut(w * 4)
+            .enumerate()
+            .for_each(|(y, line)| self.rgba_row(y as u32, 0, line));
+        out
+    }
+
+    /// Pixels `x0..` of row `y` (within the image) as RGBA, as many as
+    /// `out` takes (4 bytes each; transparent pixels all zero).
+    pub fn rgba_row(&self, y: u32, x0: u32, out: &mut [u8]) {
         let [r, g, b] = self.color;
-        out.par_chunks_exact_mut(w * 4).enumerate().for_each(|(y, line)| {
-            self.row(y as u32, 0, self.width, |x, n, span| {
-                let px = &mut line[x as usize * 4..(x + n) as usize * 4];
-                match span {
-                    Span::Empty => {}
-                    Span::Full => px.chunks_exact_mut(4).for_each(|p| p.copy_from_slice(&[r, g, b, 255])),
-                    Span::Pixels(v) => {
-                        for (p, &a) in px.chunks_exact_mut(4).zip(v) {
-                            if a > 0 {
-                                p.copy_from_slice(&[r, g, b, a]);
-                            }
-                        }
+        let x1 = x0 + (out.len() / 4) as u32;
+        self.row(y, x0, x1, |x, n, span| {
+            let px = &mut out[(x - x0) as usize * 4..(x - x0 + n) as usize * 4];
+            match span {
+                Span::Empty => px.fill(0),
+                Span::Full => px.chunks_exact_mut(4).for_each(|p| p.copy_from_slice(&[r, g, b, 255])),
+                Span::Pixels(v) => {
+                    for (p, &a) in px.chunks_exact_mut(4).zip(v) {
+                        let c = if a > 0 { [r, g, b, a] } else { [0; 4] };
+                        p.copy_from_slice(&c);
                     }
                 }
-            });
+            }
         });
-        out
     }
 
     /// Box of the covered pixels: `[x, y, w, h]` (see
@@ -243,10 +264,27 @@ impl Cover {
     pub fn reduce(&self, b: u32) -> Cover {
         let (w, h) = (self.width.div_ceil(b), self.height.div_ceil(b));
         let (iw, ih) = (self.width, self.height);
+        // Blocks that divide a tile lie within one: summed from its bytes.
+        let within = b <= SIDE && SIDE.is_multiple_of(b);
         let reduced = |x: u32, y: u32| {
             let (xs, ys) = (x * b..((x + 1) * b).min(iw), y * b..((y + 1) * b).min(ih));
             let n = (xs.len() * ys.len()).max(1) as u32;
             let mut sum = 0u32;
+            if within {
+                let t = self.tiles[((ys.start / SIDE) * self.cols + xs.start / SIDE) as usize];
+                match t {
+                    EMPTY => return 0,
+                    FULL => return 255,
+                    k => {
+                        let tile = &self.data[k as usize * AREA..][..AREA];
+                        for sy in ys {
+                            let at = ((sy % SIDE) * SIDE + xs.start % SIDE) as usize;
+                            sum += tile[at..at + xs.len()].iter().map(|&a| a as u32).sum::<u32>();
+                        }
+                    }
+                }
+                return ((sum + n / 2) / n) as u8;
+            }
             for sy in ys {
                 self.row(sy, xs.start, xs.end, |_, n, span| {
                     sum += match span {
@@ -307,6 +345,28 @@ impl Cover {
     }
 }
 
+/// The images made from covers (see [`Cover::to_rgba`]), counted by size
+/// for the tests that check nothing makes one.
+#[cfg(test)]
+pub(crate) mod made {
+    use std::collections::HashMap;
+    use std::sync::Mutex;
+
+    static MADE: Mutex<Option<HashMap<(u32, u32), usize>>> = Mutex::new(None);
+
+    pub(super) fn note(c: &super::Cover) {
+        let mut made = MADE.lock().unwrap_or_else(|e| e.into_inner());
+        *made.get_or_insert_default().entry(c.dimensions()).or_default() += 1;
+    }
+
+    /// How many images were made from covers of `size` so far (tests use
+    /// sizes of their own).
+    pub(crate) fn count(size: (u32, u32)) -> usize {
+        let made = MADE.lock().unwrap_or_else(|e| e.into_inner());
+        made.as_ref().and_then(|m| m.get(&size).copied()).unwrap_or(0)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -352,5 +412,45 @@ mod tests {
         assert!(c.data.len() <= 24 * AREA, "{} tiles kept", c.data.len() / AREA);
         assert!(c.tiles.contains(&FULL));
         assert_eq!(Cover::from_rgba(&c.to_rgba(), [1, 0, 0]), None);
+    }
+
+    /// Time of [`Cover::reduce`] at the display's levels (a shape layer's
+    /// first frame): `cargo test --release reduce_time -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn reduce_time() {
+        let (w, h) = (6000, 4000);
+        let c = Cover::from_fn(w, h, [1, 2, 3], |x, y| {
+            let v = x.wrapping_mul(2654435761) ^ y.wrapping_mul(40503).rotate_left(7);
+            if (x / 40 + y / 30) % 3 == 0 { (v >> 13) as u8 } else { 0 }
+        });
+        for b in [2, 4, 8, 16] {
+            let t = std::time::Instant::now();
+            let r = c.reduce(b);
+            eprintln!("reduce /{b}: {:?} ({} tiles kept)", t.elapsed(), r.data.len() / AREA);
+        }
+    }
+
+    /// Transparent pixels of any color (a shape rendered before they were
+    /// all zero) still make the shape's cover. An image of one color makes
+    /// one only if it gives back the same bytes.
+    #[test]
+    fn transparent_pixels_of_any_color_make_a_cover() {
+        let mut image = RgbaImage::from_pixel(40, 3, image::Rgba([10, 20, 30, 0]));
+        image.put_pixel(5, 1, image::Rgba([10, 20, 30, 200]));
+        let c = Cover::from_rgba(&image, [10, 20, 30]).unwrap();
+        assert_eq!((c.get(5, 1), c.get(6, 1)), (200, 0));
+        assert_eq!(Cover::of_one_color(&image), None);
+        let mut row = vec![7; 8 * 4];
+        c.rgba_row(1, 3, &mut row);
+        assert_eq!(&row[8..12], &[10, 20, 30, 200]);
+        assert!(row[..8].iter().chain(&row[12..]).all(|&v| v == 0));
+        let exact = c.to_rgba();
+        assert_eq!(Cover::of_one_color(&exact), Some(c));
+        let mut two = exact.clone();
+        two.put_pixel(7, 2, image::Rgba([10, 20, 31, 1]));
+        assert_eq!(Cover::of_one_color(&two), None);
+        let empty = RgbaImage::new(9, 9);
+        assert_eq!(Cover::of_one_color(&empty).map(|c| c.to_rgba()), Some(empty));
     }
 }

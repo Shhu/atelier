@@ -161,6 +161,8 @@ mod image_trace_ui;
 mod type_path;
 #[cfg(test)]
 mod stroke_gradient_tests;
+#[cfg(test)]
+mod cover18_tests;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -178,7 +180,7 @@ use crate::document::{
     AlignOp, BlendMode, Document, Fill, Layer, LayerKind, MergeError, NewMask, PixelRect,
     Placement, Selection, intersect,
 };
-use crate::elements::group_pixels;
+use crate::elements::group_shown;
 use crate::filters::FilterKind;
 use crate::handles::{self, Handle, RectDrag, handle_positions, hit_test, round_rect};
 use crate::i18n::{self, Lang, t, tm};

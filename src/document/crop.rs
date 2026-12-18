@@ -270,7 +270,8 @@ impl WholeJob {
                 let (w, h) = m.image().dimensions();
                 area(w, h)
             });
-            area(l.image().width(), l.image().height()) + mask
+            let (w, h) = l.size();
+            area(w, h) + mask
         });
         let channels = d.channels.iter().map(|c| area(c.mask.width(), c.mask.height()));
         // Pattern tiles turn or mirror too.

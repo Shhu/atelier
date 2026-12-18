@@ -934,8 +934,8 @@ impl Document {
             return false;
         };
         let image = match mask.enabled {
-            true => mask.apply_to(layer.image(), layer.offset),
-            false => layer.image().clone(),
+            true => mask.apply_to(&layer.flat_image(), layer.offset),
+            false => layer.flat_image().into_owned(),
         };
         self.checkpoint(t!("xchg-hist-apply-mask"));
         let layer = &mut self.layers[self.active];
