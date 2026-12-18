@@ -357,13 +357,89 @@ fn area_within(path: &Path, eps: f64, stop: &AtomicBool) -> Result<Areas, Stoppe
     Ok(flush(acc, &mut run)?.shapes)
 }
 
-fn line_join(join: Join, miter_limit: f32, radius: f64) -> LineJoin<f64> {
+/// The joins `i_overlay` makes for `join`: miters are beveled there and
+/// their tips added apart (see [`miter_tips`]); its own miters become long
+/// clipped ones past the limit, where the drawn stroke bevels (geom M2).
+fn line_join(join: Join, radius: f64) -> LineJoin<f64> {
     match join {
-        // The miter is cut where it would reach `miter_limit` half widths:
-        // at turns sharper than 2 asin(1 / limit).
-        Join::Miter => LineJoin::Miter(2.0 * (1.0 / miter_limit.max(1.0) as f64).asin()),
         Join::Round => LineJoin::Round(round_step(radius)),
-        Join::Bevel => LineJoin::Bevel,
+        Join::Miter | Join::Bevel => LineJoin::Bevel,
+    }
+}
+
+/// The tips miter joins add to bevel ones along `points` (`closed`: a
+/// ring), `r` px aside: at each corner whose outer side is `side` (1: the
+/// left of the travel, -1: its right; 0: whichever it is), as long as the
+/// miter reaches at most `limit` times `r` (beyond, the corner stays
+/// beveled, as drawn). Each a triangle (counterclockwise): the two
+/// beveled points and the tip.
+fn miter_tips(points: &[P], closed: bool, r: f64, limit: f64, side: f64, out: &mut Areas) {
+    let n = points.len();
+    if n < 3 || !(r > 0.0) {
+        return;
+    }
+    let unit = |a: P, b: P| {
+        let (x, y) = (b[0] - a[0], b[1] - a[1]);
+        let l = x.hypot(y);
+        (l > 1e-12).then(|| [x / l, y / l])
+    };
+    let corners = if closed { 0..n } else { 1..n - 1 };
+    for i in corners {
+        let v = points[i];
+        let (a, b) = (points[(i + n - 1) % n], points[(i + 1) % n]);
+        let (Some(u1), Some(u2)) = (unit(a, v), unit(v, b)) else {
+            continue;
+        };
+        let turn = u1[0] * u2[1] - u1[1] * u2[0];
+        // The outer side: away from the turn.
+        let s = if side == 0.0 { -turn.signum() } else { side };
+        if s * turn >= 0.0 {
+            continue;
+        }
+        let (n1, n2) = ([-u1[1] * s, u1[0] * s], [-u2[1] * s, u2[0] * s]);
+        let cos = n1[0] * n2[0] + n1[1] * n2[1];
+        // Reach of the miter, in `r`: 1 / cos(half the normals' angle).
+        let reach = (2.0 / (1.0 + cos).max(1e-12)).sqrt();
+        // Within the limit, and beyond the bevel by more than the fit's
+        // tolerance (the corners of flattened curves stay beveled: closer
+        // to the curve's offset anyway).
+        if reach > limit || r * (reach - 1.0 / reach) < f64::from(FIT) / 2.0 {
+            continue;
+        }
+        let k = r / (1.0 + cos);
+        let p1 = [v[0] + n1[0] * r, v[1] + n1[1] * r];
+        let p2 = [v[0] + n2[0] * r, v[1] + n2[1] * r];
+        let tip = [v[0] + (n1[0] + n2[0]) * k, v[1] + (n1[1] + n2[1]) * k];
+        let mut tri = vec![p1, tip, p2];
+        if signed_area(&tri) < 0.0 {
+            tri.reverse();
+        }
+        out.push(vec![tri]);
+    }
+}
+
+/// Miter tips (neighbors together) as sets of a chunk's points each, to
+/// merge with the rest.
+fn tip_sets(mut tips: Areas) -> Vec<Set> {
+    let mut sets = Vec::new();
+    while !tips.is_empty() {
+        let rest = tips.split_off(tips.len().min(CHUNK_POINTS / 3));
+        sets.push(Set::of(union(std::mem::replace(&mut tips, rest))));
+    }
+    sets
+}
+
+/// The miter tips of the contours of `shape` (an outer one and its holes)
+/// offset by `d`: outward when growing (added), inward when shrinking
+/// (taken away).
+fn contour_tips(shape: &[Vec<P>], d: f64, limit: f64, out: &mut Areas) {
+    for (k, c) in shape.iter().enumerate() {
+        let a = signed_area(c);
+        // The area is on the left of an outer contour going around
+        // positively, on the right of such a hole.
+        let inside_left = (k == 0) == (a > 0.0);
+        let outward = if inside_left { -1.0 } else { 1.0 };
+        miter_tips(c, true, d.abs(), limit, if d > 0.0 { outward } else { -outward }, out);
     }
 }
 
@@ -447,7 +523,9 @@ fn offset_local(
     stop: &AtomicBool,
 ) -> Result<Path, Stopped> {
     let d = f64::from(offset);
-    let lj = line_join(join, miter_limit, d);
+    let lj = line_join(join, d);
+    let limit = f64::from(miter_limit.max(1.0));
+    let mitered = join == Join::Miter;
     let closed = Path {
         subpaths: path.subpaths.iter().filter(|s| s.closed).cloned().collect(),
     };
@@ -460,12 +538,26 @@ fn offset_local(
         // shrunk, they stay apart; grown, they are merged again.
         let style = OutlineStyle::new(d).line_join(lj.clone());
         let mut sets = Vec::with_capacity(parts.len());
+        let mut grown_tips = Vec::new();
         for (k, shape) in parts.into_iter().enumerate() {
             if k % 64 == 0 {
                 go_on(stop)?;
             }
-            sets.push(Set::of(vec![shape].outline(&style)));
+            let mut tips = Vec::new();
+            if mitered {
+                contour_tips(&shape, d, limit, &mut tips);
+            }
+            let mut set = Set::of(vec![shape].outline(&style));
+            if d < 0.0 && !tips.is_empty() {
+                // Shrunk: the tips are where the beveled corners went too
+                // far in.
+                set = set.minus(&Set::of(tips));
+            } else {
+                grown_tips.extend(tips);
+            }
+            sets.push(set);
         }
+        sets.extend(tip_sets(grown_tips));
         parts = if offset < 0.0 {
             sets.into_iter().flat_map(|s| s.shapes).collect()
         } else {
@@ -480,7 +572,14 @@ fn offset_local(
         .collect();
     if !lines.is_empty() && offset != 0.0 {
         let style = IStroke::new(2.0 * d.abs()).line_join(lj);
+        let mut tips = Vec::new();
+        if mitered {
+            for l in &lines {
+                miter_tips(l, false, d.abs(), limit, 0.0, &mut tips);
+            }
+        }
         let mut sets = strokes(lines, &style, false, stop)?;
+        sets.extend(tip_sets(tips));
         sets.push(Set::of(parts));
         parts = merged(sets, stop)?.shapes;
     }
@@ -622,6 +721,18 @@ fn stroke_area_within(path: &Path, style: &StrokeStyle, stop: &AtomicBool) -> Re
         go_on(stop)?;
     }
     let radius = f64::from(style.width) / 2.0;
+    let mut tips = Vec::new();
+    if style.join == Join::Miter {
+        // As drawn: zeno bevels the corners sharper than a right angle
+        // too (their miters reach past √2 half widths), whatever the limit.
+        let limit = f64::from(MITER_LIMIT).min(std::f64::consts::SQRT_2 + 1e-9);
+        for r in &rings {
+            miter_tips(r, true, radius, limit, 0.0, &mut tips);
+        }
+        for l in &lines {
+            miter_tips(l, false, radius, limit, 0.0, &mut tips);
+        }
+    }
     // The points the strokes take: both sides, and the caps.
     let cap_points = match style.cap {
         Cap::Round => (std::f64::consts::PI / round_step(radius)).ceil() as usize + 1,
@@ -629,15 +740,17 @@ fn stroke_area_within(path: &Path, style: &StrokeStyle, stop: &AtomicBool) -> Re
     };
     let points: usize = rings.iter().map(|r| 2 * r.len()).sum::<usize>()
         + lines.iter().map(|l| 2 * (l.len() + cap_points)).sum::<usize>();
+    let points = points + 3 * tips.len();
     if points > MAX_STROKE_POINTS {
         return Err(Stopped::TooComplex);
     }
     let style = IStroke::new(f64::from(style.width))
-        .line_join(line_join(style.join, MITER_LIMIT, radius))
+        .line_join(line_join(style.join, radius))
         .start_cap(line_cap(style.cap, radius))
         .end_cap(line_cap(style.cap, radius));
     let mut sets = strokes(rings, &style, true, stop)?;
     sets.extend(strokes(lines, &style, false, stop)?);
+    sets.extend(tip_sets(tips));
     Ok(merged(sets, stop)?.shapes)
 }
 
@@ -1552,5 +1665,58 @@ mod tests {
             }
             assert!(worst < 0.6, "{at}: {worst} px off");
         }
+    }
+
+    #[test]
+    fn miters_past_their_limit_are_beveled_as_drawn() {
+        // geom M2: a corner sharper than the miter limit became a long
+        // clipped miter (x = 339.5) where the drawn stroke bevels.
+        let sliver = Path {
+            subpaths: vec![SubPath::polygon([pt(100.0, 100.0), pt(300.0, 100.0), pt(100.0, 120.0)])],
+        };
+        let stroke = |path: Path, join: Join| Shape {
+            path,
+            fill: Paint::None,
+            stroke: ShapeStroke {
+                paint: Paint::Color([0, 0, 0]),
+                width: 20.0,
+                align: Align::Center,
+                join,
+                ..Default::default()
+            },
+            live: None,
+        };
+        let s = stroke(sliver.clone(), Join::Miter);
+        let right = outline_stroke(&s).bounds().expect("an outline").max.x;
+        assert!(right < 302.0, "outline reaches {right}");
+        assert!(wrong_pixels(&s, 400) <= 4, "{} px wrong", wrong_pixels(&s, 400));
+        for join in [Join::Miter, Join::Bevel] {
+            let o = offset_path(&sliver, 10.0, join, 4.0);
+            let right = o.bounds().expect("grown").max.x;
+            assert!(right < 302.0, "{join:?}: offset reaches {right}");
+        }
+        // Within the limit, corners stay mitered: a square's stroke and
+        // offset, a right-angled notch shrunk.
+        let sq = square(50.0, 50.0, 150.0, 150.0);
+        let s = stroke(sq.clone(), Join::Miter);
+        let b = outline_stroke(&s).bounds().expect("an outline");
+        assert!(close(b.min.x as f64, 40.0, 0.1) && close(b.max.y as f64, 160.0, 0.1), "{b:?}");
+        assert!(wrong_pixels(&s, 200) <= 4, "{} px wrong", wrong_pixels(&s, 200));
+        let notched = Path {
+            subpaths: vec![SubPath::polygon([
+                pt(0.0, 0.0),
+                pt(100.0, 0.0),
+                pt(100.0, 100.0),
+                pt(50.0, 100.0),
+                pt(50.0, 50.0),
+                pt(0.0, 50.0),
+            ])],
+        };
+        // 7500 px², shrunk by 10: (80 × 30) + (30 × 50) with the miter, less
+        // the bevel's corner otherwise.
+        let m = path_area(&offset_path(&notched, -10.0, Join::Miter, 4.0));
+        let b = path_area(&offset_path(&notched, -10.0, Join::Bevel, 4.0));
+        assert!(close(m, 80.0 * 30.0 + 30.0 * 50.0, 1.0), "miter {m}");
+        assert!(close(b - m, 50.0, 1.0), "bevel {b}");
     }
 }
