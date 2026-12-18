@@ -17,7 +17,7 @@ use crate::document::{RenderedShape, render_shape};
 use crate::vector::copies::{
     self, Each, Spacing, blend, blend_steps, each_map, grid_maps, mapped, mirror_map, radial_maps,
 };
-use crate::vector::outline::{offset_path, outline_stroke};
+use crate::vector::outline::{Stopped, offset_path_within, outline_stroke_within};
 use crate::vector::{Join, Paint, Shape, ShapeStroke};
 
 /// Transform Each, Illustrator's: Alt+Shift+Ctrl+D.
@@ -35,6 +35,14 @@ pub(super) const SHORTCUT_MAKE_BLEND: KeyboardShortcut =
 const MAX_COPIES: usize = 2000;
 /// A preview is computed once its settings have stayed this long (s).
 const SETTLE: f64 = 0.1;
+/// Memory the outlines of a shape may take for each of its anchors while
+/// they are computed (bytes; at most [`PLAN_POINTS`] of them).
+const PLAN_BYTES: u64 = 2048;
+/// Most anchors counted for a shape's outlines (their overlays are
+/// simplified to about this many points).
+const PLAN_POINTS: u64 = 200_000;
+/// Share of the progress (per mille) the outlines take before rendering.
+const PLAN_SHARE: u32 = 600;
 
 /// The commands.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -220,6 +228,10 @@ struct Running {
     task: jobs::Task<Result<Made<RenderedShape>, Refusal>>,
     /// Applied for good once done (else previewed).
     commit: bool,
+    /// Its work has ended (see [`Job::ended`]).
+    ended: Arc<AtomicBool>,
+    #[cfg(test)]
+    overlapped: Arc<AtomicBool>,
 }
 
 /// Progress (per mille) and cancellation of a computation.
@@ -227,6 +239,20 @@ struct Running {
 struct Job {
     progress: Arc<AtomicU32>,
     cancel: Arc<AtomicBool>,
+    /// Its work is done with it (no memory taken any more).
+    ended: Arc<AtomicBool>,
+    /// It was computed while the one before it still was (tests).
+    #[cfg(test)]
+    overlapped: Arc<AtomicBool>,
+}
+
+/// Marks its job ended when dropped (even by a panic).
+struct Ended(Arc<AtomicBool>);
+
+impl Drop for Ended {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Release);
+    }
 }
 
 impl Job {
@@ -248,6 +274,17 @@ pub(super) enum Refusal {
     TooMany(usize),
     /// The layers would take that many bytes, more than is free.
     TooLarge(u64),
+    /// The outlines would take more points than they are given.
+    TooComplex,
+}
+
+impl From<Stopped> for Refusal {
+    fn from(s: Stopped) -> Refusal {
+        match s {
+            Stopped::Cancelled => Refusal::Cancelled,
+            Stopped::TooComplex => Refusal::TooComplex,
+        }
+    }
 }
 
 /// A random amount (0..1) from a seed and two indices (SplitMix64).
@@ -342,47 +379,104 @@ impl<T> Made<T> {
     }
 }
 
+/// The memory the outlines of `shape` may take while computed (bytes).
+fn plan_bytes(shape: &Shape) -> u64 {
+    let anchors: usize = shape.path.subpaths.iter().map(|s| s.anchors.len()).sum();
+    (anchors as u64).min(PLAN_POINTS) * PLAN_BYTES
+}
+
+/// `weights` cut into runs of neighbors weighing at most `cap` together
+/// (or a single one), to run one after the other.
+fn batches(weights: &[u64], cap: u64) -> Vec<std::ops::Range<usize>> {
+    let mut out = Vec::new();
+    let (mut start, mut sum) = (0, 0u64);
+    for (i, &w) in weights.iter().enumerate() {
+        if i > start && sum.saturating_add(w) > cap {
+            out.push(start..i);
+            (start, sum) = (i, 0);
+        }
+        sum = sum.saturating_add(w);
+    }
+    if start < weights.len() {
+        out.push(start..weights.len());
+    }
+    out
+}
+
+/// `f` of each source, in parallel within `budget` bytes of working memory
+/// (see [`plan_bytes`]), the progress told up to [`PLAN_SHARE`]; stopped
+/// once the job is cancelled.
+fn each_source<T: Send>(
+    sources: &[Source],
+    budget: u64,
+    job: &Job,
+    f: impl Fn(&Source) -> Result<Option<T>, Stopped> + Sync,
+) -> Result<Vec<T>, Refusal> {
+    let weights: Vec<u64> = sources.iter().map(|s| plan_bytes(&s.shape)).collect();
+    let total = weights.iter().map(|w| w + 1).sum::<u64>().max(1);
+    let done = std::sync::atomic::AtomicU64::new(0);
+    let mut out = Vec::with_capacity(sources.len());
+    for run in batches(&weights, budget) {
+        let made: Vec<Result<Option<T>, Stopped>> = sources[run.clone()]
+            .par_iter()
+            .zip(&weights[run])
+            .map(|(src, w)| {
+                job.cancelled().map_err(|_| Stopped::Cancelled)?;
+                let r = f(src);
+                let n = done.fetch_add(w + 1, Ordering::Relaxed) + w + 1;
+                job.progress
+                    .store((u64::from(PLAN_SHARE) * n / total) as u32, Ordering::Relaxed);
+                r
+            })
+            .collect();
+        for r in made {
+            out.extend(r?);
+        }
+    }
+    job.cancelled()?;
+    Ok(out)
+}
+
 /// The shapes `d` makes from `sources` (`None`: Outline Stroke), not
-/// rendered yet.
-fn plan(sources: &[Source], d: Option<Dialog>, copy: bool, job: &Job) -> Result<Made<Piece>, Refusal> {
+/// rendered yet, their outlines computed within `budget` bytes.
+fn plan(
+    sources: &[Source],
+    d: Option<Dialog>,
+    copy: bool,
+    budget: u64,
+    job: &Job,
+) -> Result<Made<Piece>, Refusal> {
     let made = match d {
         None => {
-            let outlined: Vec<Option<(u64, Piece, Option<Piece>)>> = sources
-                .par_iter()
-                .map(|src| {
-                    if job.cancel.load(Ordering::Relaxed) {
-                        return None;
-                    }
-                    let path = outline_stroke(&src.shape);
-                    if path.is_empty() {
-                        return None;
-                    }
-                    let no_stroke = ShapeStroke {
-                        paint: Paint::None,
-                        ..src.shape.stroke.clone()
-                    };
-                    let lines = Shape {
-                        path,
-                        fill: src.shape.stroke.paint.clone(),
-                        stroke: no_stroke.clone(),
-                        live: None,
-                    };
-                    if src.shape.fill.is_none() {
-                        return Some((src.id, Piece::at(lines, src), None));
-                    }
-                    let fill = Shape {
-                        stroke: no_stroke,
-                        ..src.shape.clone()
-                    };
-                    Some((src.id, Piece::new(lines), Some(Piece::at(fill, src))))
-                })
-                .collect();
-            job.cancelled()?;
+            let outlined = each_source(sources, budget, job, |src| {
+                let path = outline_stroke_within(&src.shape, &job.cancel)?;
+                if path.is_empty() {
+                    return Ok(None);
+                }
+                let no_stroke = ShapeStroke {
+                    paint: Paint::None,
+                    ..src.shape.stroke.clone()
+                };
+                let lines = Shape {
+                    path,
+                    fill: src.shape.stroke.paint.clone(),
+                    stroke: no_stroke.clone(),
+                    live: None,
+                };
+                if src.shape.fill.is_none() {
+                    return Ok(Some((src.id, Piece::at(lines, src), None)));
+                }
+                let fill = Shape {
+                    stroke: no_stroke,
+                    ..src.shape.clone()
+                };
+                Ok(Some((src.id, Piece::new(lines), Some(Piece::at(fill, src)))))
+            })?;
             let mut made = Made {
                 kind: Kind::Outline(Vec::new()),
                 items: Vec::new(),
             };
-            for (id, lines, fill) in outlined.into_iter().flatten() {
+            for (id, lines, fill) in outlined {
                 if let Kind::Outline(of) = &mut made.kind {
                     of.push((id, fill.is_some()));
                 }
@@ -392,23 +486,16 @@ fn plan(sources: &[Source], d: Option<Dialog>, copy: bool, job: &Job) -> Result<
             made
         }
         Some(Dialog::Offset(s)) => {
-            let grown: Vec<Option<(u64, Piece)>> = sources
-                .par_iter()
-                .map(|src| {
-                    if job.cancel.load(Ordering::Relaxed) {
-                        return None;
-                    }
-                    let path = offset_path(&src.shape.path, s.offset, s.join, s.miter);
-                    let shape = Shape {
-                        path,
-                        live: None,
-                        ..src.shape.clone()
-                    };
-                    (!shape.path.is_empty()).then(|| (src.id, Piece::new(shape)))
-                })
-                .collect();
-            job.cancelled()?;
-            let (of, items) = grown.into_iter().flatten().unzip();
+            let grown = each_source(sources, budget, job, |src| {
+                let path = offset_path_within(&src.shape.path, s.offset, s.join, s.miter, &job.cancel)?;
+                let shape = Shape {
+                    path,
+                    live: None,
+                    ..src.shape.clone()
+                };
+                Ok((!shape.path.is_empty()).then(|| (src.id, Piece::new(shape))))
+            })?;
+            let (of, items) = grown.into_iter().unzip();
             // Grown: below the shape; shrunk: above it.
             let above = s.offset <= 0.0;
             Made {
@@ -513,7 +600,8 @@ fn plan(sources: &[Source], d: Option<Dialog>, copy: bool, job: &Job) -> Result<
 }
 
 /// The shapes `d` makes from `sources`, rendered within `limit` (in
-/// parallel), refused past `budget` bytes of layers.
+/// parallel), refused past `budget` bytes of layers (a quarter of it for
+/// the outlines being computed, the rest for the renderings).
 fn make(
     sources: &[Source],
     key: Task,
@@ -521,36 +609,50 @@ fn make(
     budget: u64,
     job: &Job,
 ) -> Result<Made<RenderedShape>, Refusal> {
-    let Made { kind, items } = plan(sources, key.0, key.1, job)?;
-    let bytes: u64 = items
+    let Made { kind, items } = plan(sources, key.0, key.1, budget / 4, job)?;
+    // What the layers keep (covers for the shapes of one color), and what
+    // each needs while it is rendered.
+    let sizes: Vec<(u64, u64)> = items
         .iter()
-        .map(|p| {
-            let a = crate::document::shape_area(&p.shape, p.origin, limit);
-            u64::from(a.w) * u64::from(a.h) * 4
-        })
-        .sum();
-    if bytes > budget {
-        return Err(Refusal::TooLarge(bytes));
-    }
-    job.progress.store(100, Ordering::Relaxed);
-    let (done, total) = (AtomicU32::new(0), items.len().max(1) as u32);
-    let rendered: Vec<Option<RenderedShape>> = items
-        .into_par_iter()
-        .map(|p| {
-            if job.cancel.load(Ordering::Relaxed) {
-                return None;
-            }
-            let r = render_shape(p.shape, p.origin, limit);
-            let n = done.fetch_add(1, Ordering::Relaxed) + 1;
-            job.progress.store(100 + 900 * n / total, Ordering::Relaxed);
-            Some(r)
-        })
+        .map(|p| crate::document::shape_bytes(&p.shape, p.origin, limit))
         .collect();
-    job.cancelled()?;
-    let items = rendered.into_iter().collect::<Option<Vec<_>>>();
+    let kept: u64 = sizes.iter().map(|s| s.0).sum();
+    let making = sizes.iter().map(|s| s.1).max().unwrap_or(0);
+    if kept.saturating_add(making) > budget {
+        return Err(Refusal::TooLarge(kept + making));
+    }
+    let start = match key.0 {
+        None | Some(Dialog::Offset(_)) => PLAN_SHARE,
+        _ => 100,
+    };
+    job.progress.store(start, Ordering::Relaxed);
+    let (done, total) = (AtomicU32::new(0), items.len().max(1) as u32);
+    let makings: Vec<u64> = sizes.iter().map(|s| s.1).collect();
+    // As many rendered at once as the memory left allows.
+    let room = budget - kept;
+    let mut items = items.into_iter();
+    let mut rendered: Vec<RenderedShape> = Vec::with_capacity(makings.len());
+    for run in batches(&makings, room) {
+        let pieces: Vec<Piece> = items.by_ref().take(run.len()).collect();
+        let made: Vec<Option<RenderedShape>> = pieces
+            .into_par_iter()
+            .map(|p| {
+                if job.cancel.load(Ordering::Relaxed) {
+                    return None;
+                }
+                let r = render_shape(p.shape, p.origin, limit);
+                let n = done.fetch_add(1, Ordering::Relaxed) + 1;
+                job.progress
+                    .store(start + (1000 - start) * n / total, Ordering::Relaxed);
+                Some(r)
+            })
+            .collect();
+        job.cancelled()?;
+        rendered.extend(made.into_iter().collect::<Option<Vec<_>>>().ok_or(Refusal::Cancelled)?);
+    }
     Ok(Made {
         kind,
-        items: items.ok_or(Refusal::Cancelled)?,
+        items: rendered,
     })
 }
 
@@ -680,6 +782,15 @@ impl AtelierApp {
     #[cfg(test)]
     pub(super) fn vop_running(&self) -> bool {
         self.vop.running.is_some()
+    }
+
+    /// The computation under way, and whether it ran alongside the one
+    /// before it (tests).
+    #[cfg(test)]
+    pub(super) fn vop_job(&self) -> Option<impl Fn() -> (bool, bool) + use<>> {
+        let r = self.vop.running.as_ref()?;
+        let (ended, overlapped) = (Arc::clone(&r.ended), Arc::clone(&r.overlapped));
+        Some(move || (ended.load(Ordering::Acquire), overlapped.load(Ordering::Relaxed)))
     }
 
     /// No computation under way, the preview (if any) up to date (tests).
@@ -881,18 +992,42 @@ impl AtelierApp {
     /// good (`commit`) once done.
     fn vop_start(&mut self, key: Task, commit: bool) {
         let Some(doc) = &self.doc else { return };
+        // The one under way is cancelled; this one starts once it has
+        // ended (never two at once: geom N6).
+        let previous = self.vop.running.as_ref().map(|r| Arc::clone(&r.ended));
         self.vop.stop();
         let job = Job::default();
         let flags = (Arc::clone(&job.cancel), Some(Arc::clone(&job.progress)));
+        let ended = Arc::clone(&job.ended);
+        #[cfg(test)]
+        let overlapped = Arc::clone(&job.overlapped);
         let (sources, limit) = (Arc::clone(&self.vop.sources), doc.shape_limit());
         // On the background pool: the frame never waits for its shapes.
         let work = move || {
+            let _ended = Ended(Arc::clone(&job.ended));
+            while let Some(p) = &previous
+                && !p.load(Ordering::Acquire)
+                && !job.cancel.load(Ordering::Relaxed)
+            {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            #[cfg(test)]
+            if previous.as_ref().is_some_and(|p| !p.load(Ordering::Acquire)) {
+                job.overlapped.store(true, Ordering::Relaxed);
+            }
             let budget = crate::document::free_memory();
             make(&sources, key, limit, budget, &job)
         };
         let name = command_name(key.0);
         let task = jobs::Task::start_with(&self.ctx, name, "Vector operation", jobs::Runner::Background, flags, work);
-        self.vop.running = Some(Running { key, task, commit });
+        self.vop.running = Some(Running {
+            key,
+            task,
+            commit,
+            ended,
+            #[cfg(test)]
+            overlapped,
+        });
     }
 
     /// The computation under way: its result previewed or applied, its
@@ -1018,6 +1153,9 @@ impl AtelierApp {
                     what = what.as_str(),
                     size = size.as_str()
                 ));
+            }
+            Refusal::TooComplex => {
+                self.status_cannot(t!("vop-status-too-complex", what = what.as_str()));
             }
             Refusal::Nothing | Refusal::Cancelled => {}
         }
@@ -1679,5 +1817,101 @@ mod tests {
         // Now all of it within the limit, so all of it rendered.
         assert_eq!(l.offset.0, -100);
         assert!(l.image().width() >= 300, "{}", l.image().width());
+    }
+
+    #[test]
+    fn shapes_cut_by_the_limit_align_by_their_whole_shape() {
+        use crate::document::AlignOp;
+        // geom N2: aligned by their cut pixels, and not rendered again.
+        let mut doc = Document::new(RgbaImage::from_pixel(100, 100, Rgba([255; 4])), None);
+        doc.add_shape_layer("A".into(), "A", rect(-400.0, 10.0, 20.0, 30.0));
+        doc.add_shape_layer("B".into(), "B", rect(190.0, 10.0, 196.0, 30.0));
+        // The shape's box (its stroke inside).
+        let b = doc.element_bounds(1).unwrap();
+        assert_eq!((b.x, b.right()), (-400, 20));
+        assert!(doc.align(&[1, 2], AlignOp::Right, None));
+        let a = bounds(&doc, 1);
+        assert!((a.max.x - 196.0).abs() < 0.01, "{a:?}");
+        // All it shows within the limit (-100…200) is rendered.
+        let c = doc.layers[1].content_bounds().unwrap();
+        assert_eq!((c.x, c.right()), (-100, 196));
+        // Alone, to the canvas: its left edge at 0.
+        assert!(doc.align(&[1], AlignOp::Left, None));
+        assert_eq!(doc.element_bounds(1).unwrap().x, 0);
+        assert!(bounds(&doc, 1).min.x.abs() < 0.01);
+        // Centered: by its whole shape too.
+        doc.layers[1].offset.0 -= 300;
+        doc.refresh_shapes(None);
+        doc.active = 1;
+        assert!(doc.center_active());
+        let b = doc.element_bounds(1).unwrap();
+        assert_eq!(b.x, (100 - b.w as i64).div_euclid(2));
+        let c = doc.layers[1].content_bounds().unwrap();
+        assert_eq!(c.x, -100);
+    }
+
+    #[test]
+    fn layers_of_one_color_are_budgeted_as_covers() {
+        // geom N4, code N5: each counted as RGBA (18 times too much).
+        let mut doc = Document::new(RgbaImage::from_pixel(800, 800, Rgba([255; 4])), None);
+        let mut square = rect(0.0, 0.0, 600.0, 600.0);
+        square.stroke.paint = Paint::None;
+        doc.add_shape_layer("S".into(), "S", square);
+        let ids = vec![doc.layers[1].id];
+        let grid = RepeatSettings {
+            kind: RepeatKind::Grid,
+            columns: 10,
+            rows: 10,
+            spacing: [1.0, 1.0],
+            ..VectorOps::default().repeat
+        };
+        let sources = sources_of(&doc, &ids);
+        let task = (Some(Dialog::Repeat(grid)), false);
+        // 99 copies, about 400 x 400 px each within the limit: 63 MB as
+        // RGBA, a few MB as covers.
+        let made = make(&sources, task, doc.shape_limit(), 16_000_000, &Job::default());
+        assert_eq!(made.map(|m| m.count()).ok(), Some(99));
+    }
+
+    #[test]
+    fn outlines_are_computed_within_the_memory_given() {
+        // heavy N4: up to 32 heavy shapes at once (+5 to 15 GB).
+        assert_eq!(batches(&[5, 5, 5, 20, 1, 1], 10), vec![0..2, 2..3, 3..4, 4..6]);
+        assert_eq!(batches(&[], 10), Vec::<std::ops::Range<usize>>::new());
+        let heavy = |x: f32| {
+            let anchors: Vec<crate::vector::Anchor> = (0..20_000)
+                .map(|i| crate::vector::Anchor::corner(pt(x + (i % 100) as f32, (i / 100) as f32)))
+                .collect();
+            Source {
+                id: 0,
+                offset: (0, 0),
+                shape: Shape {
+                    path: crate::vector::Path {
+                        subpaths: vec![crate::vector::SubPath::new(anchors, true)],
+                    },
+                    ..rect(0.0, 0.0, 1.0, 1.0)
+                },
+            }
+        };
+        let sources: Vec<Source> = (0..8).map(|k| heavy(k as f32 * 200.0)).collect();
+        let each = plan_bytes(&sources[0].shape);
+        let (now, most) = (std::sync::atomic::AtomicU64::new(0), std::sync::atomic::AtomicU64::new(0));
+        let job = Job::default();
+        let seen = std::sync::Mutex::new(Vec::new());
+        let out = each_source(&sources, 2 * each, &job, |src| {
+            let n = now.fetch_add(each, Ordering::SeqCst) + each;
+            most.fetch_max(n, Ordering::SeqCst);
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            now.fetch_sub(each, Ordering::SeqCst);
+            seen.lock().unwrap().push(job.progress.load(Ordering::Relaxed));
+            Ok(Some(src.id))
+        })
+        .unwrap();
+        assert_eq!(out.len(), 8);
+        assert!(most.load(Ordering::SeqCst) <= 2 * each);
+        // The progress moves while the outlines are computed.
+        let seen = seen.into_inner().unwrap();
+        assert!(seen.iter().any(|&p| p > 0 && p < PLAN_SHARE), "{seen:?}");
+        assert_eq!(job.progress.load(Ordering::Relaxed), PLAN_SHARE);
     }
 }

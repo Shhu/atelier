@@ -16,18 +16,7 @@ pub fn traced_bytes(shapes: &[Shape], limit: PixelRect) -> u64 {
     let kept: u64 = shapes
         .iter()
         .map(|s| {
-            let a = shape_area(s, (0, 0), limit);
-            let area = a.w as u64 * a.h as u64;
-            let (kept, made) = match s.single_color().filter(|_| !s.stroke.drawn()) {
-                // Its cover: the tiles its outline crosses (the others are
-                // empty or full), kept once made, then copied.
-                Some(_) => {
-                    let tiles = cover_tiles(s, a);
-                    (tiles, area + 2 * tiles)
-                }
-                // An image, made from its coverages.
-                None => (area * 4, area * 6),
-            };
+            let (kept, made) = shape_bytes(s, (0, 0), limit);
             making = making.max(made);
             kept
         })
@@ -35,11 +24,42 @@ pub fn traced_bytes(shapes: &[Shape], limit: PixelRect) -> u64 {
     kept + making
 }
 
-/// The bytes of the cover of fill `shape` over `area` (its coordinates):
-/// one tile for each its segments may reach (their control points' box,
-/// with the anti-aliased pixel around), the closing ones included.
+/// The memory [`render_shape`] takes for `shape` (at most; in the
+/// coordinates of a layer at `origin`): what its layer keeps, and what
+/// it needs while it is made.
+pub fn shape_bytes(shape: &Shape, origin: (i64, i64), limit: PixelRect) -> (u64, u64) {
+    let a = shape_area(shape, origin, limit);
+    let area = a.w as u64 * a.h as u64;
+    match shape.single_color() {
+        // Its cover: the tiles its outline (or its stroke) crosses (the
+        // others are empty or full), kept once made, then copied.
+        Some(_) => {
+            let tiles = cover_tiles(shape, a);
+            (tiles, area + 2 * tiles)
+        }
+        // An image, made from its coverages.
+        None => (area * 4, area * 6),
+    }
+}
+
+/// The bytes of the cover of `shape` over `area` (its coordinates): one
+/// tile for each its segments may reach (their control points' box, with
+/// the anti-aliased pixel and the stroke around), the closing ones
+/// included.
 fn cover_tiles(shape: &Shape, area: PixelRect) -> u64 {
     use crate::compose::cover::SIDE;
+    use crate::vector::{Join, raster::MITER_LIMIT};
+    // How far the stroke reaches from the outline (its miters included).
+    let reach = if shape.stroke.drawn() {
+        let half = shape.stroke.style().width / 2.0;
+        match shape.stroke.join {
+            Join::Miter => half * MITER_LIMIT,
+            _ => half * std::f32::consts::SQRT_2,
+        }
+    } else {
+        0.0
+    };
+    let margin = 2.0 + if reach.is_finite() { reach } else { f32::MAX / 4.0 };
     let (cols, rows) = (area.w.div_ceil(SIDE) as usize, area.h.div_ceil(SIDE) as usize);
     let mut reached = vec![false; cols * rows];
     let mut mark = |pts: &[crate::vector::Pt]| {
@@ -53,8 +73,8 @@ fn cover_tiles(shape: &Shape, area: PixelRect) -> u64 {
         if cols == 0 || rows == 0 || !(x0 <= x1 && y0 <= y1) {
             return;
         }
-        let (c0, c1) = (tile(x0 - 2.0, area.x, cols), tile(x1 + 2.0, area.x, cols));
-        let (r0, r1) = (tile(y0 - 2.0, area.y, rows), tile(y1 + 2.0, area.y, rows));
+        let (c0, c1) = (tile(x0 - margin, area.x, cols), tile(x1 + margin, area.x, cols));
+        let (r0, r1) = (tile(y0 - margin, area.y, rows), tile(y1 + margin, area.y, rows));
         for r in r0..=r1 {
             reached[r * cols + c0..=r * cols + c1].fill(true);
         }

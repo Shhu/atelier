@@ -51,7 +51,7 @@ mod transform;
 mod vectors;
 mod shape_copies;
 mod traced;
-pub use traced::{TracedLayer, traced_bytes, traced_layers};
+pub use traced::{TracedLayer, shape_bytes, traced_bytes, traced_layers};
 pub use clipboard::LayerClip;
 pub use crop::{CropOrder, MAX_RESOLUTION, WholeChange, WholeDone};
 pub use artboards::{
@@ -94,7 +94,7 @@ pub use styles_jobs::{
     styles_area_with, styles_of, styles_pending, styles_with, watch_styles_only,
 };
 pub use transform::{Target as TransformTarget, Transformed, transformed_selection};
-pub use vectors::{PathRef, RenderedShape, SavedPath, render_shape, shape_area};
+pub use vectors::{PathRef, RenderedShape, SavedPath, render_shape};
 
 const MAX_UNDO: usize = 50;
 
@@ -1627,10 +1627,11 @@ impl Document {
             .reduce(PixelRect::union)
     }
 
-    /// Box of the visible pixels of layer `i`, a group: of its layers.
+    /// Box of what layer `i` shows (a group: its layers), see
+    /// [`Layer::shown_bounds`].
     pub fn element_bounds(&self, i: usize) -> Option<PixelRect> {
         self.block(i)
-            .filter_map(|j| self.layers[j].content_bounds())
+            .filter_map(|j| self.layers[j].shown_bounds())
             .reduce(PixelRect::union)
     }
 
@@ -2760,12 +2761,16 @@ impl Document {
             _ => t!("xchg-hist-align"),
         });
         // A group with its layers, those under Lock Position staying.
+        let mut moved = Vec::new();
         for (i, dx, dy) in moves {
             for j in self.movable_block(i) {
                 self.layers[j].offset.0 += dx;
                 self.layers[j].offset.1 += dy;
+                moved.push(self.layers[j].id);
             }
         }
+        // Shapes cut by the limit show what now comes within it.
+        self.refresh_shapes(Some(&moved));
         true
     }
 
@@ -2781,10 +2786,13 @@ impl Document {
             return false;
         }
         self.checkpoint(t!("xchg-hist-move"));
+        let mut moved = Vec::new();
         for j in self.movable_block(self.active) {
             self.layers[j].offset.0 += dx;
             self.layers[j].offset.1 += dy;
+            moved.push(self.layers[j].id);
         }
+        self.refresh_shapes(Some(&moved));
         true
     }
 
