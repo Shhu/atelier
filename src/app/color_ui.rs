@@ -914,7 +914,7 @@ impl AtelierApp {
             DialogSpec {
                 pivot: egui::Align2::CENTER_CENTER,
                 ok: t!("color-grayscale-discard-ok"),
-                note: Some(t!("fx3-grayscale-note")),
+                note: Some(t!("image-grayscale-note")),
                 ..DialogSpec::new("grayscale", t!("color-menu-mode-grayscale"), center)
             },
             |ui| {

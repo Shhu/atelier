@@ -48,8 +48,8 @@ impl SampleSize {
 
     pub(super) fn label(self) -> String {
         match self {
-            SampleSize::Point => t!("panels8-sample-point"),
-            _ => t!("panels8-sample-average", size = self.radius() * 2 + 1),
+            SampleSize::Point => t!("info-sample-point"),
+            _ => t!("info-sample-average", size = self.radius() * 2 + 1),
         }
     }
 }
@@ -121,10 +121,10 @@ impl AtelierApp {
             return None;
         }
         if doc.samplers.len() >= MAX_SAMPLERS {
-            self.status_cannot(t!("panels8-status-samplers-full", count = MAX_SAMPLERS));
+            self.status_cannot(t!("info-status-samplers-full", count = MAX_SAMPLERS));
             return None;
         }
-        doc.checkpoint(t!("panels8-hist-add-sampler"));
+        doc.checkpoint(t!("history-add-sampler"));
         doc.samplers.push(ColorSampler {
             x: at.x.floor() + 0.5,
             y: at.y.floor() + 0.5,
@@ -154,7 +154,7 @@ impl AtelierApp {
             match self.sampler_at(view, p) {
                 Some(i) if alt => {
                     if let Some(doc) = &mut self.doc {
-                        doc.checkpoint(t!("panels8-hist-delete-sampler"));
+                        doc.checkpoint(t!("history-delete-sampler"));
                         doc.samplers.remove(i);
                     }
                 }
@@ -199,7 +199,7 @@ impl AtelierApp {
         // (At the release the view may move with the bars: it stays.)
         if down && doc.samplers[drag.index] != spot {
             if !drag.moved {
-                doc.checkpoint(t!("panels8-hist-move-sampler"));
+                doc.checkpoint(t!("history-move-sampler"));
                 drag.moved = true;
             }
             doc.samplers[drag.index] = spot;
@@ -229,9 +229,9 @@ impl AtelierApp {
             return;
         }
         if drag.moved {
-            doc.rename_last_step(t!("panels8-hist-delete-sampler"));
+            doc.rename_last_step(t!("history-delete-sampler"));
         } else {
-            doc.checkpoint(t!("panels8-hist-delete-sampler"));
+            doc.checkpoint(t!("history-delete-sampler"));
         }
         doc.samplers.remove(drag.index);
     }
@@ -241,7 +241,7 @@ impl AtelierApp {
         let Some(doc) = self.doc.as_mut().filter(|d| !d.samplers.is_empty()) else {
             return;
         };
-        doc.checkpoint(t!("panels8-hist-clear-samplers"));
+        doc.checkpoint(t!("history-clear-samplers"));
         doc.samplers.clear();
     }
 
@@ -367,14 +367,14 @@ impl AtelierApp {
     /// filled (`keep_canvas`, Alt: not cropped). The line goes. One step.
     pub(super) fn straighten_layer(&mut self, keep_canvas: bool) {
         if self.in_quick_mask() {
-            self.status_cannot(t!("panels8-status-straighten-quick-mask"));
+            self.status_cannot(t!("ruler-status-straighten-quick-mask"));
             return;
         }
         let Some(doc) = &self.doc else { return };
         let Some(m) = doc.ruler else { return };
         let active = doc.active_layer();
         if active.is_group() {
-            self.status_cannot(t!("panels9-status-straighten-group"));
+            self.status_cannot(t!("ruler-status-straighten-group"));
             return;
         }
         // Like a transform: what can't be seen isn't turned (and cropped).
@@ -400,12 +400,12 @@ impl AtelierApp {
         let mut applied = false;
         if entered && !level {
             self.transform_angle = normalize_angle(angle);
-            self.xform.step = Some(t!("panels8-straighten-layer"));
+            self.xform.step = Some(t!("ruler-straighten-layer"));
             self.commit_pending_aside();
             applied = true;
         } else if entered {
             self.reset_pending();
-            self.status.set(t!("panels9-status-already-level"));
+            self.status.set(t!("ruler-status-already-level"));
         }
         self.fit_canvas = fit;
         if self.selection.is_none() {
@@ -505,15 +505,15 @@ impl AtelierApp {
         let m = self.doc.as_ref()?.ruler?;
         let number = |v: f32| i18n::short_decimal(f64::from(v));
         let mut values = vec![
-            (t!("panels8-short-x"), number(m.vertex.0)),
-            (t!("panels8-short-y"), number(m.vertex.1)),
-            (t!("panels8-short-w"), number(m.first.0 - m.vertex.0)),
-            (t!("panels8-short-h"), number(m.first.1 - m.vertex.1)),
-            (t!("panels8-short-angle"), format!("{}°", number(m.angle()))),
-            (t!("panels8-short-l1"), number(m.length())),
+            (t!("info-short-x"), number(m.vertex.0)),
+            (t!("info-short-y"), number(m.vertex.1)),
+            (t!("info-short-w"), number(m.first.0 - m.vertex.0)),
+            (t!("info-short-h"), number(m.first.1 - m.vertex.1)),
+            (t!("info-short-angle"), format!("{}°", number(m.angle()))),
+            (t!("info-short-l1"), number(m.length())),
         ];
         if let Some(l2) = m.second_length() {
-            values.push((t!("panels8-short-l2"), number(l2)));
+            values.push((t!("info-short-l2"), number(l2)));
         }
         Some(values)
     }

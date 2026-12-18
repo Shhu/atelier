@@ -460,7 +460,7 @@ fn the_options_fit_a_narrow_window_in_french() {
             app
         });
     h.run_steps(3);
-    let check = h.get_by_label(&t!("view8-rotate-all-windows")).rect();
+    let check = h.get_by_label(&t!("view-rotate-all-windows")).rect();
     assert!(check.right() <= 660.0, "{check:?}");
     i18n::set_lang(Lang::En);
 }
@@ -1182,9 +1182,9 @@ fn a_view_tool_over_a_transform_shows_its_hints_with_enter_and_esc() {
     let mut h = free_transform();
     h.key_press(Key::R);
     h.run_steps(3);
-    assert!(h.query_by_label_contains(&t!("view8-hint-rotate")).is_some());
+    assert!(h.query_by_label_contains(&t!("view-hint-rotate")).is_some());
     assert!(h.query_by_label_contains(&t!("hint-apply")).is_some());
-    assert!(h.query_by_label_contains(&t!("view8-hint-reset")).is_none(), "Esc cancels");
+    assert!(h.query_by_label_contains(&t!("view-hint-reset")).is_none(), "Esc cancels");
 }
 
 /// The name of an artboard shows outside it on screen, whatever the turn,

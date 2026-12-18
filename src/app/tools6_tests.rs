@@ -727,7 +727,7 @@ fn align_goes_to_the_selection_when_there_is_one() {
     let menus = h.state().menus();
     let layer = &menus.iter().find(|(name, _)| *name == t!("menu-layer")).expect("Layer").1;
     let found = layer.iter().any(|e| {
-        matches!(e, MenuEntry::Submenu(name, _) if *name == t!("tools6-menu-align-to-selection"))
+        matches!(e, MenuEntry::Submenu(name, _) if *name == t!("menu-align-to-selection"))
     });
     assert!(found);
 }
@@ -819,7 +819,7 @@ fn a_locked_group_locks_its_layers() {
     assert!(doc(&h).active_layer().image() == &before);
     assert_eq!(steps(&h), n);
     let (group, name) = (doc(&h).layers[2].name.clone(), doc(&h).active_layer().name.clone());
-    let says = t!("tools6-status-group-locked", name = name.as_str(), group = group.as_str());
+    let says = t!("tool-status-group-locked", name = name.as_str(), group = group.as_str());
     assert!(h.state().status.contains(&says), "{}", h.state().status);
     assert!(h.state().workspace.error_status.is_some(), "a warning");
     // The Brush: blocked before the click.
@@ -847,7 +847,7 @@ fn edit_commands_on_a_layer_in_a_hidden_group_name_the_group() {
     let name = doc(&h).active_layer().name.clone();
     assert_eq!(
         h.state().status,
-        t!("tools6-status-group-hidden", name = name.as_str(), group = group.as_str())
+        t!("tool-status-group-hidden", name = name.as_str(), group = group.as_str())
     );
     assert!(h.state().workspace.error_status.is_some(), "a warning");
 }
@@ -858,7 +858,7 @@ fn hiding_several_layers_is_named_for_several() {
     h.state_mut().run(Action::ToggleVisibility);
     h.run_steps(1);
     let (names, done) = doc(&h).history();
-    assert_eq!(names[done - 1], t!("ui5-menu-hide-layers"));
+    assert_eq!(names[done - 1], t!("menu-hide-layers"));
 }
 
 #[test]

@@ -960,12 +960,12 @@ impl AtelierApp {
             DialogSpec {
                 pivot: egui::Align2::CENTER_CENTER,
                 width: 380.0,
-                ok: t!("smart4-artboards-replace"),
-                other: Some(t!("smart4-artboards-keep-both")),
+                ok: t!("artboard-export-replace"),
+                other: Some(t!("artboard-export-keep-both")),
                 ..DialogSpec::new("artboards_replace", t!("file-export-title"), center)
             },
             |ui| {
-                ui.label(t!("smart4-artboards-exist", count = count));
+                ui.label(t!("artboard-export-exist", count = count));
             },
         );
         if !(out.ok || out.other || out.cancel) {
@@ -987,7 +987,7 @@ impl AtelierApp {
     ) {
         // One at a time: a second one would write the same files.
         if self.artboards.job.is_some() {
-            self.status_cannot(t!("files3-status-artboards-busy"));
+            self.status_cannot(t!("file-status-artboards-busy"));
             return;
         }
         let (send, receive) = channel();

@@ -770,8 +770,8 @@ impl AtelierApp {
         let layer = doc.active_layer();
         if !doc.shown(doc.active) {
             let message = match self.hidden_group() {
-                Some(group) => tm!("ui5-status-group-hidden", name = layer.name.as_str(), group = group),
-                None => tm!("tools3-status-layer-hidden", name = layer.name.as_str()),
+                Some(group) => tm!("tool-status-group-hidden-paint", name = layer.name.as_str(), group = group),
+                None => tm!("tool-status-layer-hidden", name = layer.name.as_str()),
             };
             self.status_failed(message);
             return true;
@@ -872,9 +872,9 @@ impl AtelierApp {
             return;
         };
         let text = if layer.text.is_some() {
-            t!("tools3-rasterize-text", name = layer.name.as_str())
+            t!("tool-rasterize-text", name = layer.name.as_str())
         } else {
-            t!("tools3-rasterize-shape", name = layer.name.as_str())
+            t!("tool-rasterize-shape", name = layer.name.as_str())
         };
         let center = ctx.content_rect().center();
         let out = super::dialogs::floating_dialog(
@@ -882,7 +882,7 @@ impl AtelierApp {
             super::dialogs::DialogSpec {
                 pivot: egui::Align2::CENTER_CENTER,
                 width: 400.0,
-                ok: t!("tools3-rasterize-ok"),
+                ok: t!("tool-rasterize-ok"),
                 ..super::dialogs::DialogSpec::new(
                     "rasterize_confirm",
                     t!("vector-menu-rasterize"),

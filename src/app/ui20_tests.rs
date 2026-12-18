@@ -683,7 +683,7 @@ fn links_have_room_for_their_ring() {
     let mut h = app();
     h.state_mut().run(Action::Workspace(workspace::Command::About));
     h.run_steps(4);
-    let label = t!("ui3-menu-website");
+    let label = t!("menu-website");
     let r = h.get_by_label(&label).rect();
     let font = egui::FontId::proportional(ui_kit::TEXT_SIZE);
     let text = h.ctx.fonts_mut(|f| f.layout_no_wrap(label.clone(), font, Color32::WHITE).size().x);

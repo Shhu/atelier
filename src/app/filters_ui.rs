@@ -91,7 +91,7 @@ impl Group {
     fn label(self) -> String {
         match self {
             Group::Blur => t!("filter-group-blur"),
-            Group::Distort => t!("distort8-group"),
+            Group::Distort => t!("distort-group"),
             Group::Noise => t!("filter-group-noise"),
             Group::Pixelate => t!("filter-group-pixelate"),
             Group::Render => t!("filter-group-render"),
@@ -117,14 +117,14 @@ pub(super) fn title(kind: FilterKind) -> String {
         FilterKind::GaussianBlur => t!("filter-gaussian-blur"),
         FilterKind::MotionBlur => t!("filter-motion-blur"),
         FilterKind::SurfaceBlur => t!("filter-surface-blur"),
-        FilterKind::Pinch => t!("distort8-pinch"),
-        FilterKind::PolarCoordinates => t!("distort8-polar"),
-        FilterKind::Ripple => t!("distort8-ripple"),
-        FilterKind::Shear => t!("distort8-shear"),
-        FilterKind::Spherize => t!("distort8-spherize"),
-        FilterKind::Twirl => t!("distort8-twirl"),
-        FilterKind::Wave => t!("distort8-wave"),
-        FilterKind::ZigZag => t!("distort8-zigzag"),
+        FilterKind::Pinch => t!("distort-pinch"),
+        FilterKind::PolarCoordinates => t!("distort-polar"),
+        FilterKind::Ripple => t!("distort-ripple"),
+        FilterKind::Shear => t!("distort-shear"),
+        FilterKind::Spherize => t!("distort-spherize"),
+        FilterKind::Twirl => t!("distort-twirl"),
+        FilterKind::Wave => t!("distort-wave"),
+        FilterKind::ZigZag => t!("distort-zigzag"),
         FilterKind::AddNoise => t!("filter-add-noise"),
         FilterKind::DustAndScratches => t!("filter-dust-and-scratches"),
         FilterKind::Median => t!("filter-median"),
@@ -145,14 +145,14 @@ pub(super) fn title(kind: FilterKind) -> String {
 /// What the command palette also finds a filter by.
 pub(super) fn keywords(kind: FilterKind) -> String {
     match kind {
-        FilterKind::Pinch => t!("distort8-keywords-pinch"),
-        FilterKind::PolarCoordinates => t!("distort8-keywords-polar"),
-        FilterKind::Ripple => t!("distort8-keywords-ripple"),
-        FilterKind::Shear => t!("distort8-keywords-shear"),
-        FilterKind::Spherize => t!("distort8-keywords-spherize"),
-        FilterKind::Twirl => t!("distort8-keywords-twirl"),
-        FilterKind::Wave => t!("distort8-keywords-wave"),
-        FilterKind::ZigZag => t!("distort8-keywords-zigzag"),
+        FilterKind::Pinch => t!("palette-keywords-pinch"),
+        FilterKind::PolarCoordinates => t!("palette-keywords-polar"),
+        FilterKind::Ripple => t!("palette-keywords-ripple"),
+        FilterKind::Shear => t!("palette-keywords-shear"),
+        FilterKind::Spherize => t!("palette-keywords-spherize"),
+        FilterKind::Twirl => t!("palette-keywords-twirl"),
+        FilterKind::Wave => t!("palette-keywords-wave"),
+        FilterKind::ZigZag => t!("palette-keywords-zigzag"),
         _ => String::new(),
     }
 }
@@ -830,7 +830,7 @@ impl AtelierApp {
                     doc.end_paint();
                     doc.discard_step();
                     let kind = a.filter.kind();
-                    let text = tm!("fx3-filter-failed", name = Message::of(|| title(kind)));
+                    let text = tm!("filter-status-failed", name = Message::of(|| title(kind)));
                     self.actions
                         .step_stopped(Stopped::Failed(text.shown.clone()));
                     self.status_failed(text);
@@ -867,14 +867,14 @@ impl AtelierApp {
                         let text = match &failed {
                             LayerPreview::Adjust(a) => {
                                 let name = Message::of(|| a.title());
-                                tm!("fx4-preview-failed", name = name)
+                                tm!("filter-status-preview-failed", name = name)
                             }
                             LayerPreview::Transparency(_) => {
                                 let name = Message::of(|| t!("dialog-transparency-title"));
-                                tm!("fx4-preview-failed", name = name)
+                                tm!("filter-status-preview-failed", name = name)
                             }
                             LayerPreview::Fade(_) | LayerPreview::Filter(_) => {
-                                tm!("fx4-preview-failed-any")
+                                tm!("filter-status-preview-failed-any")
                             }
                         };
                         self.filters.adjust_failed = Some((failed, layer, rev));
@@ -1034,7 +1034,7 @@ impl AtelierApp {
             None => {
                 let adjustment = a.adjustment;
                 let text = tm!(
-                    "fx3-filter-failed",
+                    "filter-status-failed",
                     name = Message::of(|| adjustment.title())
                 );
                 self.actions
@@ -1100,10 +1100,10 @@ impl AtelierApp {
         }
         let name = doc.active_layer().name.as_str();
         Some(match (self.hidden_group(), filter) {
-            (Some(group), true) => tm!("tools6-status-group-hidden-filter", name = name, group = group),
-            (Some(group), false) => tm!("tools6-status-group-hidden", name = name, group = group),
-            (None, true) => tm!("fx3-filter-layer-hidden", name = name),
-            (None, false) => tm!("fx4-layer-hidden", name = name),
+            (Some(group), true) => tm!("tool-status-group-hidden-filter", name = name, group = group),
+            (Some(group), false) => tm!("tool-status-group-hidden", name = name, group = group),
+            (None, true) => tm!("filter-status-layer-hidden", name = name),
+            (None, false) => tm!("adjust-status-layer-hidden", name = name),
         })
     }
 
@@ -1409,7 +1409,7 @@ impl AtelierApp {
                     dialog.failed = Some(job.key);
                     let kind = dialog.filter.kind();
                     let name = Message::of(|| title(kind));
-                    self.status_failed(tm!("fx3-filter-failed", name = name));
+                    self.status_failed(tm!("filter-status-failed", name = name));
                 }
             }
             _ => {}
@@ -1750,11 +1750,11 @@ fn settings(ui: &mut egui::Ui, filter: &mut Filter, tones: &mut bool, size: (u32
             whole(ui, &amount, a, -999.0..=999.0, &percent, d);
             gap_between_blocks(ui);
             block(ui, |ui| {
-                ui_kit::field_label(ui, &t!("distort8-size"));
+                ui_kit::field_label(ui, &t!("distort-size"));
                 let (s, m, l) = (
-                    t!("distort8-size-small"),
-                    t!("distort8-size-medium"),
-                    t!("distort8-size-large"),
+                    t!("distort-size-small"),
+                    t!("distort-size-medium"),
+                    t!("distort-size-large"),
                 );
                 full_segmented(
                     ui,
@@ -1777,12 +1777,12 @@ fn settings(ui: &mut egui::Ui, filter: &mut Filter, tones: &mut bool, size: (u32
             choice(
                 ui,
                 "distort8_mode",
-                &t!("distort8-mode"),
+                &t!("distort-mode"),
                 mode,
                 &[
-                    (SpherizeMode::Normal, t!("distort8-mode-normal")),
-                    (SpherizeMode::HorizontalOnly, t!("distort8-mode-horizontal")),
-                    (SpherizeMode::VerticalOnly, t!("distort8-mode-vertical")),
+                    (SpherizeMode::Normal, t!("distort-mode-normal")),
+                    (SpherizeMode::HorizontalOnly, t!("distort-mode-horizontal")),
+                    (SpherizeMode::VerticalOnly, t!("distort-mode-vertical")),
                 ],
             );
         }
@@ -1790,16 +1790,16 @@ fn settings(ui: &mut egui::Ui, filter: &mut Filter, tones: &mut bool, size: (u32
             choice(
                 ui,
                 "distort8_conversion",
-                &t!("distort8-conversion"),
+                &t!("distort-conversion"),
                 conversion,
                 &[
                     (
                         PolarConversion::RectangularToPolar,
-                        t!("distort8-rectangular-to-polar"),
+                        t!("distort-rectangular-to-polar"),
                     ),
                     (
                         PolarConversion::PolarToRectangular,
-                        t!("distort8-polar-to-rectangular"),
+                        t!("distort-polar-to-rectangular"),
                     ),
                 ],
             );
@@ -1821,17 +1821,17 @@ fn settings(ui: &mut egui::Ui, filter: &mut Filter, tones: &mut bool, size: (u32
         ) => {
             whole(ui, &amount, a, -100.0..=100.0, &percent, da);
             gap_between_blocks(ui);
-            whole(ui, &t!("distort8-ridges"), ridges, 1.0..=20.0, "", dr);
+            whole(ui, &t!("distort-ridges"), ridges, 1.0..=20.0, "", dr);
             gap_between_blocks(ui);
             choice(
                 ui,
                 "distort8_style",
-                &t!("distort8-style"),
+                &t!("distort-style"),
                 style,
                 &[
-                    (ZigZagStyle::AroundCenter, t!("distort8-around-center")),
-                    (ZigZagStyle::OutFromCenter, t!("distort8-out-from-center")),
-                    (ZigZagStyle::PondRipples, t!("distort8-pond-ripples")),
+                    (ZigZagStyle::AroundCenter, t!("distort-around-center")),
+                    (ZigZagStyle::OutFromCenter, t!("distort-out-from-center")),
+                    (ZigZagStyle::PondRipples, t!("distort-pond-ripples")),
                 ],
             );
         }
@@ -1840,7 +1840,7 @@ fn settings(ui: &mut egui::Ui, filter: &mut Filter, tones: &mut bool, size: (u32
             gap_between_blocks(ui);
             if ui_kit::button(
                 ui,
-                &t!("distort8-shear-default"),
+                &t!("distort-shear-default"),
                 ui_kit::Kind::Normal,
                 None,
                 true,
@@ -1904,7 +1904,7 @@ fn wave_settings(ui: &mut egui::Ui, w: &mut crate::filters::Wave, d: &crate::fil
     };
     row(
         ui,
-        t!("distort8-generators"),
+        t!("distort-generators"),
         &mut w.generators,
         "",
         d.generators,
@@ -1912,14 +1912,14 @@ fn wave_settings(ui: &mut egui::Ui, w: &mut crate::filters::Wave, d: &crate::fil
     let min = w.wavelength_min;
     row(
         ui,
-        t!("distort8-wavelength-min"),
+        t!("distort-wavelength-min"),
         &mut w.wavelength_min,
         " px",
         d.wavelength_min,
     );
     row(
         ui,
-        t!("distort8-wavelength-max"),
+        t!("distort-wavelength-max"),
         &mut w.wavelength_max,
         " px",
         d.wavelength_max,
@@ -1928,14 +1928,14 @@ fn wave_settings(ui: &mut egui::Ui, w: &mut crate::filters::Wave, d: &crate::fil
     let min = w.amplitude_min;
     row(
         ui,
-        t!("distort8-amplitude-min"),
+        t!("distort-amplitude-min"),
         &mut w.amplitude_min,
         " px",
         d.amplitude_min,
     );
     row(
         ui,
-        t!("distort8-amplitude-max"),
+        t!("distort-amplitude-max"),
         &mut w.amplitude_max,
         " px",
         d.amplitude_max,
@@ -1943,12 +1943,12 @@ fn wave_settings(ui: &mut egui::Ui, w: &mut crate::filters::Wave, d: &crate::fil
     keep_ordered(&mut w.amplitude_min, &mut w.amplitude_max, min);
     for (label, value, default) in [
         (
-            t!("distort8-scale-horizontal"),
+            t!("distort-scale-horizontal"),
             &mut w.scale_horizontal,
             d.scale_horizontal,
         ),
         (
-            t!("distort8-scale-vertical"),
+            t!("distort-scale-vertical"),
             &mut w.scale_vertical,
             d.scale_vertical,
         ),
@@ -1957,11 +1957,11 @@ fn wave_settings(ui: &mut egui::Ui, w: &mut crate::filters::Wave, d: &crate::fil
         gap_between_blocks(ui);
     }
     block(ui, |ui| {
-        ui_kit::field_label(ui, &t!("distort8-type"));
+        ui_kit::field_label(ui, &t!("distort-type"));
         let (sine, triangle, square) = (
-            t!("distort8-type-sine"),
-            t!("distort8-type-triangle"),
-            t!("distort8-type-square"),
+            t!("distort-type-sine"),
+            t!("distort-type-triangle"),
+            t!("distort-type-square"),
         );
         full_segmented(
             ui,
@@ -1978,7 +1978,7 @@ fn wave_settings(ui: &mut egui::Ui, w: &mut crate::filters::Wave, d: &crate::fil
     gap_between_blocks(ui);
     if ui_kit::button(
         ui,
-        &t!("distort8-randomize"),
+        &t!("distort-randomize"),
         ui_kit::Kind::Normal,
         None,
         true,
@@ -2005,7 +2005,7 @@ fn keep_ordered(min: &mut f32, max: &mut f32, min_before: f32) {
 fn shear_curve(ui: &mut egui::Ui, s: &mut Shear) {
     let width = ui.available_width().min(SQUARE);
     let (rect, response) = ui.allocate_exact_size(vec2(width, 160.0), Sense::click_and_drag());
-    let name = t!("distort8-shear-curve");
+    let name = t!("distort-shear-curve");
     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Other, true, &name));
     let to_screen = |p: [f32; 2]| {
         pos2(
@@ -2088,7 +2088,7 @@ fn shear_curve(ui: &mut egui::Ui, s: &mut Shear) {
         painter.circle_filled(to_screen(p), 3.5, color::ACCENT);
     }
     painter.rect_stroke(rect, 0.0, grid, StrokeKind::Inside);
-    response.on_hover_text(t!("distort8-shear-tip"));
+    response.on_hover_text(t!("distort-shear-tip"));
 }
 
 /// Smart Sharpen: amount, radius, noise, blur to remove; shadows and
@@ -2448,7 +2448,7 @@ mod tests {
                 _ => None,
             })
             .collect();
-        let group = t!("distort8-group");
+        let group = t!("distort-group");
         let at = names.iter().position(|n| *n == group).expect("group");
         assert_eq!(names[at - 1], t!("filter-group-blur"));
         assert_eq!(names[at + 1], t!("filter-group-noise"));
@@ -2562,7 +2562,7 @@ mod tests {
                 // one too, above the buttons.
                 if kind == FilterKind::Wave {
                     let ok = h.get_by_label(&t!("dialog-ok")).rect();
-                    let below = h.get_by_label(&t!("distort8-randomize")).rect();
+                    let below = h.get_by_label(&t!("distort-randomize")).rect();
                     assert!(below.top() >= ok.top(), "{what}: {below:?}");
                     h.hover_at(pos2(ok.left() - 150.0, ok.top() - 150.0));
                     h.run_steps(1);
@@ -2573,7 +2573,7 @@ mod tests {
                         phase: egui::TouchPhase::Move,
                     });
                     h.run_steps(30);
-                    let below = h.get_by_label(&t!("distort8-randomize")).rect();
+                    let below = h.get_by_label(&t!("distort-randomize")).rect();
                     assert!(below.bottom() <= ok.top(), "{what}: {below:?} scrolled");
                 }
                 // Cancel, then OK, both by the pointer.
@@ -2629,7 +2629,7 @@ mod tests {
         };
         let straight = curve(&h);
         assert_eq!(straight.used().len(), 2);
-        let r = h.get_by_label(&t!("distort8-shear-curve")).rect();
+        let r = h.get_by_label(&t!("distort-shear-curve")).rect();
         let drag = |h: &mut Harness<'static, AtelierApp>, from: Pos2, to: Pos2| {
             h.hover_at(from);
             h.run_steps(1);
@@ -2814,7 +2814,7 @@ mod tests {
         let name = app.doc.as_ref().unwrap().active_layer().name.clone();
         assert_eq!(
             app.status,
-            t!("fx3-filter-layer-hidden", name = name.as_str())
+            t!("filter-status-layer-hidden", name = name.as_str())
         );
     }
 

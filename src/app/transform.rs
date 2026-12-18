@@ -684,7 +684,7 @@ impl AtelierApp {
         match cmd {
             // Every command but Again (which repeats a layer's transform).
             _ if !matches!(cmd, Command::Again) && self.path_transform_wanted() => {
-                self.status_cannot(t!("tools5-status-path-transform"));
+                self.status_cannot(t!("tool-status-path-transform"));
             }
             Command::Free => {
                 self.enter_transform();
@@ -779,7 +779,7 @@ impl AtelierApp {
         let Some(src) = self.transform_source() else {
             if quick {
                 self.selection = self.xform.quick.selection.take();
-                self.status_cannot(t!("xform-status-nothing", name = t!("qm6-quick-mask-name")));
+                self.status_cannot(t!("xform-status-nothing", name = t!("quick-mask-name")));
                 return false;
             }
             let name = self.doc.as_ref().map(|d| d.active_layer().name.clone());
@@ -1601,7 +1601,7 @@ impl AtelierApp {
         // to be changed or cancelled.
         if let Some(i) = doc.tile_cant_follow(&layers, &t) {
             let name = doc.layers[i].name.clone();
-            self.status_cannot(t!("pattern11-why-distort", name = name));
+            self.status_cannot(t!("pattern-why-distort", name = name));
             return true;
         }
         let lift = self.xform.lift.take();
@@ -1625,7 +1625,7 @@ impl AtelierApp {
             .take()
             .unwrap_or_else(|| self.xform.mode.label());
         let layer = if quick {
-            t!("qm6-quick-mask-name")
+            t!("quick-mask-name")
         } else {
             doc.active_layer().name.clone()
         };

@@ -522,7 +522,7 @@ fn export_settings(
             help(
                 ui,
                 &t!(
-                    "files3-export-no-metadata",
+                    "file-export-no-metadata",
                     format = d.options.format.name()
                 ),
             );
@@ -790,7 +790,7 @@ mod tests {
     #[test]
     fn a_job_that_failed_is_said() {
         let (mut h, _) = app("failed");
-        let failed = t!("fix18-jobs-failed", name = t!("file-export-title"));
+        let failed = t!("jobs-status-failed", name = t!("file-export-title"));
         let panics = |_: &_, _: &_| -> RgbaImage { panic!("flatten") };
         let ctx = h.ctx.clone();
         let mut d = ExportDialog::new(ExportOptions::default());

@@ -555,7 +555,7 @@ impl AtelierApp {
             return self.sync_selection();
         }
         self.selection = Some(moved);
-        self.commit_selection(Some(t!("hist3-move-selection")));
+        self.commit_selection(Some(t!("history-move-selection")));
     }
 
     /// Magic Wand: on click, the pixels of similar color.
@@ -1046,7 +1046,7 @@ impl AtelierApp {
                 .as_ref()
                 .is_some_and(|d| !d.active_layer().has_pixels())
         {
-            self.status_cannot(t!("tools3-status-remove-background-pixels"));
+            self.status_cannot(t!("tool-status-remove-background-pixels"));
             return;
         }
         let then = if remove_background {
@@ -1141,9 +1141,9 @@ impl AtelierApp {
             return;
         };
         self.status.set(if job.remove_from.is_some() {
-            t!("selection14-remove-background-stopped")
+            t!("sel-status-remove-background-stopped")
         } else {
-            t!("selection14-subject-stopped")
+            t!("sel-status-subject-stopped")
         });
     }
 
@@ -1219,7 +1219,7 @@ impl AtelierApp {
         // Undone or redone meanwhile: found in another image, and recording
         // it would wipe the redo list. Steps recorded forward don't matter.
         if !doc.history_follows(job.generation) {
-            self.status_cannot(t!("hist5-subject-undone"));
+            self.status_cannot(t!("history-subject-undone"));
             return;
         }
         // The user selected something else meanwhile: theirs stays.
@@ -1229,14 +1229,14 @@ impl AtelierApp {
             _ => false,
         };
         if job.remove_from.is_none() && !unchanged {
-            self.status_cannot(t!("hist5-subject-selection-changed"));
+            self.status_cannot(t!("history-subject-selection-changed"));
             return;
         }
         // The image changed during the search (rotated, resized, painted,
         // a layer moved): found where it no longer is, searched again.
         if job.remove_from.is_none() && super::object_select::fingerprint(doc) != job.fingerprint {
             self.start_subject(false, job.use_ai);
-            self.status.set(t!("hist6-subject-searching-again"));
+            self.status.set(t!("history-subject-searching-again"));
             return;
         }
         let remove_from = job.remove_from;
@@ -1262,7 +1262,7 @@ impl AtelierApp {
             None => {
                 let canvas = doc.full_rect();
                 let found = Selection::from_mask(&mask, (0, 0)).and_then(|s| s.within(canvas));
-                self.sel.step_name = Some(t!("hist3-select-subject"));
+                self.sel.step_name = Some(t!("history-select-subject"));
                 self.apply_selection(found, SelectMode::Replace);
                 self.status.set(match note {
                     Some(note) => t!("select-subject-selected-note", note = note),

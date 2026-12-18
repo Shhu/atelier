@@ -568,7 +568,7 @@ impl AtelierApp {
 
     /// Rotate View tool: the angle, Reset View, Rotate All Windows.
     pub(super) fn rotate_view_options(&mut self, ui: &mut egui::Ui) {
-        let label = t!("view8-rotation-angle");
+        let label = t!("view-rotation-angle");
         let label_w = ui
             .painter()
             .layout_no_wrap(label.clone(), ui_kit::medium(11.0), ui_kit::color::LABEL)
@@ -584,7 +584,7 @@ impl AtelierApp {
         }
         if ui_kit::button(
             ui,
-            &t!("view8-reset-view"),
+            &t!("view-reset"),
             ui_kit::Kind::Normal,
             None,
             has_doc && self.view_turn.angle != 0.0,
@@ -594,7 +594,7 @@ impl AtelierApp {
             self.set_view_angle(0.0);
         }
         let mut all = self.rulers.settings.rotate_all_windows;
-        if ui_kit::checkbox(ui, &mut all, &t!("view8-rotate-all-windows")).changed() {
+        if ui_kit::checkbox(ui, &mut all, &t!("view-rotate-all-windows")).changed() {
             self.rulers.set_rotate_all_windows(all);
             if all {
                 self.set_view_angle(self.view_turn.angle);

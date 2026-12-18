@@ -109,7 +109,7 @@ impl AtelierApp {
                 super::models_window::download_chips(ui, &mut self.downloads);
                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                     let welcome = t!(
-                        "ui3-status-welcome",
+                        "app-status-welcome",
                         new = keys::shortcut(ui.ctx(), &new_document::SHORTCUT_NEW),
                         open = keys::shortcut(ui.ctx(), &SHORTCUT_OPEN)
                     );
@@ -231,14 +231,14 @@ impl AtelierApp {
             // options bar prepares.
             Tool::Transform if !self.free_transform => {
                 let mut hints = vec![
-                    (shift, t!("input3-hint-axis")),
-                    (alt, t!("input3-hint-copy")),
+                    (shift, t!("hint-move-axis")),
+                    (alt, t!("hint-move-copy")),
                     (
                         ctrl,
                         if self.auto_select {
-                            t!("input3-hint-selected-layers")
+                            t!("hint-move-selected-layers")
                         } else {
-                            t!("input3-hint-pick-layer")
+                            t!("hint-move-pick-layer")
                         },
                     ),
                     pair("1…0", t!("hint-layer-opacity")),
@@ -376,14 +376,14 @@ impl AtelierApp {
                 (alt_click, t!("hint-background")),
             ],
             Tool::ColorSampler => vec![
-                (click, t!("panels8-hint-add-sampler")),
-                (t!("hint-key-drag"), t!("panels8-hint-move-sampler")),
-                (alt_click, t!("panels8-hint-delete-sampler")),
+                (click, t!("info-hint-add-sampler")),
+                (t!("hint-key-drag"), t!("info-hint-move-sampler")),
+                (alt_click, t!("info-hint-delete-sampler")),
             ],
             Tool::Ruler => vec![
-                (t!("hint-key-drag"), t!("panels8-hint-measure")),
+                (t!("hint-key-drag"), t!("ruler-hint-measure")),
                 (shift, t!("paint-hint-45")),
-                (alt, t!("panels8-hint-protractor")),
+                (alt, t!("ruler-hint-protractor")),
             ],
             Tool::Text if self.typing_on_canvas() => vec![
                 (
@@ -413,7 +413,7 @@ impl AtelierApp {
                 (alt_click, t!("artboard-hint-duplicate")),
             ],
             Tool::Canvas => vec![
-                (t!("hint-key-drag"), t!("crop8-hint-turn")),
+                (t!("hint-key-drag"), t!("crop-hint-turn")),
                 (ctrl, t!("hint-no-snap")),
                 (shift, t!("hint-keep-ratio")),
                 (alt, t!("hint-from-center")),
@@ -424,14 +424,14 @@ impl AtelierApp {
                 self.vector_hints(ctx)
             }
             Tool::RotateView => vec![
-                (t!("hint-key-drag"), t!("view8-hint-rotate")),
+                (t!("hint-key-drag"), t!("view-hint-rotate")),
                 (
                     keys::combo(ctx, Modifiers::SHIFT, &t!("hint-key-drag")),
-                    t!("view8-hint-steps"),
+                    t!("view-hint-steps"),
                 ),
             ]
             .into_iter()
-            .chain((!over).then(|| (keys::key(Key::Escape), t!("view8-hint-reset"))))
+            .chain((!over).then(|| (keys::key(Key::Escape), t!("view-hint-reset"))))
             .collect(),
             Tool::Hand | Tool::Zoom => {
                 let mut hints = Vec::new();
@@ -458,7 +458,7 @@ impl AtelierApp {
             hints.push((keys::key(Key::Enter), t!("hint-apply")));
             hints.push((keys::key(Key::Escape), t!("hint-cancel")));
         } else if self.subject_searching() {
-            hints.push((keys::key(Key::Escape), t!("selection14-hint-stop-search")));
+            hints.push((keys::key(Key::Escape), t!("sel-hint-stop-search")));
         }
         hints
     }

@@ -267,7 +267,7 @@ impl AtelierApp {
         } else {
             SelectMode::Replace
         };
-        self.sel.step_name = Some(t!("hist3-make-selection"));
+        self.sel.step_name = Some(t!("history-make-selection"));
         self.select_later(Then::Select(mode), pixels, move || {
             path_selection(&path, canvas, s.feather, s.antialias)
         });
@@ -287,7 +287,7 @@ impl AtelierApp {
         };
         if s.content == FillContent::Pattern {
             let Some(pattern) = self.patterns.library.get(s.pattern).cloned() else {
-                self.status_cannot(t!("pattern8-why-missing"));
+                self.status_cannot(t!("pattern-why-missing"));
                 return;
             };
             let Some(doc) = &mut self.doc else { return };
@@ -520,25 +520,25 @@ impl AtelierApp {
                     let buttons = [
                         (
                             icon::PAINT_BUCKET,
-                            t!("input3-fill-path-tip", alt = alt.clone()),
+                            t!("path-fill-tip", alt = alt.clone()),
                             PathCommand::FillPath,
                             any,
                         ),
                         (
                             icon::PAINT_BRUSH,
-                            t!("input3-stroke-path-tip", alt = alt.clone()),
+                            t!("path-stroke-tip", alt = alt.clone()),
                             PathCommand::StrokePath,
                             any,
                         ),
                         (
                             icon::SELECTION,
-                            t!("input3-make-selection-tip", alt = alt.clone()),
+                            t!("path-make-selection-tip", alt = alt.clone()),
                             PathCommand::MakeSelection,
                             any,
                         ),
                         (
                             icon::BEZIER_CURVE,
-                            t!("input3-make-work-path-tip", alt = alt.clone()),
+                            t!("path-make-work-path-tip", alt = alt.clone()),
                             PathCommand::MakeWorkPath,
                             has_selection,
                         ),
@@ -589,7 +589,7 @@ impl AtelierApp {
                         .expect("document");
                     let mode = self.load_mode(m.shift, m.alt);
                     let pixels = path.bounds().map_or(0, |b| (b.width() * b.height()) as u64);
-                    self.sel.step_name = Some(t!("hist3-make-selection"));
+                    self.sel.step_name = Some(t!("history-make-selection"));
                     self.select_later(Then::Select(mode), pixels, move || {
                         path_selection(&path, canvas, 0.0, true)
                     });

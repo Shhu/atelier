@@ -2387,7 +2387,7 @@ impl Document {
             return false;
         };
         let name = self.next_layer_name();
-        self.add_layer_as(t!("input6-hist-stamp-visible"), name, image, (r.x, r.y));
+        self.add_layer_as(t!("history-stamp-visible"), name, image, (r.x, r.y));
         true
     }
 
@@ -3156,7 +3156,7 @@ impl Document {
         self.active = self.layers.iter().position(|l| l.id == made_id).unwrap_or(made);
         if cleared {
             self.join_since(mark);
-            self.rename_last_step(t!("input6-hist-layer-via-cut"));
+            self.rename_last_step(t!("history-layer-via-cut"));
         }
         true
     }

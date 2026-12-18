@@ -102,7 +102,7 @@ impl AtelierApp {
                         .into_iter()
                         .map(|(title, entries)| MenuEntry::Submenu(title, entries))
                         .collect();
-                    let name = t!("ui11-menu-more");
+                    let name = t!("menu-more");
                     let (response, _) = egui::containers::menu::MenuButton::new(MORE_MENUS)
                         .config(config())
                         .ui(ui, |ui| popup(ui, MORE_MENUS, &entries, &mut action));

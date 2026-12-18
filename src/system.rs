@@ -89,14 +89,14 @@ pub fn flatpak() -> bool {
 pub fn startup_failed(error: &eframe::Error) {
     let log = crate::diag::log_file();
     let message = tm!(
-        "platforms14-startup-failed",
+        "app-startup-failed",
         error = error.to_string(),
         log = log.display().to_string()
     );
     crate::diag::error(message.clone());
     eprintln!("{}", message.shown);
     #[cfg(windows)]
-    message_box(&crate::i18n::t!("platforms14-startup-failed-title"), &message.shown);
+    message_box(&crate::i18n::t!("app-startup-failed-title"), &message.shown);
 }
 
 #[cfg(windows)]

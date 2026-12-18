@@ -91,7 +91,7 @@ fn define_pattern_takes_the_visible_pixels_of_the_selection() {
     settle(&mut h, |a| {
         a.patterns.define.as_ref().is_some_and(|d| d.image_ready())
     });
-    let name = t!("pattern8-default-name", number = 1);
+    let name = t!("pattern-default-name", number = 1);
     assert_eq!(h.state().patterns.define.as_ref().unwrap().name(), name);
     // The window's OK.
     h.key_press(Key::Enter);
@@ -123,7 +123,7 @@ fn define_pattern_is_refused_with_a_reason() {
     app.selection = crate::selection::Selection::ellipse(ellipse, canvas, true);
     assert!(app.selection.is_some());
     let why = app.define_pattern_refusal().unwrap();
-    assert_eq!(why, t!("pattern8-why-rectangle"));
+    assert_eq!(why, t!("pattern-why-rectangle"));
     assert_eq!(app.why_unavailable(Action::DefinePattern), why);
     app.run(Action::DefinePattern);
     assert!(app.patterns.define.is_none());
@@ -147,7 +147,7 @@ fn a_fully_transparent_area_defines_nothing() {
     let count = h.state().patterns.library.items.len();
     h.state_mut().run(Action::DefinePattern);
     settle(&mut h, |a| a.patterns.define.is_none());
-    assert_eq!(h.state().status, t!("pattern8-status-empty"));
+    assert_eq!(h.state().status, t!("pattern-status-empty"));
     assert_eq!(h.state().patterns.library.items.len(), count);
 }
 
@@ -269,7 +269,7 @@ fn a_recorded_pattern_fill_plays_back_or_says_it_is_missing() {
     // That pattern gone: the step says so.
     let app = h.state_mut();
     app.patterns.library.remove(id);
-    assert_eq!(app.play_step(&step, false), Err(t!("pattern8-why-missing")));
+    assert_eq!(app.play_step(&step, false), Err(t!("pattern-why-missing")));
 }
 
 #[test]
@@ -284,7 +284,7 @@ fn a_pattern_fill_layer_lays_the_tile_and_follows_the_layer_when_linked() {
     assert_eq!(doc.layers.len(), 2);
     assert_eq!(
         doc.active_layer().name,
-        t!("pattern8-fill-name", number = 1)
+        t!("pattern-fill-name", number = 1)
     );
     let LayerKind::Fill(Fill::Pattern(f)) = &doc.active_layer().kind else {
         panic!("{:?}", doc.active_layer().kind);
@@ -388,7 +388,7 @@ fn the_layer_style_page_and_the_picker_show_and_choose() {
     let doc = h.state_mut().doc.as_mut().unwrap();
     doc.active_layer_mut().effects.pattern_overlay.enabled = true;
     h.run_steps(2);
-    h.get_by_label(&t!("pattern8-pattern")).click();
+    h.get_by_label(&t!("pattern-label")).click();
     h.run_steps(3);
     h.get_by_label("Tile").click();
     h.run_steps(3);
@@ -421,7 +421,7 @@ fn right_click(h: &mut Harness<'static, AtelierApp>, rect: egui::Rect) {
 fn open_picker(h: &mut Harness<'static, AtelierApp>, id: u64) {
     h.state_mut().fill_dialog = Some(fill_dialog(id));
     h.run_steps(3);
-    h.get_by_label(&t!("pattern8-pattern")).click();
+    h.get_by_label(&t!("pattern-label")).click();
     h.run_steps(3);
 }
 
@@ -433,7 +433,7 @@ fn rename_and_delete_are_reached_by_a_right_click_in_the_picker() {
     open_picker(&mut h, id);
     let rect = h.get_by_label("Tile").rect();
     right_click(&mut h, rect);
-    h.get_by_label(&t!("pattern8-rename")).click();
+    h.get_by_label(&t!("pattern-rename")).click();
     h.run_steps(4);
     assert_eq!(h.state().patterns.rename.as_ref().unwrap().name(), "Tile");
     h.state_mut().patterns.rename = None;
@@ -441,12 +441,12 @@ fn rename_and_delete_are_reached_by_a_right_click_in_the_picker() {
 
     // Delete asks first; Cancel keeps it.
     if h.query_by_label("Tile").is_none() {
-        h.get_by_label(&t!("pattern8-pattern")).click();
+        h.get_by_label(&t!("pattern-label")).click();
         h.run_steps(3);
     }
     let rect = h.get_by_label("Tile").rect();
     right_click(&mut h, rect);
-    h.get_by_label(&t!("pattern8-delete")).click();
+    h.get_by_label(&t!("pattern-delete")).click();
     h.run_steps(4);
     assert!(h.state().patterns.delete.is_some());
     assert_eq!(h.state().patterns.library.items.len(), count);
@@ -460,7 +460,7 @@ fn rename_and_delete_are_reached_by_a_right_click_in_the_picker() {
         name: "Tile".into(),
     });
     h.run_steps(2);
-    h.get_by_label(&t!("pattern9-delete-ok")).click();
+    h.get_by_label(&t!("pattern-delete-ok")).click();
     h.run_steps(3);
     assert!(h.state().patterns.delete.is_none());
     assert_eq!(h.state().patterns.library.items.len(), count - 1);
@@ -483,7 +483,7 @@ fn a_built_in_pattern_is_shown_in_the_current_language() {
     let mut h = app();
     let id = h.state().patterns.library.items[0].id;
     crate::i18n::set_lang(crate::i18n::Lang::Fr);
-    let french = t!("pattern8-builtin-checker");
+    let french = t!("pattern-builtin-checker");
     h.state_mut().fill_dialog = Some(fill_dialog(id));
     h.run_steps(3);
     let found = h.query_by_value(&french).is_some();
@@ -509,7 +509,7 @@ fn define_with_a_selection_off_the_canvas_is_refused() {
     );
     assert_eq!(
         app.define_pattern_refusal(),
-        Some(t!("pattern8-status-empty"))
+        Some(t!("pattern-status-empty"))
     );
     app.run(Action::DefinePattern);
     assert!(app.patterns.define.is_none());
@@ -522,7 +522,7 @@ fn defining_a_tile_already_there_says_so() {
     let count = h.state().patterns.library.items.len();
     h.state_mut().define_tile(&tile(), "Other");
     let app = h.state();
-    assert_eq!(app.status, t!("pattern9-status-already", name = "Tile"));
+    assert_eq!(app.status, t!("pattern-status-already", name = "Tile"));
     assert_eq!(app.patterns.library.items.len(), count);
     assert_eq!(app.patterns.library.get(id).unwrap().name, "Tile");
     // A built-in as well.
@@ -531,7 +531,7 @@ fn defining_a_tile_already_there_says_so() {
     assert_eq!(h.state().patterns.library.items.len(), count);
     assert_eq!(
         h.state().status,
-        t!("pattern9-status-already", name = builtin.name.as_str())
+        t!("pattern-status-already", name = builtin.name.as_str())
     );
 }
 
@@ -549,7 +549,7 @@ fn define_and_new_pattern_fill_are_recorded_and_played() {
     app.play_step(&step, false).unwrap();
     assert_eq!(app.doc.as_ref().unwrap().layers.len(), before + 1);
     app.patterns.library.remove(id);
-    assert_eq!(app.play_step(&step, false), Err(t!("pattern8-why-missing")));
+    assert_eq!(app.play_step(&step, false), Err(t!("pattern-why-missing")));
 
     // Without its dialog: under the recorded name, when the tile is ready.
     let count = app.patterns.library.items.len();
@@ -578,9 +578,9 @@ fn the_offset_fields_set_the_phase_and_snap_brings_it_back() {
         .run(Action::LayerStyle(Some(Style::PatternOverlay)));
     h.run_steps(3);
     // Each is named twice: its label and its field.
-    assert!(h.query_all_by_label(&t!("pattern9-offset-x")).next().is_some());
-    assert!(h.query_all_by_label(&t!("pattern9-offset-y")).next().is_some());
-    h.get_by_label(&t!("pattern8-snap")).click();
+    assert!(h.query_all_by_label(&t!("pattern-offset-x")).next().is_some());
+    assert!(h.query_all_by_label(&t!("pattern-offset-y")).next().is_some());
+    h.get_by_label(&t!("pattern-snap")).click();
     h.run_steps(3);
     let fill = &h
         .state()
@@ -941,7 +941,7 @@ fn the_fields_fit_a_narrow_window() {
     let id = h.state().last_pattern().id;
     h.state_mut().fill_dialog = Some(fill_dialog(id));
     h.run_steps(3);
-    let picker = h.get_by_label(&t!("pattern8-pattern")).rect();
+    let picker = h.get_by_label(&t!("pattern-label")).rect();
     assert!(
         picker.right() <= 660.0 && picker.left() >= 0.0,
         "{picker:?}"
@@ -958,9 +958,9 @@ fn the_fields_fit_a_narrow_window() {
         .run(Action::LayerStyle(Some(Style::PatternOverlay)));
     h.run_steps(3);
     for name in [
-        t!("pattern8-pattern"),
-        t!("pattern8-link"),
-        t!("pattern8-snap"),
+        t!("pattern-label"),
+        t!("pattern-link"),
+        t!("pattern-snap"),
     ] {
         let r = h.get_by_label(&name).rect();
         assert!(r.right() <= 660.0 && r.left() >= 0.0, "{name}: {r:?}");

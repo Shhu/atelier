@@ -143,7 +143,7 @@ fn lock_image_pixels_refuses_painting_and_transforms_but_moves() {
         h.state_mut().run(action);
         assert_eq!(doc(&h).active_layer().rev(), rev, "{action:?}");
     }
-    let refused = t!("layers8-status-pixels-locked", name = "half");
+    let refused = t!("layer-status-pixels-locked", name = "half");
     assert!(h.state().status.contains(&refused), "{}", h.state().status);
     h.state_mut()
         .run(Action::Transform(transform::Command::Free));
@@ -171,7 +171,7 @@ fn lock_position_refuses_moves_and_transforms_but_paints() {
     h.key_press(Key::ArrowRight);
     h.run_steps(1);
     assert_eq!(doc(&h).active_layer().offset, (0, 0));
-    let refused = t!("layers8-status-position-locked", name = "half");
+    let refused = t!("layer-status-position-locked", name = "half");
     assert!(h.state().status.contains(&refused), "{}", h.state().status);
     drag(&mut h, (40.0, 50.0), (60.0, 50.0));
     assert_eq!(doc(&h).active_layer().offset, (0, 0), "not dragged");
@@ -271,14 +271,14 @@ fn last_lock_survives_the_session() {
 #[test]
 fn the_panel_row_toggles_the_locks() {
     let mut h = app();
-    let label = t!("layers8-lock-pixels");
+    let label = t!("layer-lock-pixels");
     h.get_by_label(&label).click();
     h.run_steps(2);
     assert!(doc(&h).active_layer().locks.pixels);
     h.get_by_label(&label).click();
     h.run_steps(2);
     assert!(!doc(&h).active_layer().locks.pixels);
-    h.get_by_label(&t!("layers8-lock-all")).click();
+    h.get_by_label(&t!("layer-lock-all")).click();
     h.run_steps(2);
     assert!(doc(&h).active_layer().locked);
     // Lock All covers the others: greyed and shown on.
@@ -683,7 +683,7 @@ fn ctrl_slash_says_when_it_can_lock_nothing() {
     let l = doc(&h).active_layer();
     assert!(!l.locked && !l.locks.any());
     assert_eq!(steps(&h), n);
-    assert!(h.state().status.contains(&t!("layers8-lock-transparent")));
+    assert!(h.state().status.contains(&t!("layer-lock-transparent")));
 
     // Held by its group's Lock All: the group is named, nothing changes.
     let mut h = app();
@@ -765,9 +765,9 @@ fn refusals_name_the_group_that_has_the_lock() {
     h.state_mut().select_layer(g - 1);
     h.state_mut().run(Action::Adjust(AdjustKind::Invert));
     let status = &h.state().status;
-    let said = t!("locks9-status-group-pixels-locked", name = "half", group = "Outer");
+    let said = t!("layer-status-group-pixels-locked", name = "half", group = "Outer");
     assert!(status.contains(&said), "{status:?}");
-    assert!(!status.contains(&t!("layers8-status-pixels-locked", name = "half")));
+    assert!(!status.contains(&t!("layer-status-pixels-locked", name = "half")));
 }
 
 #[test]
@@ -848,7 +848,7 @@ fn show_transform_controls_is_disabled_when_it_would_do_nothing() {
     let a = doc(&h).active;
     h.state_mut().set_tool(Tool::Transform);
     h.run_steps(2);
-    let label = t!("tools4-show-transform-controls");
+    let label = t!("options-show-transform-controls");
     assert!(!h.get_by_label(&label).accesskit_node().is_disabled());
     doc_mut(&mut h).layers[a].locks.pixels = true;
     h.run_steps(2);
@@ -875,7 +875,7 @@ fn lock_all_looks_solid_and_a_partial_lock_hollow() {
     };
     let partial = Locks { position: true, ..Default::default() };
     let all = lit(true, Locks::default(), t!("panel-unlock-tip"));
-    let part = lit(false, partial, t!("layers8-partial-unlock-tip"));
+    let part = lit(false, partial, t!("layer-partial-unlock-tip"));
     assert!(part > 0 && all > part + 10, "{all} {part}");
 }
 
@@ -1318,5 +1318,5 @@ fn ctrl_slash_names_the_group_that_already_has_the_lock() {
     h.run_steps(1);
     assert_eq!(steps(&h), n);
     let status = h.state().status.to_string();
-    assert!(status.contains("Outer") && status.contains(&t!("layers8-lock-position")), "{status}");
+    assert!(status.contains("Outer") && status.contains(&t!("layer-lock-position")), "{status}");
 }

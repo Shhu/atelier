@@ -43,10 +43,10 @@ impl CropPreset {
 
     pub(super) fn label(self) -> String {
         match self {
-            Self::Ratio => t!("crop8-preset-ratio"),
-            Self::Size => t!("crop8-preset-size"),
-            Self::Original => t!("crop8-preset-original"),
-            Self::Square => format!("1:1 ({})", t!("crop8-preset-square")),
+            Self::Ratio => t!("crop-preset-ratio"),
+            Self::Size => t!("crop-preset-size"),
+            Self::Original => t!("crop-preset-original"),
+            Self::Square => format!("1:1 ({})", t!("crop-preset-square")),
             Self::R4x5 => "4:5 (8:10)".to_owned(),
             Self::R5x7 => "5:7".to_owned(),
             Self::R2x3 => "2:3 (4:6)".to_owned(),
@@ -96,13 +96,13 @@ impl CropOverlay {
 
     pub(super) fn label(self) -> String {
         match self {
-            Self::Thirds => t!("crop8-overlay-thirds"),
-            Self::Grid => t!("crop8-overlay-grid"),
-            Self::Diagonal => t!("crop11-overlay-diagonal"),
-            Self::Triangle => t!("crop11-overlay-triangle"),
-            Self::GoldenRatio => t!("crop11-overlay-golden-ratio"),
-            Self::GoldenSpiral => t!("histogram12-spiral-overlay"),
-            Self::Never => t!("crop8-overlay-none"),
+            Self::Thirds => t!("crop-overlay-thirds"),
+            Self::Grid => t!("crop-overlay-grid"),
+            Self::Diagonal => t!("crop-overlay-diagonal"),
+            Self::Triangle => t!("crop-overlay-triangle"),
+            Self::GoldenRatio => t!("crop-overlay-golden-ratio"),
+            Self::GoldenSpiral => t!("crop-overlay-golden-spiral"),
+            Self::Never => t!("crop-overlay-none"),
         }
     }
 
@@ -661,7 +661,7 @@ impl AtelierApp {
     pub(super) fn crop_turn_to(&mut self, degrees: f32, full: Rect) {
         let from = self.crop.turned_from.or(self.canvas_rect).unwrap_or(full);
         if !fits_max_dimension(full.size(), degrees) {
-            self.status_cannot(t!("crop9-status-too-large"));
+            self.status_cannot(t!("crop-status-too-large"));
             return;
         }
         self.crop.angle = degrees;
@@ -842,7 +842,7 @@ impl AtelierApp {
     pub(super) fn start_rotation(&mut self, degrees: f32) {
         let Some(full) = self.full_rect() else { return };
         if !degrees.is_finite() || !fits_max_dimension(full.size(), degrees) {
-            self.status_cannot(t!("crop9-status-too-large"));
+            self.status_cannot(t!("crop-status-too-large"));
             return;
         }
         self.start_whole(
@@ -1133,7 +1133,7 @@ impl AtelierApp {
         match done {
             Some(done) if same => self.put_whole(done, landing),
             Some(_) => {
-                self.status.set(t!("crop9-status-dropped", name = landing.name.as_str()));
+                self.status.set(t!("crop-status-dropped", name = landing.name.as_str()));
                 give_back(self, &landing.kind);
             }
             None => {
@@ -1141,7 +1141,7 @@ impl AtelierApp {
                 // What was given meanwhile was for its result: it goes too.
                 let held = &mut self.crop.held;
                 (held.frames, held.down) = (Default::default(), false);
-                self.status.set(t!("crop9-status-cancelled", name = landing.name.as_str()));
+                self.status.set(t!("crop-status-cancelled", name = landing.name.as_str()));
                 self.actions.step_stopped(actions_panel::Stopped::Cancelled);
                 give_back(self, &landing.kind);
                 // What was to follow the crop waited for it: it stops too.

@@ -550,7 +550,7 @@ fn edit_transform_with_a_path_selected_leaves_the_layer() {
         h.run_steps(2);
         assert_eq!(steps(&h), n);
         assert!(!h.state().transform_pending());
-        assert_eq!(h.state().status, t!("tools5-status-path-transform"));
+        assert_eq!(h.state().status, t!("tool-status-path-transform"));
     }
 }
 
@@ -672,7 +672,7 @@ fn copies_are_numbered_not_copy_copy() {
     h.run_steps(1);
     assert_eq!(
         doc(&h).active_layer().name,
-        t!("tools5-layer-copy-numbered", name = "Logo", number = 2)
+        t!("layer-copy-numbered", name = "Logo", number = 2)
     );
 }
 
@@ -688,7 +688,7 @@ fn several_copies_are_one_duplicate_layers_step() {
     assert_eq!(steps(&h), n + 1);
     assert_eq!(
         doc(&h).history().0.last().map(|s| s.to_string()),
-        Some(t!("tools5-hist-duplicate-layers"))
+        Some(t!("history-duplicate-layers"))
     );
 }
 
@@ -705,7 +705,7 @@ fn a_hidden_layer_is_not_moved() {
     assert_eq!(doc(&h).active_layer().offset, (100, 100));
     key(&mut h, Key::ArrowRight, Modifiers::NONE);
     assert_eq!(doc(&h).active_layer().offset, (100, 100));
-    assert_eq!(h.state().status, t!("fx4-layer-hidden", name = "Logo"));
+    assert_eq!(h.state().status, t!("adjust-status-layer-hidden", name = "Logo"));
 }
 
 #[test]

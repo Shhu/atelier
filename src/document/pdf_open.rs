@@ -83,7 +83,7 @@ impl Document {
         let import = PdfImport::default_for(&file, path).ok_or(FileError::Damaged)?;
         let doc = Self::from_pdf(&file, path, &import, budget, None, None)?;
         let notes: Vec<String> = (file.pages.len() > 1)
-            .then(|| t!("files4-note-pages"))
+            .then(|| t!("xchg-note-pages"))
             .into_iter()
             .collect();
         let mut doc = doc.ok_or(FileError::Damaged)?;
@@ -168,7 +168,7 @@ mod tests {
             (doc.width(), doc.height(), doc.resolution()),
             (600, 300, 300.0)
         );
-        assert_eq!(opened.notes, [t!("files4-note-pages")]);
+        assert_eq!(opened.notes, [t!("xchg-note-pages")]);
         assert_eq!(doc.flatten().get_pixel(10, 290).0, [255, 0, 0, 255]);
         assert_eq!(
             crate::document::file_size(&path),

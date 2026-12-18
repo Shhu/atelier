@@ -290,7 +290,7 @@ fn escape_stops_the_rendering() {
     let name = files::file_name(&path);
     assert_eq!(
         h.state().status,
-        t!("files6-status-open-cancelled", name = name.as_str())
+        t!("file-status-open-cancelled", name = name.as_str())
     );
 }
 
@@ -308,7 +308,7 @@ fn a_page_needing_more_than_the_free_memory_asks_first() {
     settle(&mut h, |app| app.open_anyway.is_some());
     h.run_steps(3);
     assert_eq!(h.state().tab_count(), 0);
-    h.get_by_label(&t!("files6-open-anyway-ok")).click();
+    h.get_by_label(&t!("file-open-anyway-ok")).click();
     crate::document::set_test_free_memory(None);
     settle(&mut h, opened);
     let doc = h.state().doc.as_ref().unwrap();

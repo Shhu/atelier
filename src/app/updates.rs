@@ -557,7 +557,7 @@ mod tests {
     }
 
     fn check_from_the_help_menu(h: &mut H) {
-        h.get_by_label(&t!("ui3-menu-help")).click();
+        h.get_by_label(&t!("menu-help")).click();
         h.run_steps(4);
         h.get_by_label(&t!("update-menu-check")).click();
         h.run_steps(1);

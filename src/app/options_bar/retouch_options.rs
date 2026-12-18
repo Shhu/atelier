@@ -62,7 +62,7 @@ impl AtelierApp {
                 sample(ui, "clone_sample", &mut r.clone_sample);
                 pressure_size(ui, &mut p.pressure_size);
                 t!(
-                    "input3-clone-hint",
+                    "retouch-clone-hint",
                     alt_click = keys::click(ui.ctx(), Modifiers::ALT)
                 )
             }
@@ -72,7 +72,7 @@ impl AtelierApp {
                 sample(ui, "heal_sample", &mut r.heal_sample);
                 pressure_size(ui, &mut self.paint.pressure_size);
                 t!(
-                    "input3-healing-hint",
+                    "retouch-healing-hint",
                     alt_click = keys::click(ui.ctx(), Modifiers::ALT)
                 )
             }

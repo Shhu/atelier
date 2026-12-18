@@ -60,7 +60,7 @@ pub(super) fn download_chips(ui: &mut egui::Ui, downloads: &mut super::downloads
         let Some(fraction) = downloads.progress(model) else {
             continue;
         };
-        let tip = t!("fx3-download-cancel-tip", name = model.name());
+        let tip = t!("models-download-cancel-tip", name = model.name());
         if ui_kit::icon_button(ui, icon::X, &tip, true).clicked() {
             cancel = Some(model);
         }
@@ -173,7 +173,7 @@ impl AtelierApp {
                     self.find_subject(then == AfterDownload::RemoveBackground);
                 } else {
                     let name = Model::Subject.name();
-                    self.status.set(t!("fx3-model-ready-run-again", name = name));
+                    self.status.set(t!("models-status-ready-run-again", name = name));
                 }
             }
             // The Object Selection tool starts its analysis here.

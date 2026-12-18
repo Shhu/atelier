@@ -425,7 +425,7 @@ fn crop_options_fit_in_a_narrow_window() {
         h.state_mut().crop.overlay = CropOverlay::Grid;
         h.state_mut().set_tool(Tool::Canvas);
         h.run_steps(3);
-        let check = t!("crop8-delete-cropped");
+        let check = t!("crop-delete-cropped");
         let r = h.get_by_label(&check).rect();
         assert!(r.right() <= 660.0, "{lang:?}: {r:?}");
     }
@@ -662,9 +662,9 @@ fn the_whole_bar_stays_on_screen_at_660_for_every_preset() {
             let what = format!("{lang:?} {preset:?}");
             crop_bar_on_screen(&h, &what);
             for name in [
-                t!("crop8-delete-cropped"),
-                t!("crop8-clear"),
-                t!("crop8-straighten-tip"),
+                t!("crop-delete-cropped"),
+                t!("crop-clear"),
+                t!("crop-straighten-tip"),
                 t!("options-apply"),
                 t!("dialog-cancel"),
             ] {
@@ -673,7 +673,7 @@ fn the_whole_bar_stays_on_screen_at_660_for_every_preset() {
                 assert!(r.right() <= 660.0 && r.bottom() <= canvas.top() + 1.0, "{what} {name}: {r:?}");
             }
             if preset == CropPreset::Size {
-                let r = h.get_by_label(&t!("crop8-resolution")).rect();
+                let r = h.get_by_label(&t!("crop-resolution")).rect();
                 assert!(r.right() <= 660.0, "{what}: {r:?}");
             }
         }
@@ -1140,7 +1140,7 @@ fn shift_o_turns_the_golden_spiral_and_the_triangle() {
 #[test]
 fn the_presets_list_has_a_name_and_empty_shows_empty() {
     let h = crop_app();
-    assert!(h.query_by_label(&t!("crop9-preset-name")).is_some(), "named for screen readers");
+    assert!(h.query_by_label(&t!("crop-preset-name")).is_some(), "named for screen readers");
     let label = t!("optbar-width-short");
     let w = h.query_all_by_label(&label).next().expect("the bar's W");
     assert_eq!(w.value().unwrap_or_default(), "", "not 0");
@@ -1197,7 +1197,7 @@ fn a_large_image_rotation_goes_aside_and_cancel_changes_nothing() {
     assert_eq!(doc(&h).history().1, steps);
     assert_eq!(size(&h), (3000, 2000));
     let name = t!("xchg-hist-rotate-canvas");
-    assert_eq!(h.state().status, t!("crop9-status-cancelled", name = name.as_str()));
+    assert_eq!(h.state().status, t!("crop-status-cancelled", name = name.as_str()));
 }
 
 #[test]

@@ -590,7 +590,7 @@ fn select_and_mask_closes_when_its_layer_changes() {
     h.state_mut().select_layer(1);
     h.run_steps(2);
     assert!(h.state().sel.select_mask.is_none());
-    assert_eq!(h.state().status, t!("sel4-mask-target-changed"));
+    assert_eq!(h.state().status, t!("sel-mask-target-changed"));
     assert!(h.state().doc.as_ref().unwrap().layers[1].mask.is_none());
 }
 
@@ -602,7 +602,7 @@ fn select_and_mask_opens_on_an_empty_mask_and_explains_otherwise() {
     h.state_mut().run(Action::Select(Command::SelectAndMask));
     h.run_steps(1);
     assert!(h.state().sel.select_mask.is_none());
-    assert_eq!(h.state().status, t!("sel4-mask-needs-selection"));
+    assert_eq!(h.state().status, t!("sel-mask-needs-selection"));
     let doc = h.state_mut().doc.as_mut().unwrap();
     assert!(doc.add_mask(crate::document::NewMask::HideAll, None));
     h.state_mut().selection = Some(rect(10, 10, 20, 20).into());
@@ -871,7 +871,7 @@ fn quick_mask_notice_in_the_options_bar() {
     assert!(quick_mask_on(&h));
     use egui_kittest::kittest::Queryable as _;
     // Named without its glyph.
-    let label = t!("sel5-options-quick-mask");
+    let label = t!("options-quick-mask");
     h.get_by_label(&label).click();
     h.run_steps(2);
     assert!(!quick_mask_on(&h));
@@ -1104,9 +1104,9 @@ fn esc_stops_the_subject_search() {
         assert!(h.state().subject_job.is_none());
         let shown = h.state().status.to_string();
         let want = if remove_background {
-            t!("selection14-remove-background-stopped")
+            t!("sel-status-remove-background-stopped")
         } else {
-            t!("selection14-subject-stopped")
+            t!("sel-status-subject-stopped")
         };
         assert_eq!(shown, want);
         // A late result changes nothing.

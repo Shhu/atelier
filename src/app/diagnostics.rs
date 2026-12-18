@@ -114,20 +114,20 @@ impl Names {
             return label;
         }
         if let Some(base) = name.strip_suffix(" (AI)") {
-            return t!("ui4-op-ai", name = self.operation(base));
+            return t!("diag-op-ai", name = self.operation(base));
         }
         if let Some(tool) = name.strip_prefix("Stroke end: ") {
-            return t!("ui4-op-stroke", tool = self.tool(tool));
+            return t!("diag-op-stroke", tool = self.tool(tool));
         }
         let upper = |f: &str| f.to_uppercase();
         if let Some(f) = name.strip_prefix("Open: ") {
-            return t!("ui4-op-open", format = upper(f));
+            return t!("diag-op-open", format = upper(f));
         }
         if let Some(f) = name.strip_prefix("Save: ") {
-            return t!("ui4-op-save", format = upper(f));
+            return t!("diag-op-save", format = upper(f));
         }
         if let Some(f) = name.strip_prefix("Export: ") {
-            return t!("ui4-op-export", format = upper(f));
+            return t!("diag-op-export", format = upper(f));
         }
         let filter =
             |k: &str| filters_ui::kind_named(k).map_or_else(|| k.to_owned(), filters_ui::title);
@@ -135,17 +135,17 @@ impl Names {
             .strip_prefix("Filter dialog preview: ")
             .or_else(|| name.strip_prefix("Filter canvas preview: "))
         {
-            return t!("ui4-op-filter-preview", name = filter(k));
+            return t!("diag-op-filter-preview", name = filter(k));
         }
         if let Some(k) = name.strip_prefix("Adjustment preview: ") {
             let kind = crate::pixel_ops::AdjustKind::ALL
                 .into_iter()
                 .find(|a| format!("{a:?}") == k);
             let name = kind.map_or_else(|| k.to_owned(), |a| a.title());
-            return t!("words14-op-adjust-preview", name = name);
+            return t!("diag-op-adjust-preview", name = name);
         }
         if let Some(k) = name.strip_prefix("Filter: ") {
-            return t!("ui4-op-filter", name = filter(k));
+            return t!("diag-op-filter", name = filter(k));
         }
         self.by_english
             .get(name)
@@ -163,14 +163,14 @@ impl Names {
 
     /// What the window was doing during a freeze, in a line.
     fn doing(&self, d: &Doing) -> String {
-        let mut parts = vec![t!("ui4-diag-doing-tool", tool = self.tool(&d.tool))];
+        let mut parts = vec![t!("diag-doing-tool", tool = self.tool(&d.tool))];
         if let Some(dialog) = d.dialog {
-            parts.push(t!("ui4-diag-doing-dialog", name = dialog_label(dialog)));
+            parts.push(t!("diag-doing-dialog", name = dialog_label(dialog)));
         }
         if d.stroke {
-            parts.push(t!("ui4-diag-doing-stroke"));
+            parts.push(t!("diag-doing-stroke"));
         } else if d.pointer_down {
-            parts.push(t!("ui4-diag-doing-pointer"));
+            parts.push(t!("diag-doing-pointer"));
         }
         if !d.ran.is_empty() {
             let ran: Vec<String> = d
@@ -178,11 +178,11 @@ impl Names {
                 .iter()
                 .map(|(name, took)| format!("{} {}", self.operation(name), duration(*took)))
                 .collect();
-            parts.push(t!("ui4-diag-doing-ran", operations = ran.join(", ")));
+            parts.push(t!("diag-doing-ran", operations = ran.join(", ")));
         }
         if !d.jobs.is_empty() {
             let jobs: Vec<String> = d.jobs.iter().map(|j| self.operation(j)).collect();
-            parts.push(t!("ui4-diag-doing-jobs", jobs = jobs.join(", ")));
+            parts.push(t!("diag-doing-jobs", jobs = jobs.join(", ")));
         }
         parts.join(" · ")
     }
@@ -191,32 +191,32 @@ impl Names {
 /// The operations measured under a fixed English name, as shown.
 pub(super) fn static_operation(name: &str) -> Option<String> {
     Some(match name {
-        "History: record step" => t!("ui4-op-history-record"),
-        "History: go to step" => t!("ui4-op-history-go"),
-        "Transform commit" => t!("ui4-op-transform-commit"),
-        "Transform" => t!("ui4-op-transform"),
+        "History: record step" => t!("diag-op-history-record"),
+        "History: go to step" => t!("diag-op-history-go"),
+        "Transform commit" => t!("diag-op-transform-commit"),
+        "Transform" => t!("diag-op-transform"),
         "Crop" => t!("menu-image-crop"),
         "Image Rotation" => t!("menu-image-rotation"),
         "Flip Canvas Horizontal" => t!("menu-image-flip-horizontal"),
         "Flip Canvas Vertical" => t!("menu-image-flip-vertical"),
-        "Selection" => t!("ui4-op-selection"),
-        "Color Range: reduce" => t!("ui4-op-color-range"),
-        "Export As: flatten" => t!("ui4-op-export-flatten"),
-        "Export As: preview" => t!("ui4-op-export-preview"),
-        "Magnetic Lasso edges" => t!("ui4-op-magnetic"),
-        "Camera Raw: read" => t!("ui4-op-raw-read"),
-        "Camera Raw: develop" => t!("ui4-op-raw-develop"),
-        "Camera Raw: preview" => t!("ui4-op-raw-preview"),
-        "Linked files: read" => t!("ui4-op-linked-read"),
-        "Object Selection: hover preview" => t!("ui4-op-objsel-hover"),
-        "Object Selection: pick" => t!("ui4-op-objsel-pick"),
-        "Object Selection: image analysis" => t!("ui4-op-objsel-analysis"),
-        "Smart object rendering" => t!("ui5-op-smart-render"),
-        "Smart filter preview" => t!("ui5-op-smart-preview"),
-        "Layer preview" => t!("words14-op-layer-preview"),
-        "Fade preview" => t!("words14-op-fade-preview"),
-        "Make Transparent preview" => t!("words14-op-transparent-preview"),
-        "Linked file: look" => t!("words14-op-linked-look"),
+        "Selection" => t!("diag-op-selection"),
+        "Color Range: reduce" => t!("diag-op-color-range"),
+        "Export As: flatten" => t!("diag-op-export-flatten"),
+        "Export As: preview" => t!("diag-op-export-preview"),
+        "Magnetic Lasso edges" => t!("diag-op-magnetic"),
+        "Camera Raw: read" => t!("diag-op-raw-read"),
+        "Camera Raw: develop" => t!("diag-op-raw-develop"),
+        "Camera Raw: preview" => t!("diag-op-raw-preview"),
+        "Linked files: read" => t!("diag-op-linked-read"),
+        "Object Selection: hover preview" => t!("diag-op-objsel-hover"),
+        "Object Selection: pick" => t!("diag-op-objsel-pick"),
+        "Object Selection: image analysis" => t!("diag-op-objsel-analysis"),
+        "Smart object rendering" => t!("diag-op-smart-render"),
+        "Smart filter preview" => t!("diag-op-smart-preview"),
+        "Layer preview" => t!("diag-op-layer-preview"),
+        "Fade preview" => t!("diag-op-fade-preview"),
+        "Make Transparent preview" => t!("diag-op-transparent-preview"),
+        "Linked file: look" => t!("diag-op-linked-look"),
         "Vector operation" => t!("diag-op-vector"),
         "Rasterize SVG: preview" => t!("diag-op-svg-preview"),
         "Import PDF: preview" => t!("diag-op-pdf-preview"),
@@ -225,7 +225,7 @@ pub(super) fn static_operation(name: &str) -> Option<String> {
         "Update" => t!("diag-op-update"),
         // F and Shift+F, not in a menu.
         "Workspace(CycleScreenMode(false))" | "Workspace(CycleScreenMode(true))" => {
-            t!("panels8-menu-screen-mode")
+            t!("menu-screen-mode")
         }
         "Select Subject" => format!("{} › {}", t!("menu-select"), t!("menu-select-subject")),
         _ => return None,
@@ -241,20 +241,20 @@ pub(super) fn dialog_label(name: &str) -> String {
         "Filter" => t!("filter-menu"),
         "Liquify" => t!("liquify-title"),
         "Smart Filter" => t!("smart-filters"),
-        "Fade" => t!("adjust8-fade-title"),
-        "Stroke" => t!("adjust8-stroke-title"),
+        "Fade" => t!("fade-title"),
+        "Stroke" => t!("stroke-title"),
         "Fill" => trimmed(t!("menu-edit-fill")),
-        "Define Pattern" => trimmed(t!("pattern8-menu-define")),
-        "Rename Pattern" => t!("pattern8-rename-title"),
-        "Delete Pattern" => t!("pattern9-delete-title"),
+        "Define Pattern" => trimmed(t!("menu-define-pattern")),
+        "Rename Pattern" => t!("pattern-rename-title"),
+        "Delete Pattern" => t!("pattern-delete-title"),
         "Camera Raw" => t!("raw-window-title"),
         "Content-Aware Fill" => trimmed(t!("retouch-menu-content-aware-fill")),
         "Image Size" => trimmed(t!("menu-image-image-size")),
         "Canvas Size" => trimmed(t!("menu-image-canvas-size")),
         "Rotate" => t!("menu-image-rotation"),
         "Export As" => trimmed(t!("file-menu-export-as")),
-        "New Document" => t!("ui4-diag-dialog-new"),
-        "Command Palette" => t!("ui4-diag-dialog-palette"),
+        "New Document" => t!("diag-dialog-new"),
+        "Command Palette" => t!("diag-dialog-palette"),
         "Color" => t!("diag-card-color"),
         "Select" => t!("menu-select"),
         "Automate" => t!("actions-menu-automate"),
@@ -627,12 +627,12 @@ impl AtelierApp {
                     report = ui_kit::button_with_icon(
                         ui,
                         Some(icon::BUG),
-                        &t!("ui4-diag-report"),
+                        &t!("diag-report"),
                         Kind::Primary,
                         None,
                         true,
                     )
-                    .on_hover_text(t!("ui4-diag-report-tip"))
+                    .on_hover_text(t!("diag-report-tip"))
                     .clicked();
                     let copy_label = t!("diag-copy");
                     copy = ui_kit::button_with_icon(
@@ -708,7 +708,7 @@ impl AtelierApp {
         // The report copied, then the page where problems are reported.
         if report {
             ctx.copy_text(self.diagnostics_report());
-            self.status.set(t!("ui4-diag-status-report"));
+            self.status.set(t!("diag-status-report"));
             ctx.open_url(egui::OpenUrl::new_tab(workspace::ISSUES_URL));
         }
         if open_logs && let Err(e) = models_window::open_folder(&diag::log_dir()) {
@@ -1077,7 +1077,7 @@ fn verdict_lines(ui: &mut egui::Ui, snap: &Snapshot) {
         egui::Label::new(
             egui::RichText::new(format!(
                 "{} {}",
-                t!("ui4-diag-what-to-send"),
+                t!("diag-what-to-send"),
                 t!("diag-note")
             ))
             .size(12.0)
@@ -1158,7 +1158,7 @@ fn cards(snap: &Snapshot) -> Vec<Card> {
                 frames = f.frames
             ),
             tip: t!(
-                "ui4-diag-tip-frame",
+                "diag-tip-frame",
                 smooth = duration(SMOOTH),
                 sluggish = duration(SLUGGISH)
             ),
@@ -1167,7 +1167,7 @@ fn cards(snap: &Snapshot) -> Vec<Card> {
         Card {
             glyph: icon::SNOWFLAKE,
             title: t!("diag-card-freezes"),
-            tip: t!("ui4-diag-tip-freezes", freeze = duration(diag::FREEZE)),
+            tip: t!("diag-tip-freezes", freeze = duration(diag::FREEZE)),
             value: minute.len().to_string(),
             detail: t!(
                 "diag-card-freezes-detail",
@@ -1180,18 +1180,18 @@ fn cards(snap: &Snapshot) -> Vec<Card> {
         Card {
             glyph: icon::MEMORY,
             title: t!("diag-card-memory"),
-            tip: t!("ui4-diag-tip-memory"),
+            tip: t!("diag-tip-memory"),
             value: snap
                 .memory
                 .map_or_else(|| "–".to_owned(), |m| i18n::size(m.resident)),
             detail: match snap.memory.and_then(|m| m.private) {
                 Some(p) => t!(
-                    "perf4-diag-memory-detail",
+                    "diag-memory-detail",
                     private = i18n::size(p),
                     display = i18n::size(snap.display_bytes as u64)
                 ),
                 None => t!(
-                    "perf4-diag-memory-display",
+                    "diag-memory-display",
                     display = i18n::size(snap.display_bytes as u64)
                 ),
             },
@@ -1200,7 +1200,7 @@ fn cards(snap: &Snapshot) -> Vec<Card> {
         Card {
             glyph: icon::CLOCK_COUNTER_CLOCKWISE,
             title: t!("diag-card-history"),
-            tip: t!("ui4-diag-tip-history"),
+            tip: t!("diag-tip-history"),
             value: i18n::size(history as u64),
             detail: t!(
                 "diag-card-history-detail",
@@ -1212,7 +1212,7 @@ fn cards(snap: &Snapshot) -> Vec<Card> {
         Card {
             glyph: icon::IMAGES,
             title: t!("diag-card-documents"),
-            tip: t!("ui4-diag-tip-documents"),
+            tip: t!("diag-tip-documents"),
             value: snap.docs.len().to_string(),
             detail: match largest {
                 Some(d) => t!(
@@ -1228,7 +1228,7 @@ fn cards(snap: &Snapshot) -> Vec<Card> {
         Card {
             glyph: icon::SQUARES_FOUR,
             title: t!("diag-card-rendering"),
-            tip: t!("ui4-diag-tip-rendering"),
+            tip: t!("diag-tip-rendering"),
             value: t!("diag-card-rendering-value", tiles = t.last),
             detail: t!(
                 "diag-card-rendering-detail",
@@ -1241,7 +1241,7 @@ fn cards(snap: &Snapshot) -> Vec<Card> {
         Card {
             glyph: icon::SPINNER,
             title: t!("diag-card-jobs"),
-            tip: t!("ui4-diag-tip-jobs"),
+            tip: t!("diag-tip-jobs"),
             value: snap.jobs.len().to_string(),
             detail: if snap.jobs.is_empty() {
                 t!("diag-card-jobs-none")
@@ -1256,7 +1256,7 @@ fn cards(snap: &Snapshot) -> Vec<Card> {
         Card {
             glyph: icon::SPARKLE,
             title: t!("diag-card-ai"),
-            tip: t!("ui4-diag-tip-ai"),
+            tip: t!("diag-tip-ai"),
             value: if devices.is_empty() {
                 t!("diag-ai-unused")
             } else {
@@ -1272,7 +1272,7 @@ fn cards(snap: &Snapshot) -> Vec<Card> {
         Card {
             glyph: icon::PALETTE,
             title: t!("diag-card-color"),
-            tip: t!("ui4-diag-tip-color"),
+            tip: t!("diag-tip-color"),
             value: c.document.clone().unwrap_or_else(|| c.working_rgb.clone()),
             detail: t!(
                 "diag-card-color-detail",
@@ -1288,7 +1288,7 @@ fn cards(snap: &Snapshot) -> Vec<Card> {
         Card {
             glyph: icon::WARNING,
             title: t!("diag-card-log"),
-            tip: t!("ui4-diag-tip-log"),
+            tip: t!("diag-tip-log"),
             value: (snap.warnings + snap.errors).to_string(),
             detail: t!(
                 "diag-card-log-detail",
@@ -1627,7 +1627,7 @@ fn duration(d: Duration) -> String {
 /// "just now" under a second, otherwise "21 s ago".
 fn ago(d: Duration) -> String {
     if d < Duration::from_secs(1) {
-        t!("ui4-diag-just-now")
+        t!("diag-just-now")
     } else {
         t!("diag-ago", duration = duration(d))
     }
@@ -1643,24 +1643,24 @@ fn verdict(snap: &Snapshot) -> (String, bool) {
         .filter(|z| now.saturating_duration_since(z.at) <= MINUTE)
         .count();
     if froze > 0 {
-        (t!("ui4-diag-verdict-froze", count = froze), true)
+        (t!("diag-verdict-froze", count = froze), true)
     } else if snap.errors > 0 {
-        (t!("ui4-diag-verdict-errors", count = snap.errors), true)
+        (t!("diag-verdict-errors", count = snap.errors), true)
     } else if snap.frames.frames > 0 && snap.frames.average > SLUGGISH {
-        (t!("ui4-diag-verdict-slow"), true)
+        (t!("diag-verdict-slow"), true)
     } else {
-        (t!("ui4-diag-verdict-fine"), false)
+        (t!("diag-verdict-fine"), false)
     }
 }
 
 /// The kind of graphics card, in words (wgpu's `DeviceType`).
 fn gpu_kind(kind: &str) -> String {
     match kind {
-        "IntegratedGpu" => t!("ui4-diag-gpu-integrated"),
-        "DiscreteGpu" => t!("ui4-diag-gpu-discrete"),
-        "VirtualGpu" => t!("ui4-diag-gpu-virtual"),
-        "Cpu" => t!("ui4-diag-gpu-cpu"),
-        _ => t!("ui4-diag-gpu-other"),
+        "IntegratedGpu" => t!("diag-gpu-integrated"),
+        "DiscreteGpu" => t!("diag-gpu-discrete"),
+        "VirtualGpu" => t!("diag-gpu-virtual"),
+        "Cpu" => t!("diag-gpu-cpu"),
+        _ => t!("diag-gpu-other"),
     }
 }
 
@@ -1776,7 +1776,7 @@ mod tests {
     fn the_help_menu_opens_the_window() {
         let mut h = app(None);
         let help = h
-            .get_all_by_label(&t!("ui3-menu-help"))
+            .get_all_by_label(&t!("menu-help"))
             .map(|n| n.rect())
             .find(|r| r.top() < 40.0)
             .expect("in the menu bar")
@@ -1964,7 +1964,7 @@ mod tests {
                 .ctx
                 .memory(|m| m.area_rect(egui::Id::new("diagnostics")))
                 .expect("shown");
-            let report = h.get_by_label(&t!("ui4-diag-report")).rect();
+            let report = h.get_by_label(&t!("diag-report")).rect();
             let logs = h.get_by_label(&t!("diag-open-logs")).rect();
             i18n::set_lang(Lang::En);
             assert!(
@@ -1984,7 +1984,7 @@ mod tests {
         h.state_mut()
             .run(Action::Workspace(workspace::Command::Diagnostics));
         h.run_steps(4);
-        let report = h.get_by_label(&t!("ui4-diag-report")).rect();
+        let report = h.get_by_label(&t!("diag-report")).rect();
         let clear = h.get_by_label(&t!("diag-clear")).rect();
         i18n::set_lang(Lang::En);
         assert!(

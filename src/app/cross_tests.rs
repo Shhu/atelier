@@ -462,7 +462,7 @@ fn the_lock_row_fits_at_660_px() {
         h.run_steps(3);
         let mut left = f32::MIN;
         for name in [
-            t!("layers8-lock-label"),
+            t!("layer-lock-label"),
             layer_locks::LockKind::Transparent.label(),
             layer_locks::LockKind::Pixels.label(),
             layer_locks::LockKind::Position.label(),

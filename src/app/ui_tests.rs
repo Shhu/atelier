@@ -175,7 +175,7 @@ fn move_bar_is_compact_and_its_transform_fits() {
         let mut h = window_with(lang, [660.0, 500.0], Tool::Transform);
         assert!(bar_height(&h) <= 30.0, "{lang:?}: {}", bar_height(&h));
         bar_fits(&h, "idle");
-        h.get_by_label(&t!("tools4-show-transform-controls"));
+        h.get_by_label(&t!("options-show-transform-controls"));
         let before = h.state().last_view.expect("canvas shown").origin;
         h.state_mut()
             .run(Action::Transform(transform::Command::Free));
@@ -324,7 +324,7 @@ fn hide_layers_toggles_the_selected_layers() {
     assert!(!doc.active_layer().visible);
     assert!(doc.layers[0].visible, "only the selected one");
     assert_eq!(steps_of(&h), steps + 1);
-    let shown = t!("ui5-menu-show-layers");
+    let shown = t!("menu-show-layers");
     let listed = h.state().menus().into_iter().any(|(_, entries)| {
         entries
             .iter()
@@ -493,8 +493,8 @@ fn painted_controls_have_names() {
             .unwrap_or(&roles[0])
     };
     for name in [
-        t!("ui6-color-foreground"),
-        t!("ui6-color-background"),
+        t!("color-foreground-title"),
+        t!("color-background-title"),
         t!("panel-swap-colors"),
         t!("panel-default-colors"),
         t!("sel-menu-quick-mask"),
@@ -522,11 +522,11 @@ fn painted_controls_have_names() {
     h.state_mut().run(Action::Adjust(AdjustKind::Levels));
     h.run_steps(4);
     for key in [
-        t!("ui6-levels-input-black"),
-        t!("ui6-levels-input-gamma"),
-        t!("ui6-levels-input-white"),
-        t!("ui6-levels-output-black"),
-        t!("ui6-levels-output-white"),
+        t!("adjust-levels-input-black"),
+        t!("adjust-levels-input-gamma"),
+        t!("adjust-levels-input-white"),
+        t!("adjust-levels-output-black"),
+        t!("adjust-levels-output-white"),
     ] {
         assert!(h.query_by_label(&key).is_some(), "{key}");
     }
@@ -553,7 +553,7 @@ fn quick_mask_arrows_say_the_total_move() {
         app.nudge_quick_mask((1, 0));
     }
     app.nudge_quick_mask((0, -2));
-    assert_eq!(app.status, t!("qm6-status-moved", x = "+3", y = "−2"));
+    assert_eq!(app.status, t!("quick-mask-status-moved", x = "+3", y = "−2"));
 }
 
 /// The names of Liquify and Camera Raw reach the log in English.
@@ -561,7 +561,7 @@ fn quick_mask_arrows_say_the_total_move() {
 fn filter_names_reach_the_log_in_english() {
     i18n::set_lang(Lang::Fr);
     let liquify = crate::i18n::Message::of(|| t!("liquify-title"));
-    let failed = tm!("fx3-filter-failed", name = liquify);
+    let failed = tm!("filter-status-failed", name = liquify);
     // An AI error made on a worker, in French.
     let ai = std::thread::spawn(|| {
         i18n::set_lang(Lang::Fr);

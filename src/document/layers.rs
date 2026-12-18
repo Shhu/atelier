@@ -316,7 +316,7 @@ impl Document {
         let name = match fill {
             Fill::Solid(_) => self.unused_name(|n| t!("core-solid-fill-name", number = n)),
             Fill::Gradient(_) => self.unused_name(|n| t!("core-gradient-fill-name", number = n)),
-            Fill::Pattern(_) => self.unused_name(|n| t!("pattern8-fill-name", number = n)),
+            Fill::Pattern(_) => self.unused_name(|n| t!("pattern-fill-name", number = n)),
         };
         let layer = self.empty_layer(name, LayerKind::Fill(fill));
         self.add_without_pixels(t!("core-menu-new-fill-layer"), layer, selection);
@@ -717,7 +717,7 @@ impl Document {
         let inside = |i: usize| chosen.iter().any(|&g| g != i && self.block(g).contains(&i));
         let several = chosen.iter().filter(|&&i| !inside(i)).count() > 1;
         self.checkpoint(match several {
-            true => t!("hist5-delete-layers"),
+            true => t!("history-delete-layers"),
             false => t!("menu-layer-delete"),
         });
         let lowest = gone.iter().position(|&g| g).unwrap_or(0);
@@ -906,7 +906,7 @@ pub(crate) fn copy_name_among(name: &str, count: usize, used: impl Fn(&str) -> b
         return first;
     }
     (2..=count as u32 + 2)
-        .map(|n| t!("tools5-layer-copy-numbered", name = stem, number = n))
+        .map(|n| t!("layer-copy-numbered", name = stem, number = n))
         .find(|n| !used(n))
         .unwrap_or(first)
 }

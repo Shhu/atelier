@@ -144,14 +144,14 @@ fn the_layers_list_stays_usable_in_a_low_window() {
     }
     h.run_steps(4);
     assert!(
-        h.query_by_label(&t!("layers8-lock-label")).is_none(),
+        h.query_by_label(&t!("layer-lock-label")).is_none(),
         "no row of its own"
     );
     let screen = h.ctx.content_rect();
     // (In the Layers' tab strip, right of their tab.)
     let tab = h.get_by_label(&t!("panel-layers")).rect();
     let heading = Rect::from_x_y_ranges(tab.left()..=screen.right(), tab.y_range().expand(3.0));
-    let lock = t!("layers8-lock-position");
+    let lock = t!("layer-lock-position");
     let button = h.get_by_label(&lock).rect();
     assert!(heading.contains_rect(button), "{button:?} in {heading:?}");
     assert!(screen.contains_rect(button));
@@ -166,7 +166,7 @@ fn the_layers_list_stays_usable_in_a_low_window() {
     assert!(list >= 6.0 * 24.0 + 5.0, "{list}");
     // A tall panel keeps the row, with its word.
     let h = window(1280.0, 800.0, Lang::Fr);
-    assert!(h.query_by_label(&t!("layers8-lock-label")).is_some());
+    assert!(h.query_by_label(&t!("layer-lock-label")).is_some());
 }
 
 /// Diagnostics names the dialogs in the UI's language; Fade and Stroke are
@@ -179,16 +179,16 @@ fn diagnostics_names_every_new_dialog() {
     assert_eq!(h.state().dialog_name(), Some("Stroke"));
     assert_eq!(
         diagnostics::dialog_label("Stroke"),
-        t!("adjust8-stroke-title")
+        t!("stroke-title")
     );
-    assert_eq!(diagnostics::dialog_label("Fade"), t!("adjust8-fade-title"));
+    assert_eq!(diagnostics::dialog_label("Fade"), t!("fade-title"));
     assert_eq!(
         diagnostics::dialog_label("Rename Pattern"),
-        t!("pattern8-rename-title")
+        t!("pattern-rename-title")
     );
     assert_eq!(
         diagnostics::dialog_label("Define Pattern"),
-        t!("pattern8-menu-define").trim_end_matches('…')
+        t!("menu-define-pattern").trim_end_matches('…')
     );
 }
 
@@ -234,7 +234,7 @@ fn the_move_bar_names_a_partial_lock() {
         .position = true;
     h.run_steps(3);
     assert!(
-        h.query_all_by_label_contains(&t!("ui9-options-position-locked"))
+        h.query_all_by_label_contains(&t!("options-position-locked"))
             .next()
             .is_some()
     );
@@ -265,7 +265,7 @@ fn the_sampler_hint_stays_in_a_narrow_window() {
     h.state_mut().run(Action::Tool(Tool::ColorSampler));
     h.run_steps(4);
     let alt = keys::click(&h.ctx, Modifiers::ALT);
-    let hint = t!("panels8-sampler-hint", alt_click = alt);
+    let hint = t!("info-sampler-hint", alt_click = alt);
     let rect = h.get_by_label(&hint).rect();
     assert!(h.ctx.content_rect().contains_rect(rect), "{rect:?}");
 }
@@ -279,13 +279,13 @@ fn shortcuts_tell_what_the_keys_really_do() {
         h.state()
             .shortcut_rows(&h.ctx)
             .iter()
-            .any(|(_, what, key)| what == &t!("panels8-info-title") && key == "F8")
+            .any(|(_, what, key)| what == &t!("info-title") && key == "F8")
     };
     assert!(f8(&h));
     let rows = h.state().shortcut_rows(&h.ctx);
     let has = |what: String| rows.iter().any(|(_, w, _)| *w == what);
-    assert!(has(t!("ui9-shortcut-screen-mode-back")));
-    assert!(has(t!("ui9-shortcut-rotate-view-hold")));
+    assert!(has(t!("shortcuts-screen-mode-back")));
+    assert!(has(t!("shortcuts-rotate-view-hold")));
     let library = &mut h.state_mut().actions.library;
     library.sets[0].actions[0].key = Some(crate::actions::FnKey {
         number: 8,
@@ -302,7 +302,7 @@ fn glyph_controls_have_names() {
     h.state_mut().run(Action::Tool(Tool::Canvas));
     h.run_steps(4);
     assert_named(&h, "crop bar");
-    let name = t!("crop8-overlay");
+    let name = t!("crop-overlay");
     let value = h
         .get_by_label(&name)
         .accesskit_node()
@@ -313,7 +313,7 @@ fn glyph_controls_have_names() {
         .run(Action::Workspace(workspace::Command::Navigator));
     h.run_steps(6);
     assert_named(&h, "Navigator");
-    assert!(h.query_by_label(&t!("ui9-navigator-image")).is_some());
+    assert!(h.query_by_label(&t!("navigator-image")).is_some());
     h.state_mut().run(Action::NewPatternFill);
     h.run_steps(6);
     assert_named(&h, "Pattern Fill");

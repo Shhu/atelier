@@ -70,12 +70,12 @@ pub const BUILTIN_COUNT: usize = 6;
 
 fn builtin_name(index: usize) -> String {
     match index {
-        0 => t!("pattern8-builtin-checker"),
-        1 => t!("pattern8-builtin-lines"),
-        2 => t!("pattern8-builtin-dots"),
-        3 => t!("pattern8-builtin-grid"),
-        4 => t!("pattern8-builtin-bricks"),
-        _ => t!("pattern8-builtin-canvas"),
+        0 => t!("pattern-builtin-checker"),
+        1 => t!("pattern-builtin-lines"),
+        2 => t!("pattern-builtin-dots"),
+        3 => t!("pattern-builtin-grid"),
+        4 => t!("pattern-builtin-bricks"),
+        _ => t!("pattern-builtin-canvas"),
     }
 }
 
@@ -305,7 +305,7 @@ impl Library {
             }
             Err(e) => {
                 crate::diag::warn(crate::i18n::tm!(
-                    "words14-log-pattern-library-not-read",
+                    "diag-log-pattern-library-not-read",
                     error = crate::i18n::Message::of(|| crate::i18n::io_error(&e))
                 ));
                 out.left_out = 1;
@@ -381,7 +381,7 @@ fn entries_in(text: &str) -> Vec<IndexEntry> {
 /// `count` + 1, or the next number none of `names` has.
 pub fn default_name(names: &[&str], count: usize) -> String {
     (count + 1..)
-        .map(|n| t!("pattern8-default-name", number = n))
+        .map(|n| t!("pattern-default-name", number = n))
         .find(|name| !names.contains(&name.as_str()))
         .unwrap_or_default()
 }
@@ -575,7 +575,7 @@ fn save_changes(folder: &Path, changes: &Receiver<Change>, report: &Sender<Strin
 /// The log line for a library that could not be saved.
 fn not_saved(e: &std::io::Error) -> crate::i18n::Message {
     crate::i18n::tm!(
-        "words14-log-pattern-library-not-saved",
+        "diag-log-pattern-library-not-saved",
         error = crate::i18n::Message::of(|| crate::i18n::io_error(e))
     )
 }

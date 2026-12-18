@@ -60,9 +60,9 @@ impl Default for StrokeOptions {
 /// The name of an Auto command.
 pub(super) fn auto_title(mode: AutoMode) -> String {
     match mode {
-        AutoMode::Tone => t!("adjust8-auto-tone"),
-        AutoMode::Contrast => t!("adjust8-auto-contrast"),
-        AutoMode::Color => t!("adjust8-auto-color"),
+        AutoMode::Tone => t!("adjust-auto-tone"),
+        AutoMode::Contrast => t!("adjust-auto-contrast"),
+        AutoMode::Color => t!("adjust-auto-color"),
     }
 }
 
@@ -80,8 +80,8 @@ impl Work {
     fn title(&self) -> String {
         match self {
             Work::Auto(mode) => auto_title(*mode),
-            Work::Fade(_) => t!("adjust8-fade-title"),
-            Work::Stroke(..) => t!("adjust8-stroke-title"),
+            Work::Fade(_) => t!("fade-title"),
+            Work::Stroke(..) => t!("stroke-title"),
         }
     }
 }
@@ -116,7 +116,7 @@ impl AtelierApp {
         }
         let Some(doc) = &self.doc else { return };
         if doc.target_layer().is_none() {
-            self.status_cannot(t!("adjust11-no-pixels"));
+            self.status_cannot(t!("adjust-status-no-pixels"));
             return;
         }
         let Some(target) = active_target(doc, self.selection.as_ref()) else {
@@ -136,7 +136,7 @@ impl AtelierApp {
         let Some(doc) = &mut self.doc else { return };
         match doc.fade_source(self.selection.as_ref()) {
             Some(fade) => self.filters.fade = Some(FadeDialog { fade, preview: true }),
-            None => self.status_cannot(t!("adjust9-why-no-fade")),
+            None => self.status_cannot(t!("menu-why-no-fade")),
         }
     }
 
@@ -149,7 +149,7 @@ impl AtelierApp {
         let selection = self.selection.as_ref();
         let fade = self.doc.as_mut().and_then(|d| d.fade_source(selection));
         let Some(fade) = fade else {
-            return Err(t!("adjust9-why-no-fade"));
+            return Err(t!("menu-why-no-fade"));
         };
         self.apply_fade(Fade {
             opacity,
@@ -189,7 +189,7 @@ impl AtelierApp {
         let Some(name) = doc.fade_name().map(str::to_owned) else {
             return;
         };
-        let step = t!("adjust8-hist-fade", name = name.as_str());
+        let step = t!("history-fade", name = name.as_str());
         if doc.fade_put(step.clone(), image) {
             self.status.set(step);
             self.record(recorded_fade(fade));
@@ -203,8 +203,8 @@ impl AtelierApp {
         };
         let name = self.doc.as_ref().and_then(Document::fade_name);
         let title = name.map_or_else(
-            || t!("adjust8-fade-title"),
-            |name| t!("adjust8-hist-fade", name = name),
+            || t!("fade-title"),
+            |name| t!("history-fade", name = name),
         );
         let changed = d.fade.opacity < 1.0 || d.fade.mode != BlendMode::Normal;
         let mut preview = d.preview;
@@ -230,7 +230,7 @@ impl AtelierApp {
                 d.fade.opacity = opacity / 100.0;
                 gap_between_blocks(ui);
                 block(ui, |ui| {
-                    ui_kit::field_label(ui, &t!("adjust8-mode"));
+                    ui_kit::field_label(ui, &t!("adjust-fade-mode"));
                     let width = ui.available_width();
                     right_panel::blend_combo(ui, "fade_mode", &mut d.fade.mode, false, width);
                 });
@@ -275,7 +275,7 @@ impl AtelierApp {
         if self.can_stroke() {
             self.filters.stroke_open = true;
         } else {
-            self.status_cannot(t!("adjust11-no-pixels"));
+            self.status_cannot(t!("adjust-status-no-pixels"));
         }
     }
 
@@ -293,24 +293,24 @@ impl AtelierApp {
                 pivot: egui::Align2::CENTER_CENTER,
                 ..DialogSpec::new(
                     "stroke",
-                    t!("adjust8-stroke-title"),
+                    t!("stroke-title"),
                     ctx.content_rect().center(),
                 )
             },
             |ui| {
                 block(ui, |ui| {
-                    ui_kit::field_label(ui, &t!("adjust8-stroke-section"));
+                    ui_kit::field_label(ui, &t!("stroke-section"));
                     ui.horizontal(|ui| {
                         ui_kit::number_field(
                             ui,
-                            &t!("adjust8-stroke-width"),
+                            &t!("stroke-width"),
                             &mut o.width,
                             1..=StrokeSettings::MAX_WIDTH,
                             " px",
                             120.0,
                         );
                         let was = color;
-                        ui_kit::swatch(ui, &mut color, 28.0, &t!("adjust8-stroke-color-tip"));
+                        ui_kit::swatch(ui, &mut color, 28.0, &t!("stroke-color-tip"));
                         if color != was {
                             let [r, g, b, _] = color.to_srgba_unmultiplied();
                             o.color = Some([r, g, b]);
@@ -319,11 +319,11 @@ impl AtelierApp {
                 });
                 gap_between_blocks(ui);
                 block(ui, |ui| {
-                    ui_kit::field_label(ui, &t!("adjust8-stroke-location"));
+                    ui_kit::field_label(ui, &t!("stroke-location"));
                     let (inside, center, outside) = (
-                        t!("adjust8-stroke-inside"),
-                        t!("adjust8-stroke-center"),
-                        t!("adjust8-stroke-outside"),
+                        t!("stroke-inside"),
+                        t!("stroke-center"),
+                        t!("stroke-outside"),
                     );
                     full_segmented(
                         ui,
@@ -337,7 +337,7 @@ impl AtelierApp {
                 });
                 gap_between_blocks(ui);
                 block(ui, |ui| {
-                    ui_kit::field_label(ui, &t!("adjust8-mode"));
+                    ui_kit::field_label(ui, &t!("adjust-fade-mode"));
                     let width = ui.available_width();
                     right_panel::blend_combo(ui, "stroke_mode", &mut o.mode, false, width);
                 });
@@ -400,18 +400,18 @@ impl AtelierApp {
             self.status_cannot(t!("status-selection-empty"));
             return;
         }
-        doc.checkpoint(t!("adjust8-stroke-title"));
+        doc.checkpoint(t!("stroke-title"));
         // The layer grows to the canvas, or its targeted mask stands in for
         // it, until the result is in.
         if !doc.begin_paint() {
             doc.discard_step();
-            self.status_cannot(t!("adjust11-no-pixels"));
+            self.status_cannot(t!("adjust-status-no-pixels"));
             return;
         }
         let Some((image, offset)) = doc.target_layer().map(|l| (l.shared_image(), l.offset)) else {
             doc.end_paint();
             doc.discard_step();
-            self.status_cannot(t!("adjust11-no-pixels"));
+            self.status_cannot(t!("adjust-status-no-pixels"));
             return;
         };
         let band = Arc::new(OnceLock::new());
@@ -455,7 +455,7 @@ impl AtelierApp {
             None => {
                 self.end_stroke_step(&p);
                 let work = p.work.clone();
-                let text = tm!("fx3-filter-failed", name = Message::of(|| work.title()));
+                let text = tm!("filter-status-failed", name = Message::of(|| work.title()));
                 self.actions
                     .step_stopped(Stopped::Failed(text.shown.clone()));
                 self.status_failed(text);
@@ -505,9 +505,9 @@ impl AtelierApp {
                     doc.mark_fade_nothing();
                     let soft = self.selection.as_ref().is_some_and(barely_selected);
                     self.status.set(if soft {
-                        t!("adjust9-stroke-soft")
+                        t!("stroke-soft")
                     } else {
-                        t!("adjust9-stroke-nothing")
+                        t!("stroke-nothing")
                     });
                 } else {
                     doc.active_layer_mut().replace_pixels(image);
@@ -517,7 +517,7 @@ impl AtelierApp {
                         Some((mask, at)) => doc.mark_fade_painted(mask.clone(), *at),
                         None => doc.mark_fade_changed(),
                     }
-                    self.status.set(t!("adjust8-stroke-title"));
+                    self.status.set(t!("stroke-title"));
                 }
                 self.record(recorded_stroke(s));
             }
@@ -565,9 +565,9 @@ pub(super) fn blend_named(name: &str) -> BlendMode {
 /// The name of a stroke's location, as the Stroke window shows it.
 pub(super) fn location_label(location: StrokeLocation) -> String {
     match location {
-        StrokeLocation::Inside => t!("adjust8-stroke-inside"),
-        StrokeLocation::Center => t!("adjust8-stroke-center"),
-        StrokeLocation::Outside => t!("adjust8-stroke-outside"),
+        StrokeLocation::Inside => t!("stroke-inside"),
+        StrokeLocation::Center => t!("stroke-center"),
+        StrokeLocation::Outside => t!("stroke-outside"),
     }
 }
 

@@ -336,11 +336,11 @@ fn about_links_are_big_enough_and_reached_with_tab() {
     let mut h = app();
     h.state_mut().run(Action::Workspace(workspace::Command::About));
     h.run_steps(5);
-    for key in ["ui3-menu-website", "ui3-about-source"] {
+    for key in ["menu-website", "about-source"] {
         let r = h.get_by_label(&i18n::tr(key, None)).rect();
         assert!(r.height() >= 22.0, "{key}: {r:?}");
     }
-    let website = format!("Link {}", t!("ui3-menu-website"));
+    let website = format!("Link {}", t!("menu-website"));
     tab_to(&mut h, &website);
     assert!(ring(&h), "a ring on the link");
 }

@@ -443,7 +443,7 @@ impl Presets {
                 };
                 presets.notice = Some(match found {
                     Found::SetAside(backup) => crate::i18n::t!(
-                        "safety14-raw-presets-damaged",
+                        "raw-presets-damaged",
                         backup = backup
                             .file_name()
                             .unwrap_or_default()
@@ -451,7 +451,7 @@ impl Presets {
                             .into_owned()
                     ),
                     Found::Unreadable(e) => crate::i18n::t!(
-                        "safety14-raw-presets-unreadable",
+                        "raw-presets-unreadable",
                         error = crate::i18n::io_error(&e)
                     ),
                     _ => unreachable!(),

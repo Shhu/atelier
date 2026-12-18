@@ -303,7 +303,7 @@ fn what_is_not_recorded_is_told() {
     with_action(&mut h, Vec::new(), None);
     h.state_mut().actions.start_recording((0, 0));
     h.run_steps(2);
-    let not_recorded = t!("smart3-actions-not-recorded");
+    let not_recorded = t!("actions-not-recorded");
     // Recorded.
     h.state_mut().run(Action::Adjust(AdjustKind::Invert));
     h.run_steps(2);
@@ -368,6 +368,6 @@ fn a_damaged_step_is_told_apart_from_a_newer_command() {
     assert!(damaged.damaged());
     assert!(!newer.damaged());
     let mut h = app_with(doc((40, 30), (20, 10)));
-    assert_eq!(h.state_mut().play_step(&damaged, false), Err(t!("batch14-error-damaged")));
+    assert_eq!(h.state_mut().play_step(&damaged, false), Err(t!("actions-error-step-damaged")));
     assert_eq!(h.state_mut().play_step(&newer, false), Err(t!("actions-error-unknown")));
 }

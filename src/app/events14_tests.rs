@@ -141,7 +141,7 @@ fn ctrl_c_then_ctrl_shift_v_pastes_where_it_was_copied() {
     h.run_steps(2);
     let d = doc(&h);
     assert_eq!(d.layers.len(), 4, "a new layer");
-    assert_eq!(d.history().0.last().copied(), Some(t!("files3-menu-paste-in-place").as_str()));
+    assert_eq!(d.history().0.last().copied(), Some(t!("menu-paste-in-place").as_str()));
     let pasted = d.active_layer();
     assert_eq!(pasted.pixel_at(10, 20), Some([255, 0, 0, 255]), "in place");
     assert_eq!(pasted.pixel_at(17, 25), Some([255, 0, 0, 255]));

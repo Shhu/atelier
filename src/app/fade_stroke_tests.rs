@@ -274,7 +274,7 @@ fn stroke_on_the_selection_is_one_step_and_fades() {
     assert_eq!(steps(&h), before + 1);
     assert_eq!(
         doc(&h).history().0.last().copied(),
-        Some(t!("adjust8-stroke-title").as_str())
+        Some(t!("stroke-title").as_str())
     );
     assert!(doc(&h).fade_name().is_some());
     h.state_mut().run(Action::Undo);
@@ -526,7 +526,7 @@ fn fade_on_a_targeted_mask_changes_the_mask_only_in_a_step_of_its_own() {
     assert!(doc(&h).mask_targeted(), "still the mask's turn");
     assert_eq!(steps(&h), start + 2, "a step after the inversion");
     let names = doc(&h).history().0;
-    let faded = t!("adjust8-hist-fade", name = names[names.len() - 2]);
+    let faded = t!("history-fade", name = names[names.len() - 2]);
     assert_eq!(names.last().copied(), Some(faded.as_str()));
 
     h.state_mut().run(Action::Undo);
@@ -617,7 +617,7 @@ fn a_fade_after_an_auto_that_changed_nothing_leaves_the_step_before_alone() {
     assert!(doc(&h).fade_of_nothing());
     h.state_mut().open_fade();
     assert!(h.state().filters.fade.is_none());
-    assert_eq!(h.state().status, t!("adjust9-why-no-fade"));
+    assert_eq!(h.state().status, t!("menu-why-no-fade"));
 }
 
 #[test]
@@ -729,7 +729,7 @@ fn a_stroke_that_changes_nothing_is_no_step_and_says_why() {
     h.state_mut().apply_stroke(stroke_settings());
     settle(&mut h);
     assert_eq!((steps(&h), doc(&h).modified), before);
-    assert_eq!(h.state().status, t!("adjust9-stroke-soft"));
+    assert_eq!(h.state().status, t!("stroke-soft"));
     assert!(doc(&h).fade_name().is_none());
     // Fully opaque layer, Outside; opacity 0.
     for s in [
@@ -747,7 +747,7 @@ fn a_stroke_that_changes_nothing_is_no_step_and_says_why() {
         h.state_mut().apply_stroke(s);
         settle(&mut h);
         assert_eq!((steps(&h), doc(&h).modified), before);
-        assert_eq!(h.state().status, t!("adjust9-stroke-nothing"));
+        assert_eq!(h.state().status, t!("stroke-nothing"));
     }
     // An empty layer: no step, its small frame back.
     let mut h = app([255, 255, 255, 255]);
@@ -853,7 +853,7 @@ fn channel_mixer_and_selective_color_steps_list_their_values() {
         adjustment: crate::pixel_ops::Adjustment::SelectiveColor(selective),
     });
     assert_eq!(lines.len(), 2, "{lines:?}");
-    assert!(lines[0].contains(&t!("adjust8-absolute")), "{lines:?}");
+    assert!(lines[0].contains(&t!("adjust-absolute")), "{lines:?}");
     assert!(lines[1].contains(&t!("core-bw-reds")) && lines[1].contains("-25"), "{lines:?}");
 }
 

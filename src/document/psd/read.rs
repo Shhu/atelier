@@ -984,7 +984,7 @@ impl Notes {
             let mut s = names
                 .iter()
                 .take(SHOWN)
-                .map(|n| t!("files3-quoted-name", name = n.as_str()))
+                .map(|n| t!("file-quoted-name", name = n.as_str()))
                 .collect::<Vec<_>>()
                 .join(", ");
             if names.len() > SHOWN {
@@ -999,7 +999,7 @@ impl Notes {
             ),
             (
                 &self.smart,
-                t!("ui6-psd-note-smart-objects", names = list(&self.smart)),
+                t!("xchg-psd-note-smart-objects", names = list(&self.smart)),
             ),
             (
                 &self.vector,
@@ -1019,15 +1019,15 @@ impl Notes {
             ),
             (
                 &self.pattern_fills,
-                t!("pattern9-psd-note-fills", names = list(&self.pattern_fills)),
+                t!("xchg-psd-note-fills", names = list(&self.pattern_fills)),
             ),
             (
                 &self.legacy,
-                t!("psd14-psd-note-legacy-brightness", names = list(&self.legacy)),
+                t!("xchg-psd-note-legacy-brightness", names = list(&self.legacy)),
             ),
             (
                 &self.settings,
-                t!("psd14-psd-note-settings", names = list(&self.settings)),
+                t!("xchg-psd-note-settings", names = list(&self.settings)),
             ),
         ];
         for (names, line) in groups {
@@ -1527,7 +1527,7 @@ pub(super) fn document_within(data: &[u8], mut budget: Budget) -> Result<Importe
     // Deeper layers go in the deepest group Atelier keeps.
     let max = crate::document::MAX_GROUP_DEPTH;
     if doc.layers.iter().any(|l| l.depth > max) {
-        notes.lines.push(t!("fix18-native-psd-note-deep-groups", max = max));
+        notes.lines.push(t!("xchg-psd-note-deep-groups", max = max));
     }
     doc.fix_depths();
     // Files give a group no frame: it starts at what it holds.
@@ -1630,17 +1630,17 @@ pub(super) fn document_within(data: &[u8], mut budget: Budget) -> Result<Importe
         channels: doc.channels.iter().map(|c| c.name.clone()).collect(),
     });
     if f.resources.comps {
-        notes.lines.push(t!("files4-psd-note-comps"));
+        notes.lines.push(t!("xchg-psd-note-comps"));
     }
     let lost = [
-        (f.resources.animation, t!("files5-psd-note-animation")),
-        (f.resources.spot, t!("files5-psd-note-spot")),
-        (f.resources.variables, t!("files5-psd-note-variables")),
+        (f.resources.animation, t!("xchg-psd-note-animation")),
+        (f.resources.spot, t!("xchg-psd-note-spot")),
+        (f.resources.variables, t!("xchg-psd-note-variables")),
     ];
     let other = &f.resources.other;
     let other = (!other.is_empty()).then(|| {
         let ids: Vec<String> = other.iter().map(u16::to_string).collect();
-        t!("files6-psd-note-other", ids = ids.join(", "))
+        t!("xchg-psd-note-other", ids = ids.join(", "))
     });
     notes.lines.extend(
         lost.into_iter()

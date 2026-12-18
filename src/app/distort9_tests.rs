@@ -325,9 +325,9 @@ fn settings_show_beside_the_preview_on_short_windows() {
                     t!("filter-amount")
                 }
                 FilterKind::Twirl => t!("filter-angle"),
-                FilterKind::PolarCoordinates => t!("distort8-conversion"),
-                FilterKind::Wave => t!("distort8-generators"),
-                _ => t!("distort8-shear-curve"),
+                FilterKind::PolarCoordinates => t!("distort-conversion"),
+                FilterKind::Wave => t!("distort-generators"),
+                _ => t!("distort-shear-curve"),
             };
             let row = h.get_all_by_label(&first).next().unwrap().rect();
             assert!(
@@ -356,8 +356,8 @@ fn a_click_on_the_shear_line_adds_a_point() {
     let mut h = app(100, 100);
     h.state_mut().run(Action::Filter(FilterKind::Shear));
     h.run_steps(4);
-    let r = h.get_by_label(&t!("distort8-shear-curve")).rect();
-    h.get_by_label(&t!("distort8-shear-curve")).click();
+    let r = h.get_by_label(&t!("distort-shear-curve")).rect();
+    h.get_by_label(&t!("distort-shear-curve")).click();
     h.run_steps(2);
     let dialog = h.state().filters.dialog.as_ref().unwrap();
     let Filter::Shear(s) = dialog.filter else {
@@ -365,7 +365,7 @@ fn a_click_on_the_shear_line_adds_a_point() {
     };
     assert_eq!(s.used().len(), 3, "{r:?}");
     // On the point just added: nothing more.
-    h.get_by_label(&t!("distort8-shear-curve")).click();
+    h.get_by_label(&t!("distort-shear-curve")).click();
     h.run_steps(2);
     let dialog = h.state().filters.dialog.as_ref().unwrap();
     let Filter::Shear(s) = dialog.filter else {

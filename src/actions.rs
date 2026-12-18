@@ -614,7 +614,7 @@ impl std::fmt::Display for FileError {
             FileError::Invalid => f.write_str(&t!("actions-error-not-actions")),
             FileError::Newer(v) => f.write_str(&t!("file-error-newer-version", version = *v)),
             FileError::TooLarge(limit) => f.write_str(&t!(
-                "fix18-native-error-file-too-large",
+                "file-error-file-too-large",
                 size = crate::i18n::memory(*limit)
             )),
         }
@@ -662,7 +662,7 @@ impl Library {
         };
         let notice = match found {
             Some(Found::SetAside(b)) => t!(
-                "smart3-actions-damaged",
+                "actions-status-damaged",
                 error = error.to_string(),
                 backup = b
                     .file_name()
@@ -671,9 +671,9 @@ impl Library {
                     .into_owned()
             ),
             Some(Found::Unreadable(e)) => {
-                t!("smart4-actions-unreadable", error = FileError::Io(e).to_string())
+                t!("actions-banner-unreadable", error = FileError::Io(e).to_string())
             }
-            _ => t!("smart4-actions-unreadable", error = error.to_string()),
+            _ => t!("actions-banner-unreadable", error = error.to_string()),
         };
         Load {
             library: Self::defaults(),

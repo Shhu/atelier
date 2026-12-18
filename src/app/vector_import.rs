@@ -174,7 +174,7 @@ impl AtelierApp {
                 {
                     let name = r.job.name.clone();
                     self.reads_stopping.push(r.job);
-                    self.status.set(t!("files6-status-open-cancelled", name = name));
+                    self.status.set(t!("file-status-open-cancelled", name = name));
                 }
                 None
             }
@@ -216,7 +216,7 @@ impl AtelierApp {
         };
         let name = r.job.name.clone();
         self.reads_stopping.push(r.job);
-        self.status.set(t!("files6-status-open-cancelled", name = name));
+        self.status.set(t!("file-status-open-cancelled", name = name));
     }
 
     /// A drawing rendered: a new document; one that could not be read or

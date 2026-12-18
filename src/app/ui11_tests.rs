@@ -40,7 +40,7 @@ fn menu_titles(h: &H) -> Vec<(String, Rect)> {
     let titles: Vec<String> = h.state().menus().into_iter().map(|(t, _)| t).collect();
     let mut shown: Vec<(String, Rect)> = titles
         .into_iter()
-        .chain([t!("ui11-menu-more")])
+        .chain([t!("menu-more")])
         .filter_map(|t| {
             let rect = h
                 .query_all_by_label(&t)
@@ -73,7 +73,7 @@ fn the_menus_stay_clear_of_the_window_buttons() {
                 minimize.left()
             );
             // Every menu is reached: as a title, or inside "»".
-            let more = t!("ui11-menu-more");
+            let more = t!("menu-more");
             let folded = titles.iter().any(|(t, _)| *t == more);
             if !folded {
                 assert_eq!(titles.len(), h.state().menus().len(), "{what}");
@@ -81,7 +81,7 @@ fn the_menus_stay_clear_of_the_window_buttons() {
             // The visible end of the last title opens its menu.
             click_at(&mut h, pos2(rect.right() - 3.0, rect.center().y));
             let opened = if folded {
-                let help = t!("ui3-menu-help");
+                let help = t!("menu-help");
                 h.query_all_by_label_contains(&help)
                     .any(|n| n.rect().top() >= 40.0)
             } else {
@@ -109,13 +109,13 @@ fn menus_that_dont_fit_go_into_more() {
     });
     h.run_steps(3);
     let titles = menu_titles(&h);
-    let more = t!("ui11-menu-more");
+    let more = t!("menu-more");
     let (last, rect) = titles.last().cloned().expect("menus");
     assert_eq!(last, more, "{titles:?}");
     let minimize = h.get_by_label(&t!("title-minimize")).rect();
     assert!(rect.right() + 24.0 <= minimize.left(), "{titles:?}");
     click_at(&mut h, rect.center());
-    let help = t!("ui3-menu-help");
+    let help = t!("menu-help");
     let item = h
         .query_all_by_label_contains(&help)
         .map(|n| n.rect())
@@ -208,8 +208,8 @@ fn menu_options_are_named_and_say_whether_they_are_on() {
             .unwrap_or_else(|| panic!("{label} in {rows:?}"))
             .clone()
     };
-    assert_eq!(named(&t!("panels8-histogram-title")).2, Some(Toggled::True));
-    assert_eq!(named(&t!("panels8-navigator-title")).2, Some(Toggled::False));
+    assert_eq!(named(&t!("histogram-title")).2, Some(Toggled::True));
+    assert_eq!(named(&t!("navigator-title")).2, Some(Toggled::False));
     let glyph = |c: char| ('\u{e000}'..='\u{f8ff}').contains(&c);
     let labels: Vec<String> = h
         .query_all(By::new().predicate(|_| true))
@@ -310,8 +310,8 @@ fn histogram_statistics_use_the_decimal_comma() {
     let mut h = window(1280.0, 800.0, Lang::Fr);
     h.state_mut()
         .run(Action::Workspace(workspace::Command::Histogram));
-    let mean = t!("panels8-histogram-mean");
-    let computing = t!("panels8-histogram-computing");
+    let mean = t!("histogram-mean");
+    let computing = t!("histogram-computing");
     let mut text = String::new();
     for _ in crate::testing::patience() {
         h.run_steps(2);
@@ -351,7 +351,7 @@ fn diagnostics_names_the_delete_pattern_dialog() {
     i18n::set_lang(Lang::Fr);
     assert_eq!(
         diagnostics::dialog_label("Delete Pattern"),
-        t!("pattern9-delete-title")
+        t!("pattern-delete-title")
     );
     assert_eq!(
         diagnostics::dialog_label("Camera Raw"),

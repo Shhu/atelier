@@ -37,7 +37,7 @@ impl AtelierApp {
                         Some(&SHORTCUT_OPEN),
                         Action::Open,
                     ),
-                    Submenu(t!("ui3-menu-open-recent"), self.recent_menu()),
+                    Submenu(t!("menu-open-recent"), self.recent_menu()),
                     Item(
                         t!("smart-menu-place-embedded"),
                         true,
@@ -152,8 +152,8 @@ impl AtelierApp {
                     ),
                     Item(
                         match self.doc.as_ref().and_then(Document::fade_name) {
-                            Some(name) => t!("adjust8-menu-fade", name = name),
-                            None => t!("adjust8-menu-fade-none"),
+                            Some(name) => t!("menu-fade", name = name),
+                            None => t!("menu-fade-none"),
                         },
                         self.doc.as_ref().is_some_and(|d| d.fade_name().is_some()),
                         Some(&fade_stroke::SHORTCUT_FADE),
@@ -173,7 +173,7 @@ impl AtelierApp {
                         Action::Copy,
                     ),
                     Item(
-                        t!("files3-menu-copy-merged"),
+                        t!("menu-copy-merged"),
                         has_doc && !self.transform_pending(),
                         Some(&SHORTCUT_COPY_MERGED),
                         Action::CopyMerged,
@@ -185,16 +185,16 @@ impl AtelierApp {
                         Action::Paste,
                     ),
                     Submenu(
-                        t!("files3-menu-paste-special"),
+                        t!("menu-paste-special"),
                         vec![
                             Item(
-                                t!("files3-menu-paste-in-place"),
+                                t!("menu-paste-in-place"),
                                 has_doc,
                                 Some(&SHORTCUT_PASTE_IN_PLACE),
                                 Action::PasteInPlace,
                             ),
                             Item(
-                                t!("files3-menu-paste-into"),
+                                t!("menu-paste-into"),
                                 has_doc && has_sel,
                                 Some(&SHORTCUT_PASTE_INTO),
                                 Action::PasteInto,
@@ -222,7 +222,7 @@ impl AtelierApp {
                         Action::FillDialog,
                     ),
                     Item(
-                        t!("adjust8-menu-stroke"),
+                        t!("menu-stroke"),
                         !self.smart_filters_apply() && self.can_stroke(),
                         None,
                         Action::Stroke,
@@ -234,7 +234,7 @@ impl AtelierApp {
                         Action::ContentAwareFill,
                     ),
                     Item(
-                        t!("pattern8-menu-define"),
+                        t!("menu-define-pattern"),
                         self.define_pattern_refusal().is_none(),
                         None,
                         Action::DefinePattern,
@@ -314,7 +314,7 @@ impl AtelierApp {
                             .chain([
                                 Separator,
                                 Item(
-                                    t!("input6-menu-desaturate"),
+                                    t!("menu-desaturate"),
                                     has_doc && !self.smart_filters_apply(),
                                     Some(&SHORTCUT_DESATURATE),
                                     Action::Desaturate,
@@ -324,19 +324,19 @@ impl AtelierApp {
                     ),
                     Separator,
                     Item(
-                        t!("adjust8-auto-tone"),
+                        t!("adjust-auto-tone"),
                         has_doc && !self.smart_filters_apply(),
                         Some(&fade_stroke::SHORTCUT_AUTO_TONE),
                         Action::AutoAdjust(crate::pixel_ops::AutoMode::Tone),
                     ),
                     Item(
-                        t!("adjust8-auto-contrast"),
+                        t!("adjust-auto-contrast"),
                         has_doc && !self.smart_filters_apply(),
                         Some(&fade_stroke::SHORTCUT_AUTO_CONTRAST),
                         Action::AutoAdjust(crate::pixel_ops::AutoMode::Contrast),
                     ),
                     Item(
-                        t!("adjust8-auto-color"),
+                        t!("adjust-auto-color"),
                         has_doc && !self.smart_filters_apply(),
                         Some(&fade_stroke::SHORTCUT_AUTO_COLOR),
                         Action::AutoAdjust(crate::pixel_ops::AutoMode::Color),
@@ -433,7 +433,7 @@ impl AtelierApp {
                                 Action::LayerFromSelection,
                             ),
                             Item(
-                                t!("input6-menu-layer-via-cut"),
+                                t!("menu-layer-via-cut"),
                                 has_doc && self.selection.is_some(),
                                 Some(&SHORTCUT_LAYER_VIA_CUT),
                                 Action::LayerViaCut,
@@ -556,28 +556,28 @@ impl AtelierApp {
                     ),
                     Submenu(
                         if has_sel {
-                            t!("tools6-menu-align-to-selection")
+                            t!("menu-align-to-selection")
                         } else {
-                            t!("tools6-menu-align")
+                            t!("menu-align")
                         },
                         vec![
-                            align(t!("tools6-menu-align-top"), AlignOp::Top),
-                            align(t!("tools6-menu-align-center-v"), AlignOp::CenterV),
-                            align(t!("tools6-menu-align-bottom"), AlignOp::Bottom),
+                            align(t!("menu-align-top"), AlignOp::Top),
+                            align(t!("menu-align-center-v"), AlignOp::CenterV),
+                            align(t!("menu-align-bottom"), AlignOp::Bottom),
                             Separator,
-                            align(t!("tools6-menu-align-left"), AlignOp::Left),
-                            align(t!("tools6-menu-align-center-h"), AlignOp::CenterH),
-                            align(t!("tools6-menu-align-right"), AlignOp::Right),
+                            align(t!("menu-align-left"), AlignOp::Left),
+                            align(t!("menu-align-center-h"), AlignOp::CenterH),
+                            align(t!("menu-align-right"), AlignOp::Right),
                             // Distribute, with them (a row less in the menu).
                             Separator,
                             Item(
-                                t!("tools6-menu-distribute-h"),
+                                t!("menu-distribute-h"),
                                 picked >= 3,
                                 None,
                                 Action::Align(AlignOp::DistributeH),
                             ),
                             Item(
-                                t!("tools6-menu-distribute-v"),
+                                t!("menu-distribute-v"),
                                 picked >= 3,
                                 None,
                                 Action::Align(AlignOp::DistributeV),
@@ -586,15 +586,15 @@ impl AtelierApp {
                     ),
                     Item(
                         if self.selection_hidden() {
-                            t!("ui5-menu-show-layers")
+                            t!("menu-show-layers")
                         } else {
-                            t!("ui5-menu-hide-layers")
+                            t!("menu-hide-layers")
                         },
                         has_doc,
                         Some(&SHORTCUT_HIDE_LAYERS),
                         Action::ToggleVisibility,
                     ),
-                    Submenu(t!("layers8-menu-lock"), {
+                    Submenu(t!("menu-lock"), {
                         // Lock All first (a row less in the menu).
                         let mut lock = vec![
                             Item(
@@ -730,7 +730,7 @@ impl AtelierApp {
                     .collect(),
             ),
             (t!("uip-menu-window"), self.window_menu()),
-            (t!("ui3-menu-help"), self.help_menu()),
+            (t!("menu-help"), self.help_menu()),
         ]
     }
 

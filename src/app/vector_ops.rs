@@ -1191,7 +1191,7 @@ impl AtelierApp {
             Ok(_) => {
                 // The document changed meanwhile: said, nothing made.
                 let what = command_name(key.0);
-                self.status_cannot(t!("fix18-jobs-document-changed", name = what.as_str()));
+                self.status_cannot(t!("jobs-status-document-changed", name = what.as_str()));
                 return;
             }
             Err(Refusal::Cancelled) => return,
@@ -1853,7 +1853,7 @@ mod tests {
         assert_eq!(names.len(), doc.layers.len());
         let stem = doc.layers[1].name.clone();
         assert_eq!(doc.layers[2].name, t!("doc-layer-copy-name", name = stem.as_str()));
-        let last = t!("tools5-layer-copy-numbered", name = stem.as_str(), number = 1999);
+        let last = t!("layer-copy-numbered", name = stem.as_str(), number = 1999);
         assert_eq!(doc.layers[2000].name, last);
     }
 

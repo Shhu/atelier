@@ -230,7 +230,7 @@ impl AtelierApp {
                     egui::WidgetInfo::labeled(
                         egui::WidgetType::Image,
                         true,
-                        t!("ui9-navigator-image"),
+                        t!("navigator-image"),
                     )
                 });
                 let painter = ui.painter_at(band);
@@ -291,7 +291,7 @@ impl AtelierApp {
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 4.0;
-                    let name = t!("panels8-navigator-zoom");
+                    let name = t!("navigator-zoom");
                     let mut slider = slider_of(zoom);
                     if ui_kit::icon_button(ui, icon::MINUS, &t!("menu-view-zoom-out"), true)
                         .clicked()

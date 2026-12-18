@@ -860,7 +860,7 @@ impl AtelierApp {
                     doc.discard_step();
                     // The name in English too, for the log and the report.
                     let name = crate::i18n::Message::of(|| t!("liquify-title"));
-                    let text = tm!("fx3-filter-failed", name = name);
+                    let text = tm!("filter-status-failed", name = name);
                     self.actions
                         .step_stopped(Stopped::Failed(text.shown.clone()));
                     self.status_failed(text);

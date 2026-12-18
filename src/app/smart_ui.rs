@@ -813,7 +813,7 @@ impl AtelierApp {
         let found = match c.rx.try_recv() {
             Ok(found) => found,
             Err(mpsc::TryRecvError::Empty) => {
-                let name = t!("smart6-busy-link-look", name = c.name.as_str());
+                let name = t!("smart-busy-link-look", name = c.name.as_str());
                 if filters_ui::cancellable_indicator(ctx, "link_check", &name, c.started, None) {
                     self.smart.checking = None;
                 }
@@ -928,7 +928,7 @@ impl AtelierApp {
             Some(ContentsUpdate::Updated) => {
                 doc.mark_saved();
                 self.status.set(if linked {
-                    t!("smart4-status-updated-embedded", name = e.name.as_str())
+                    t!("smart-status-updated-embedded", name = e.name.as_str())
                 } else {
                     t!("smart-status-updated", name = e.name.as_str())
                 });
@@ -939,7 +939,7 @@ impl AtelierApp {
                 let file = link.map_or_else(|| e.name.clone(), |(_, path)| files::file_name(&path));
                 self.smart.link_save = Some(LinkSave {
                     doc: doc.uid(),
-                    text: t!("smart6-link-back", name = file.as_str()),
+                    text: t!("smart-link-back", name = file.as_str()),
                     embed: true,
                     then: None,
                 });
@@ -948,7 +948,7 @@ impl AtelierApp {
             // (still these contents until saved elsewhere: an undo there
             // may bring it back).
             Some(ContentsUpdate::Gone) => {
-                self.status_cannot(t!("smart6-status-contents-gone"));
+                self.status_cannot(t!("smart-status-contents-gone"));
                 self.save_as_dialog();
             }
             // Its document is closed: a file.
@@ -982,11 +982,11 @@ impl AtelierApp {
         // metadata the tab holds: asked first, never done silently.
         let mut text = Vec::new();
         if doc.layers.len() > 1 {
-            text.push(t!("smart5-link-save-merge", name = name.as_str()));
+            text.push(t!("smart-link-save-merge", name = name.as_str()));
         }
         if !doc.file_notes.is_empty() {
             let notes = doc.file_notes.join(" · ");
-            text.push(t!("smart5-link-save-lose", name = name.as_str(), notes = notes));
+            text.push(t!("smart-link-save-lose", name = name.as_str(), notes = notes));
         }
         match (!text.is_empty()).then(|| text.join("\n\n")) {
             Some(text) => {
@@ -1019,9 +1019,9 @@ impl AtelierApp {
         match self.save_in_place(crate::export::ExportOptions::default().quality) {
             Ok(()) => {
                 self.status.set(if layered {
-                    t!("smart4-status-link-saved-flat", name = name.as_str())
+                    t!("smart-status-link-saved-flat", name = name.as_str())
                 } else {
-                    t!("smart4-status-link-saved", name = name.as_str())
+                    t!("smart-status-link-saved", name = name.as_str())
                 });
                 true
             }
@@ -1045,12 +1045,12 @@ impl AtelierApp {
             self.smart.link_save = None;
             return;
         };
-        let title = t!("smart5-link-save-title", name = doc.display_name());
+        let title = t!("smart-link-save-title", name = doc.display_name());
         let text = ask.text.clone();
         let ok = if ask.embed {
-            t!("smart6-link-back-embed")
+            t!("smart-link-back-embed")
         } else {
-            t!("smart5-link-save-ok")
+            t!("smart-link-save-ok")
         };
         let center = ctx.content_rect().center();
         let out = floating_dialog(
@@ -1059,7 +1059,7 @@ impl AtelierApp {
                 pivot: egui::Align2::CENTER_CENTER,
                 width: 420.0,
                 ok,
-                other: Some(t!("smart5-link-save-as")),
+                other: Some(t!("smart-link-save-as")),
                 ..DialogSpec::new("link_save", title, center)
             },
             |ui| {
@@ -1308,7 +1308,7 @@ impl AtelierApp {
             let mut names = std::mem::take(&mut report.not_found);
             names.dedup();
             let text = tm!(
-                "smart6-alert-links-not-found",
+                "smart-alert-links-not-found",
                 count = names.len(),
                 names = names.join(", ")
             );
@@ -1322,7 +1322,7 @@ impl AtelierApp {
             ));
         } else if !report.unreadable.is_empty() {
             self.status.set(t!(
-                "smart4-status-link-unreadable",
+                "smart-status-link-unreadable",
                 count = report.unreadable.len(),
                 names = report.unreadable.join(", ")
             ));
@@ -1370,7 +1370,7 @@ impl AtelierApp {
                 // Failed: the change is undone (its rendering is missing).
                 None => {
                     self.undo_smart_change(&r);
-                    let text = tm!("fx3-filter-failed", name = &r.name);
+                    let text = tm!("filter-status-failed", name = &r.name);
                     self.actions
                         .step_stopped(Stopped::Failed(text.shown.clone()));
                     self.status_failed(text);
@@ -1584,7 +1584,7 @@ impl AtelierApp {
                     self.smart.failed = Some(job.key());
                     self.smart.preview = None;
                     self.end_layer_preview();
-                    self.status_failed(tm!("fx4-preview-failed-any"));
+                    self.status_failed(tm!("filter-status-preview-failed-any"));
                 }
             }
         }

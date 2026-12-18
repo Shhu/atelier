@@ -44,7 +44,7 @@ impl AtelierApp {
             }
             Action::GroupLayers if doc.group_too_deep(&indices) => {
                 let max = crate::document::MAX_GROUP_DEPTH;
-                self.status.set(t!("fix18-native-status-groups-too-deep", max = max));
+                self.status.set(t!("layer-status-groups-too-deep", max = max));
                 return;
             }
             Action::GroupLayers => doc.group_layers(&indices),
@@ -165,14 +165,14 @@ impl AtelierApp {
                 mode = mode.label()
             ),
             _ => t!(
-                "input6-status-layers-blend",
+                "layer-status-layers-blend",
                 count = layers.len(),
                 mode = mode.label()
             ),
         };
         self.status.set(match locked {
             0 => status,
-            n => format!("{status} · {}", t!("input6-status-locked-left", count = n)),
+            n => format!("{status} · {}", t!("layer-status-locked-left", count = n)),
         });
     }
 
@@ -219,7 +219,7 @@ impl AtelierApp {
             _ => return,
         };
         let label = mode.label();
-        self.status.set(t!("input14-status-tool-blend", mode = label));
+        self.status.set(t!("tool-status-blend", mode = label));
     }
 
     /// Layer › Layer Style, and the styles button of the Layers panel.
@@ -299,7 +299,7 @@ impl AtelierApp {
                 Action::NewFillLayer(true),
             ),
             MenuEntry::Item(
-                format!("{}…", t!("pattern8-pattern")),
+                format!("{}…", t!("pattern-label")),
                 has_doc,
                 None,
                 Action::NewPatternFill,

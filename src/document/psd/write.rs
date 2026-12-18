@@ -225,7 +225,7 @@ fn notes(doc: &Document, layers: &[Layer], kept: usize, cmyk: bool, big: bool) -
         .collect();
     if !cropped.is_empty() {
         notes.push(t!(
-            "psd14-psd-note-cropped",
+            "xchg-psd-note-cropped",
             names = cropped.join(", "),
             max = crate::i18n::grouped(PSD_SIDE.into())
         ));
@@ -261,13 +261,13 @@ fn notes(doc: &Document, layers: &[Layer], kept: usize, cmyk: bool, big: bool) -
         .map(|l| l.name.as_str())
         .collect();
     if !shapes.is_empty() {
-        notes.push(t!("files3-psd-note-shapes", names = shapes.join(", ")));
+        notes.push(t!("xchg-psd-note-shapes-as-pixels", names = shapes.join(", ")));
     }
     if cmyk && layers.len() > 1 {
         notes.push(t!("color-psd-note-cmyk-layers"));
     }
     if placed_lost(doc) {
-        notes.push(t!("files6-psd-note-placed"));
+        notes.push(t!("xchg-psd-note-placed"));
     }
     notes
 }

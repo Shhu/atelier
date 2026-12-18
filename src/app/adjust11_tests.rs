@@ -117,7 +117,7 @@ fn a_fade_step_with_its_window_after_a_no_op_lets_the_action_go_on() {
     play(&mut h, vec![auto, faded, invert()]);
     assert!(h.state().filters.fade.is_none(), "no window opened");
     assert_eq!(pixel(&h, 0, 0), [255, 255, 255, 255], "the Invert ran");
-    assert_ne!(h.state().status, t!("adjust9-why-no-fade"));
+    assert_ne!(h.state().status, t!("menu-why-no-fade"));
 }
 
 #[test]
@@ -254,7 +254,7 @@ fn a_stroke_step_lists_all_its_settings() {
         preserve_transparency: true,
     });
     let all = lines.join("\n");
-    assert!(all.contains(&t!("adjust8-stroke-outside")), "{all}");
+    assert!(all.contains(&t!("stroke-outside")), "{all}");
     assert!(all.contains("#FF0010"), "{all}");
     assert!(all.contains(&t!("dialog-fill-preserve-transparency")), "{all}");
     assert_eq!(lines.len(), 6, "{all}");
@@ -267,8 +267,8 @@ fn stroke_and_auto_on_a_group_dont_speak_of_filters() {
     h.run_steps(1);
     h.state_mut().run(Action::Stroke);
     h.run_steps(1);
-    assert_eq!(h.state().status, t!("adjust11-no-pixels"));
+    assert_eq!(h.state().status, t!("adjust-status-no-pixels"));
     h.state_mut().run(Action::AutoAdjust(crate::pixel_ops::AutoMode::Tone));
     h.run_steps(1);
-    assert_eq!(h.state().status, t!("adjust11-no-pixels"));
+    assert_eq!(h.state().status, t!("adjust-status-no-pixels"));
 }

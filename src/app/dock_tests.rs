@@ -190,7 +190,7 @@ fn a_double_click_on_the_strip_collapses_the_group() {
     let bottom = h.ctx.content_rect().bottom() - ui_kit::chrome::STATUS_BAR;
     assert!(after.bottom() > bottom - 40.0, "{after:?}");
     assert!(
-        h.query_by_label(&t!("layers8-lock-position")).is_none(),
+        h.query_by_label(&t!("layer-lock-position")).is_none(),
         "body hidden"
     );
     assert_eq!(tab(&h, Panel::Properties), before);
@@ -358,7 +358,7 @@ fn every_strip_shows_in_a_low_window() {
     }
     h.set_size(vec2(1000.0, 800.0));
     h.run_steps(4);
-    assert!(h.query_by_label(&t!("layers8-lock-position")).is_some());
+    assert!(h.query_by_label(&t!("layer-lock-position")).is_some());
 }
 
 /// Tab hides the floating groups with the column; dragging a tab shows

@@ -631,8 +631,8 @@ impl Tool {
             Tool::Canvas => t!("tool-canvas"),
             Tool::Bucket => t!("tool-bucket"),
             Tool::Eyedropper => t!("tool-eyedropper"),
-            Tool::ColorSampler => t!("panels8-tool-color-sampler"),
-            Tool::Ruler => t!("panels8-tool-ruler"),
+            Tool::ColorSampler => t!("tool-color-sampler"),
+            Tool::Ruler => t!("tool-ruler"),
             Tool::Select => t!("tool-select"),
             Tool::Ellipse => t!("sel-tool-ellipse"),
             Tool::FreeLasso => t!("sel-tool-lasso"),
@@ -641,7 +641,7 @@ impl Tool {
             Tool::ObjectSelect => t!("objsel-tool"),
             Tool::MagicWand => t!("tool-magic-wand"),
             Tool::Hand => t!("tool-hand"),
-            Tool::RotateView => t!("view8-tool-rotate-view"),
+            Tool::RotateView => t!("tool-rotate-view"),
             Tool::Zoom => t!("tool-zoom"),
             Tool::Pen(p) => p.name(),
             Tool::PathSelect => t!("vector-tool-path-selection"),
@@ -1319,7 +1319,7 @@ impl FillContent {
             FillContent::Background => t!("app-fill-background"),
             FillContent::Color => t!("app-fill-color"),
             FillContent::ContentAware => t!("retouch-content-aware"),
-            FillContent::Pattern => t!("pattern8-pattern"),
+            FillContent::Pattern => t!("pattern-label"),
             FillContent::Black => t!("app-fill-black"),
             FillContent::Gray => t!("app-fill-gray"),
             FillContent::White => t!("app-fill-white"),
@@ -2075,7 +2075,7 @@ impl AtelierApp {
             // Moved with its pixels: in their step.
             self.sync_selection();
         } else {
-            self.commit_selection(Some(t!("hist3-move-selection")));
+            self.commit_selection(Some(t!("history-move-selection")));
         }
     }
 
@@ -2442,7 +2442,7 @@ impl AtelierApp {
             // locked group locks its layers.
             let m = match doc.locking_group(doc.active).filter(|_| !layer.locked) {
                 Some(g) => tm!(
-                    "tools6-status-group-locked",
+                    "tool-status-group-locked",
                     name = layer.name.as_str(),
                     group = doc.layers[g].name.as_str()
                 ),
@@ -2592,7 +2592,7 @@ impl AtelierApp {
                         Tool::CloneStamp => self.retouch.clone_sample,
                         _ => self.retouch.heal_sample,
                     };
-                    self.status_cannot(t!("tools3-status-source-empty", sample = sample.label()));
+                    self.status_cannot(t!("tool-status-source-empty", sample = sample.label()));
                 }
             }
         }
@@ -2717,16 +2717,16 @@ impl AtelierApp {
             }
             Action::SelectAll => {
                 self.selection = self.doc.as_ref().map(|d| d.full_rect().into());
-                self.commit_selection(Some(t!("hist3-select-all")));
+                self.commit_selection(Some(t!("history-select-all")));
             }
             Action::Deselect => {
                 self.deselect();
-                self.commit_selection(Some(t!("hist3-deselect")));
+                self.commit_selection(Some(t!("history-deselect")));
             }
             Action::Reselect => {
                 if let (Some(sel), Some(doc)) = (self.last_selection.clone(), &self.doc) {
                     self.selection = sel.within(doc.full_rect());
-                    self.commit_selection(Some(t!("hist3-reselect")));
+                    self.commit_selection(Some(t!("history-reselect")));
                 }
             }
             Action::ClearSelection => {
@@ -2751,7 +2751,7 @@ impl AtelierApp {
                     if doc.stamp_visible() {
                         self.reset_pending();
                     } else {
-                        self.status_cannot(t!("input6-status-nothing-visible"));
+                        self.status_cannot(t!("layer-status-nothing-visible"));
                     }
                 }
             }
@@ -2769,7 +2769,7 @@ impl AtelierApp {
                 if let Some(doc) = &mut self.doc
                     && doc.adjust_active(&gray, selection)
                 {
-                    doc.rename_last_step(t!("input6-hist-desaturate"));
+                    doc.rename_last_step(t!("history-desaturate"));
                     self.reset_pending();
                 }
             }
@@ -2880,7 +2880,7 @@ impl AtelierApp {
                         if doc.delete_layers(&selected) {
                             self.layer_set.clear();
                         } else {
-                            self.status_cannot(t!("tools4-status-last-layer"));
+                            self.status_cannot(t!("tool-status-last-layer"));
                         }
                     }
                     Action::Raise => {
@@ -2928,7 +2928,7 @@ impl AtelierApp {
                         ..sel
                     }
                     .within(doc.full_rect());
-                    self.commit_selection(Some(t!("hist3-inverse")));
+                    self.commit_selection(Some(t!("history-inverse")));
                 }
             }
             Action::ImageSize => {
@@ -3465,7 +3465,7 @@ impl AtelierApp {
         {
             self.run(Action::Delete);
         } else if delete && quick_mask && self.transform_rect.is_none() {
-            self.status.set(t!("input4-quick-mask-delete", delete = keys::key(Key::Delete)));
+            self.status.set(t!("quick-mask-status-delete", delete = keys::key(Key::Delete)));
         }
         // Fills, like Photoshop, with Backspace or Delete. (On Windows,
         // egui-winit turns Shift+Delete into a cut: see `clipboard_action`.)
@@ -3786,14 +3786,14 @@ impl AtelierApp {
                 percent = percent
             ),
             _ => t!(
-                "input6-status-layers-opacity",
+                "layer-status-layers-opacity",
                 count = layers.len(),
                 percent = percent
             ),
         };
         self.status.set(match locked {
             0 => status,
-            n => format!("{status} · {}", t!("input6-status-locked-left", count = n)),
+            n => format!("{status} · {}", t!("layer-status-locked-left", count = n)),
         });
     }
 

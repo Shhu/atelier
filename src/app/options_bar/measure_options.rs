@@ -9,7 +9,7 @@ impl AtelierApp {
         ui_kit::combo(
             ui,
             "sampler-size",
-            Some(&t!("panels8-sample-size")),
+            Some(&t!("info-sample-size")),
             &size.label(),
             150.0,
             |ui| {
@@ -22,17 +22,17 @@ impl AtelierApp {
         let any = self.doc.as_ref().is_some_and(|d| !d.samplers.is_empty());
         let clear = ui_kit::button(
             ui,
-            &t!("panels8-clear-all"),
+            &t!("info-clear-all"),
             ui_kit::Kind::Normal,
             None,
             any,
         )
-        .on_disabled_hover_text(t!("panels8-why-no-samplers"));
+        .on_disabled_hover_text(t!("menu-why-no-samplers"));
         if clear.clicked() {
             self.clear_samplers();
         }
         let alt_click = keys::click(ui.ctx(), Modifiers::ALT);
-        wrapped_hint(ui, &t!("panels8-sampler-hint", alt_click = alt_click));
+        wrapped_hint(ui, &t!("info-sampler-hint", alt_click = alt_click));
     }
 
     pub(in crate::app) fn ruler_options(&mut self, ui: &mut egui::Ui) {
@@ -53,28 +53,28 @@ impl AtelierApp {
         let quick = self.in_quick_mask();
         let straighten = ui_kit::button(
             ui,
-            &t!("panels8-straighten-layer"),
+            &t!("ruler-straighten-layer"),
             ui_kit::Kind::Normal,
             None,
             any && !quick,
         )
-        .on_hover_text(t!("panels8-straighten-tip"))
+        .on_hover_text(t!("ruler-straighten-tip"))
         .on_disabled_hover_text(if quick {
-            t!("panels8-status-straighten-quick-mask")
+            t!("ruler-status-straighten-quick-mask")
         } else {
-            t!("panels8-why-no-line")
+            t!("menu-why-no-line")
         });
         if straighten.clicked() {
             self.straighten_layer(alt);
         }
-        let clear = ui_kit::button(ui, &t!("panels8-clear"), ui_kit::Kind::Normal, None, any)
-            .on_disabled_hover_text(t!("panels8-why-no-line"));
+        let clear = ui_kit::button(ui, &t!("info-clear"), ui_kit::Kind::Normal, None, any)
+            .on_disabled_hover_text(t!("menu-why-no-line"));
         if clear.clicked()
             && let Some(doc) = &mut self.doc
         {
             doc.ruler = None;
         }
         let alt_drag = keys::combo(ui.ctx(), Modifiers::ALT, &t!("hint-key-drag"));
-        wrapped_hint(ui, &t!("panels9-ruler-hint", alt_drag = alt_drag));
+        wrapped_hint(ui, &t!("ruler-hint-angle", alt_drag = alt_drag));
     }
 }

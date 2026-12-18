@@ -57,13 +57,13 @@ impl AtelierApp {
                 workspace::PaintBlock::Hidden => match self.hidden_group() {
                     Some(group) => (
                         icon::EYE_SLASH,
-                        t!("ui6-options-group-hidden"),
-                        t!("ui5-options-group-hidden-tip", group = group),
+                        t!("options-group-hidden"),
+                        t!("options-group-hidden-tip", group = group),
                     ),
                     None => (
                         icon::EYE_SLASH,
-                        t!("ui4-options-layer-hidden"),
-                        t!("ui4-options-layer-hidden-tip"),
+                        t!("options-layer-hidden"),
+                        t!("options-layer-hidden-tip"),
                     ),
                 },
             };
@@ -74,10 +74,10 @@ impl AtelierApp {
         // Quick Mask Mode: every tool edits the selection, not the layer;
         // said as long as it lasts (a click leaves it).
         if self.doc.as_ref().is_some_and(|d| d.quick_mask().is_some()) {
-            let name = t!("sel5-options-quick-mask");
+            let name = t!("options-quick-mask");
             let label = format!("{} {name}", icon::CIRCLE_HALF);
             let text = egui::RichText::new(label).color(color::ACCENT_TEXT);
-            let tip = t!("sel5-options-quick-mask-tip", key = keys::key(Key::Q));
+            let tip = t!("options-quick-mask-tip", key = keys::key(Key::Q));
             let response = ui.add(egui::Button::new(text).frame(false));
             // Named without its glyph, and saying what a click does.
             response.widget_info(|| {
@@ -185,7 +185,7 @@ impl AtelierApp {
         let label = if all {
             t!("options-layer-locked")
         } else {
-            t!("ui9-options-position-locked")
+            t!("options-position-locked")
         };
         locked_notice(ui, &label, &t!("options-layer-locked-hint"));
     }
@@ -196,8 +196,8 @@ impl AtelierApp {
     fn transform_options(&mut self, ui: &mut egui::Ui) {
         if !self.transform_in_bar() {
             let ctrl = keys::modifiers(ui.ctx(), Modifiers::COMMAND);
-            ui_kit::checkbox(ui, &mut self.auto_select, &t!("input3-auto-select"))
-                .on_hover_text(t!("input3-auto-select-tip", key = ctrl));
+            ui_kit::checkbox(ui, &mut self.auto_select, &t!("options-auto-select"))
+                .on_hover_text(t!("options-auto-select-tip", key = ctrl));
             sep(ui);
             if self.transform_locked() {
                 self.transform_locked_notice(ui);
@@ -208,10 +208,10 @@ impl AtelierApp {
             let show = &mut self.show_transform_controls;
             let response = ui
                 .add_enabled_ui(!frozen, |ui| {
-                    ui_kit::checkbox(ui, show, &t!("tools4-show-transform-controls"))
+                    ui_kit::checkbox(ui, show, &t!("options-show-transform-controls"))
                 })
                 .inner;
-            let tip = t!("tools4-show-transform-controls-tip");
+            let tip = t!("options-show-transform-controls-tip");
             ui.ctx()
                 .accesskit_node_builder(response.id, |node| node.set_description(tip.clone()));
             response.on_hover_text(tip);
@@ -659,9 +659,9 @@ impl AtelierApp {
         ui_kit::checkbox(
             ui,
             &mut self.paint.bucket.all_layers,
-            &t!("tools3-bucket-all-layers"),
+            &t!("tool-bucket-all-layers"),
         )
-        .on_hover_text(t!("tools3-bucket-all-layers-tip"));
+        .on_hover_text(t!("tool-bucket-all-layers-tip"));
         trailing_hint(ui, &t!("options-bucket-hint"));
     }
 
@@ -676,7 +676,7 @@ impl AtelierApp {
             ui_kit::swatch(ui, swatch, 22.0, label);
         }
         let alt_click = keys::click(ui.ctx(), Modifiers::ALT);
-        trailing_hint(ui, &t!("input3-eyedropper-hint", alt_click = alt_click));
+        trailing_hint(ui, &t!("hint-eyedropper", alt_click = alt_click));
     }
 
     /// Hand and Zoom tools: zoom presets and Fit on Screen.
@@ -1163,7 +1163,7 @@ mod tests {
         doc.layers[group].visible = false;
         doc.active = child;
         h.run_steps(3);
-        let label = t!("ui6-options-group-hidden");
+        let label = t!("options-group-hidden");
         assert!(
             h.query_by(|n| {
                 let text = n.label().or_else(|| n.value()).unwrap_or_default();

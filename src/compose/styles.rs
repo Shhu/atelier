@@ -237,7 +237,7 @@ impl Style {
             Style::InnerGlow => t!("core-style-inner-glow"),
             Style::ColorOverlay => t!("core-style-color-overlay"),
             Style::GradientOverlay => t!("core-style-gradient-overlay"),
-            Style::PatternOverlay => t!("pattern8-style-overlay"),
+            Style::PatternOverlay => t!("pattern-style-overlay"),
             Style::OuterGlow => t!("core-style-outer-glow"),
             Style::DropShadow => t!("panel-drop-shadow"),
         }

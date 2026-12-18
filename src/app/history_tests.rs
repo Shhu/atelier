@@ -503,7 +503,7 @@ fn select_subject_after_a_newer_selection_or_a_step() {
     }
     found(&mut h);
     assert_eq!(h.state().selection.as_ref().map(|s| s.rect), Some(r));
-    assert_eq!(h.state().status, t!("hist5-subject-selection-changed"));
+    assert_eq!(h.state().status, t!("history-subject-selection-changed"));
     assert_eq!(doc(&h).history().0.len(), 1);
 
     let mut h = app(400, 300);
@@ -585,7 +585,7 @@ fn deleting_several_layers_is_named_for_several() {
     let one = t!("menu-layer-delete");
     assert_eq!(d.history().0.last().copied(), Some(one.as_str()));
     assert!(d.delete_layers(&[1, 2, 2]));
-    let several = t!("hist5-delete-layers");
+    let several = t!("history-delete-layers");
     assert_eq!(d.history().0.last().copied(), Some(several.as_str()));
 }
 
@@ -697,7 +697,7 @@ fn select_subject_survives_a_cancelled_dialog() {
     }
     subject_done(&mut h);
     assert!(h.state().selection.is_some(), "{}", h.state().status);
-    assert_eq!(doc(&h).history().0, [t!("hist3-select-subject")]);
+    assert_eq!(doc(&h).history().0, [t!("history-select-subject")]);
 }
 
 /// Select Subject, then a rotation before it is found: searched again in
@@ -718,7 +718,7 @@ fn select_subject_after_a_rotation_finds_it_again() {
     // The red square now lies at x 100..200, y 150..250.
     let (cx, cy) = (r.x + r.w as i64 / 2, r.y + r.h as i64 / 2);
     assert!((cx - 150).abs() <= 10 && (cy - 200).abs() <= 10, "{r:?}");
-    assert_eq!(d.history().0.last().copied(), Some(t!("hist3-select-subject").as_str()));
+    assert_eq!(d.history().0.last().copied(), Some(t!("history-select-subject").as_str()));
 }
 
 /// Select Subject found while a new text is open: it waits for the text,
@@ -745,7 +745,7 @@ fn select_subject_found_during_a_text_lands_after_it() {
         }
         subject_done(&mut h);
         assert!(h.state().selection.is_some(), "{}", h.state().status);
-        assert_eq!(doc(&h).history().0, [t!("hist3-select-subject")]);
+        assert_eq!(doc(&h).history().0, [t!("history-select-subject")]);
         assert_eq!(doc(&h).layers.len(), 1);
     }
 }
@@ -767,7 +767,7 @@ fn an_arrow_right_after_a_big_marquee_moves_it() {
     settle(&mut h);
     let moved = PixelRect { x: 501, ..r };
     assert_eq!(h.state().selection.as_ref().map(|s| s.rect), Some(moved));
-    assert_ne!(h.state().status, t!("hist3-selection-changed"));
+    assert_ne!(h.state().status, t!("history-selection-changed"));
 }
 
 /// Quick Mask, Move tool, Select › Modify › Expand computed in the

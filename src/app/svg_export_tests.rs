@@ -129,7 +129,7 @@ fn what_svg_leaves_out_is_said() {
     assert!(file.exists());
     let status = h.state().status.to_string();
     assert!(status.contains(&name), "{status}");
-    let quoted = t!("files3-quoted-name", name = name.as_str());
+    let quoted = t!("file-quoted-name", name = name.as_str());
     let note = t!("svg-note-blend", names = quoted);
     assert!(status.contains(&note), "{status}");
 }

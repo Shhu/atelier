@@ -70,7 +70,7 @@ impl Swatches {
         let mut swatches = saved.map_or_else(Self::default, Self::from_saved);
         if let Found::SetAside(backup) = found {
             let backup = backup.file_name().unwrap_or_default().to_string_lossy().into_owned();
-            swatches.notice = Some(crate::i18n::t!("safety14-swatches-damaged", backup = backup));
+            swatches.notice = Some(crate::i18n::t!("swatches-damaged", backup = backup));
         }
         // What this window's changes are made from, as it writes it.
         if let Ok(value) = serde_json::to_value(swatches.saved()) {

@@ -579,7 +579,7 @@ fn delete_removes_every_selected_layer_in_one_step() {
     // The last layer stays, and says so.
     h.state_mut().run(Action::Delete);
     assert_eq!(doc(&h).layers.len(), 1);
-    assert_eq!(h.state().status, t!("tools4-status-last-layer"));
+    assert_eq!(h.state().status, t!("tool-status-last-layer"));
 }
 
 #[test]
@@ -603,7 +603,7 @@ fn ctrl_t_with_a_work_path_selected_leaves_the_layer() {
     key(&mut h, Key::T, Modifiers::COMMAND);
     assert_eq!(h.state().tool, Tool::PathSelect);
     assert!(h.state().transform_rect.is_none());
-    assert_eq!(h.state().status, t!("tools5-status-path-transform"));
+    assert_eq!(h.state().status, t!("tool-status-path-transform"));
 }
 
 // --------------------------------------------------------------------- Crop

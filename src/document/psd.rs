@@ -1047,7 +1047,7 @@ mod tests {
         let mut doc = sample();
         doc.file_metadata.psd_resources = Arc::new(vec![resource(1065, b"comps")]);
         let (back, _) = write_read(&doc);
-        assert_eq!(back.notes, [t!("files4-psd-note-comps")]);
+        assert_eq!(back.notes, [t!("xchg-psd-note-comps")]);
         assert!(
             back.doc
                 .file_metadata
@@ -1066,16 +1066,16 @@ mod tests {
         let cases: [(Vec<crate::document::PsdResource>, Vec<String>); 9] = [
             (
                 vec![resource(4000, b"maniIRFR\0\0\0\0")],
-                vec![t!("files5-psd-note-animation")],
+                vec![t!("xchg-psd-note-animation")],
             ),
             (vec![resource(1077, &display(0))], vec![]),
             (
                 vec![resource(7000, b"vars")],
-                vec![t!("files5-psd-note-variables")],
+                vec![t!("xchg-psd-note-variables")],
             ),
             (
                 vec![resource(9999, b"?")],
-                vec![t!("files6-psd-note-other", ids = "9999")],
+                vec![t!("xchg-psd-note-other", ids = "9999")],
             ),
             (vec![resource(1080, b"count")], vec![]),
             // Alternate spot colors without any (Photoshop writes it so).
@@ -1085,7 +1085,7 @@ mod tests {
                     1067,
                     &[0, 1, 0, 1, 0, 0, 0, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
                 )],
-                vec![t!("files5-psd-note-spot")],
+                vec![t!("xchg-psd-note-spot")],
             ),
             // Unknown ones are named; harmless known ones go along.
             (
@@ -1094,7 +1094,7 @@ mod tests {
                     resource(1079, b"?"),
                     resource(1068, b"?"),
                 ],
-                vec![t!("files6-psd-note-other", ids = "1068, 1079")],
+                vec![t!("xchg-psd-note-other", ids = "1068, 1079")],
             ),
             (
                 vec![resource(1030, b"quality"), resource(1040, b"mark")],
@@ -1199,7 +1199,7 @@ mod tests {
         assert!(notes.is_empty(), "{notes:?}");
         assert!(find(&back.doc, 1050).is_none());
         doc.file_metadata.psd_resources = Arc::new(vec![resource(1073, b"samplers")]);
-        assert_eq!(losses(&doc, false), [t!("files6-psd-note-placed")]);
+        assert_eq!(losses(&doc, false), [t!("xchg-psd-note-placed")]);
         let (back, _) = write_read(&doc);
         assert!(find(&back.doc, 1073).is_none());
     }
@@ -1431,7 +1431,7 @@ mod interop_tests {
     #[test]
     fn layers_past_a_psd_side_are_cropped_and_a_psb_keeps_them() {
         let doc = wide(70_000);
-        let cropped = t!("psd14-psd-note-cropped", names = "Wide", max = "30,000");
+        let cropped = t!("xchg-psd-note-cropped", names = "Wide", max = "30,000");
         assert_eq!(losses(&doc, false), std::slice::from_ref(&cropped));
         let (data, notes) = write::document(&doc, None, false).unwrap();
         assert_eq!(notes, [cropped]);
@@ -1515,7 +1515,7 @@ mod interop_tests {
         assert_eq!(doc.layers[1].name, "deep");
         let (data, _) = write::document(&doc, None, false).unwrap();
         let opened = read::document(&data).unwrap();
-        let note = t!("fix18-native-psd-note-deep-groups", max = max);
+        let note = t!("xchg-psd-note-deep-groups", max = max);
         assert!(opened.notes.contains(&note), "{:?}", opened.notes);
         assert_eq!(opened.doc.layers.iter().map(|l| l.depth).max(), Some(max));
         // Within the limit: no note.

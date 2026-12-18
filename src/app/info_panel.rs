@@ -182,30 +182,30 @@ impl AtelierApp {
                     ui.spacing_mut().interact_size.y = 18.0;
                     let dash = || "—".to_owned();
                     ui.columns(2, |c| {
-                        row(&mut c[0], &t!("panels8-short-r"), &level(channel(0)));
-                        row(&mut c[0], &t!("panels8-short-g"), &level(channel(1)));
-                        row(&mut c[0], &t!("panels8-short-b"), &level(channel(2)));
-                        row(&mut c[1], &t!("panels8-short-c"), &ink(cyan(0)));
-                        row(&mut c[1], &t!("panels8-short-m"), &ink(cyan(1)));
-                        row(&mut c[1], &t!("panels8-short-y-ink"), &ink(cyan(2)));
-                        row(&mut c[1], &t!("panels8-short-k"), &ink(cyan(3)));
+                        row(&mut c[0], &t!("info-short-r"), &level(channel(0)));
+                        row(&mut c[0], &t!("info-short-g"), &level(channel(1)));
+                        row(&mut c[0], &t!("info-short-b"), &level(channel(2)));
+                        row(&mut c[1], &t!("info-short-c"), &ink(cyan(0)));
+                        row(&mut c[1], &t!("info-short-m"), &ink(cyan(1)));
+                        row(&mut c[1], &t!("info-short-y-ink"), &ink(cyan(2)));
+                        row(&mut c[1], &t!("info-short-k"), &ink(cyan(3)));
                     });
                     ui.separator();
                     ui.columns(2, |c| {
                         let x = hover.map_or_else(dash, |p| p.0.to_string());
                         let y = hover.map_or_else(dash, |p| p.1.to_string());
-                        row(&mut c[0], &t!("panels8-short-x"), &x);
-                        row(&mut c[0], &t!("panels8-short-y"), &y);
+                        row(&mut c[0], &t!("info-short-x"), &x);
+                        row(&mut c[0], &t!("info-short-y"), &y);
                         let w = selection.map_or_else(dash, |s| s.0.to_string());
                         let h = selection.map_or_else(dash, |s| s.1.to_string());
-                        row(&mut c[1], &t!("panels8-short-w"), &w);
-                        row(&mut c[1], &t!("panels8-short-h"), &h);
+                        row(&mut c[1], &t!("info-short-w"), &w);
+                        row(&mut c[1], &t!("info-short-h"), &h);
                     });
                     ui.separator();
                     row(
                         ui,
-                        &t!("panels8-info-document"),
-                        &t!("panels8-info-size", width = size.0, height = size.1),
+                        &t!("info-document"),
+                        &t!("info-size", width = size.0, height = size.1),
                     );
                     if !samplers.is_empty() {
                         ui.separator();

@@ -171,7 +171,7 @@ fn the_offset_fields_count_from_the_visible_corner() {
         .run(Action::LayerStyle(Some(Style::PatternOverlay)));
     h.run_steps(3);
     // At the corner already: nothing to snap.
-    assert!(h.get_by_label(&t!("pattern8-snap")).accesskit_node().is_disabled());
+    assert!(h.get_by_label(&t!("pattern-snap")).accesskit_node().is_disabled());
     // Moved off it, Snap brings it back to the layer's corner, not to its frame's.
     h.state_mut()
         .doc
@@ -186,7 +186,7 @@ fn the_offset_fields_count_from_the_visible_corner() {
     h.state_mut()
         .run(Action::LayerStyle(Some(Style::PatternOverlay)));
     h.run_steps(3);
-    h.get_by_label(&t!("pattern8-snap")).click();
+    h.get_by_label(&t!("pattern-snap")).click();
     h.run_steps(3);
     let doc = h.state().doc.as_ref().unwrap();
     assert_eq!(doc.active_layer().effects.pattern_overlay.fill.phase, (50.0, 50.0));
@@ -468,12 +468,12 @@ fn taken_in_tiles_keep_their_names_or_get_new_ones() {
     library.merge(read);
     let mut names: Vec<String> = library.user().iter().map(|p| p.name.clone()).collect();
     names.sort();
-    assert_eq!(names, vec!["Bricks".to_owned(), t!("pattern8-default-name", number = 2)]);
+    assert_eq!(names, vec!["Bricks".to_owned(), t!("pattern-default-name", number = 2)]);
     // A name already given isn't given twice.
-    let taken = t!("pattern8-default-name", number = 1);
+    let taken = t!("pattern-default-name", number = 1);
     assert_eq!(
         crate::patterns::default_name(&[&taken], 0),
-        t!("pattern8-default-name", number = 2)
+        t!("pattern-default-name", number = 2)
     );
     let _ = std::fs::remove_dir_all(&dir);
 }

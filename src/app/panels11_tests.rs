@@ -253,7 +253,7 @@ fn straighten_layer_refuses_a_hidden_layer() {
     assert_eq!((doc.width(), doc.height()), (400, 300));
     assert_eq!(doc.history().1, steps);
     assert!(doc.ruler.is_some(), "the line stays");
-    assert_eq!(app.status, t!("fx4-layer-hidden", name = "c"));
+    assert_eq!(app.status, t!("adjust-status-layer-hidden", name = "c"));
 }
 
 /// The same message asked for again, once faded, is shown again (status
@@ -268,7 +268,7 @@ fn a_message_said_again_is_shown_again() {
     });
     h.state_mut().set_screen_mode(workspace::ScreenMode::Full);
     h.run_steps(2);
-    let level = t!("panels9-status-already-level");
+    let level = t!("ruler-status-already-level");
     let shown = |h: &mut H| {
         let ctx = h.ctx.clone();
         let notices = h.state_mut().full_screen_notices(&ctx);

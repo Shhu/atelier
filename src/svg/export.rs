@@ -348,7 +348,7 @@ impl Notes {
             // At most three, like the other files' notes.
             const SHOWN: usize = 3;
             let quoted: Vec<String> = (seen.iter().take(SHOWN))
-                .map(|n| t!("files3-quoted-name", name = n.as_str()))
+                .map(|n| t!("file-quoted-name", name = n.as_str()))
                 .collect();
             let mut s = quoted.join(", ");
             if seen.len() > SHOWN {

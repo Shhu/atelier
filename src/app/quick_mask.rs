@@ -110,7 +110,7 @@ fn moved_status((dx, dy): (i64, i64)) -> String {
         1.. => format!("+{v}"),
         _ => signed(v as f32),
     };
-    t!("qm6-status-moved", x = sign(dx), y = sign(dy))
+    t!("quick-mask-status-moved", x = sign(dx), y = sign(dy))
 }
 
 /// The move by `(dx, dy)` of what lies in `canvas`.
@@ -127,7 +127,7 @@ impl AtelierApp {
         self.finish_stroke();
         self.settle_selection();
         let Some(doc) = &mut self.doc else { return };
-        let name = t!("hist3-quick-mask");
+        let name = t!("history-quick-mask");
         if doc.quick_mask().is_some() {
             doc.leave_quick_mask(name);
             self.status.set(t!("sel-status-quick-mask-off"));
@@ -232,7 +232,7 @@ impl AtelierApp {
             _ => false,
         };
         if refused {
-            self.status_cannot(t!("sel6-status-quick-mask-no-layers", key = keys::key(Key::Q)));
+            self.status_cannot(t!("sel-status-quick-mask-no-layers", key = keys::key(Key::Q)));
         }
         refused
     }
@@ -400,7 +400,7 @@ impl AtelierApp {
         if self.quick_mask_source().is_some_and(|b| b.is_some()) {
             return false;
         }
-        self.status_cannot(t!("xform-status-nothing", name = t!("qm6-quick-mask-name")));
+        self.status_cannot(t!("xform-status-nothing", name = t!("quick-mask-name")));
         true
     }
 

@@ -2482,7 +2482,7 @@ fn levels_editor(ui: &mut egui::Ui, ch: &mut LevelsChannel, hist: &[u32; 256], t
         let size = vec2(w, ui_kit::CONTROL_HEIGHT);
         let field = ui_kit::plain_number(ui, size, egui::DragValue::new(&mut black).range(0..=254));
         ui_kit::claim_first_field(ui, field.id);
-        named(ui, &field, &t!("ui6-levels-input-black"));
+        named(ui, &field, &t!("adjust-levels-input-black"));
         let field = ui_kit::plain_number(
             ui,
             size,
@@ -2494,10 +2494,10 @@ fn levels_editor(ui: &mut egui::Ui, ch: &mut LevelsChannel, hist: &[u32; 256], t
                 .custom_formatter(|v, _| i18n::decimal(v, 2))
                 .custom_parser(i18n::parse_decimal),
         );
-        named(ui, &field, &t!("ui6-levels-input-gamma"));
+        named(ui, &field, &t!("adjust-levels-input-gamma"));
         let mut white = ch.in_white;
         let field = ui_kit::plain_number(ui, size, egui::DragValue::new(&mut white).range(1..=255));
-        named(ui, &field, &t!("ui6-levels-input-white"));
+        named(ui, &field, &t!("adjust-levels-input-white"));
         ch.in_black = black.min(white.saturating_sub(1));
         ch.in_white = white.max(ch.in_black.saturating_add(1));
     });
@@ -2518,9 +2518,9 @@ fn levels_editor(ui: &mut egui::Ui, ch: &mut LevelsChannel, hist: &[u32; 256], t
         let w = (ui.available_width() - ui.spacing().item_spacing.x) / 2.0;
         let size = vec2(w, ui_kit::CONTROL_HEIGHT);
         let field = ui_kit::plain_number(ui, size, ui_kit::bounded_drag(&mut ch.out_black, 0..=255));
-        named(ui, &field, &t!("ui6-levels-output-black"));
+        named(ui, &field, &t!("adjust-levels-output-black"));
         let field = ui_kit::plain_number(ui, size, ui_kit::bounded_drag(&mut ch.out_white, 0..=255));
-        named(ui, &field, &t!("ui6-levels-output-white"));
+        named(ui, &field, &t!("adjust-levels-output-white"));
     });
 }
 
@@ -2888,7 +2888,7 @@ fn channel_mixer_editor(
 ) {
     use crate::pixel_ops::ChannelMixer as M;
     let was = m.monochrome;
-    ui_kit::checkbox(ui, &mut m.monochrome, &t!("adjust8-monochrome"));
+    ui_kit::checkbox(ui, &mut m.monochrome, &t!("adjust-monochrome"));
     if m.monochrome && !was {
         m.rows = [M::GRAY; 3];
     }
@@ -2896,7 +2896,7 @@ fn channel_mixer_editor(
     let output = (*range).min(2);
     if !m.monochrome {
         block(ui, |ui| {
-            ui_kit::field_label(ui, &t!("adjust8-output-channel"));
+            ui_kit::field_label(ui, &t!("adjust-output-channel"));
             let names = [
                 t!("dialog-color-red"),
                 t!("dialog-color-green"),
@@ -2928,11 +2928,11 @@ fn channel_mixer_editor(
     let total = (row[0] + row[1] + row[2]) * 100.0;
     ui_kit::key_value(
         ui,
-        &t!("adjust8-total"),
+        &t!("adjust-total"),
         &i18n::percent(format!("{total:.0}")),
     );
     gap_between_blocks(ui);
-    let constant = t!("adjust8-constant");
+    let constant = t!("adjust-constant");
     scaled_row(ui, &constant, &mut row[3], 100.0, -limit..=limit, "", Track::Accent);
     if m.monochrome {
         m.rows = [row; 3];
@@ -2954,13 +2954,13 @@ fn selective_color_editor(
         t!("core-bw-cyans"),
         t!("core-bw-blues"),
         t!("core-bw-magentas"),
-        t!("adjust8-whites"),
-        t!("adjust8-neutrals"),
-        t!("adjust8-blacks"),
+        t!("adjust-whites"),
+        t!("adjust-neutrals"),
+        t!("adjust-blacks"),
     ];
     let current = (*range).min(SELECTIVE_RANGES - 1);
     block(ui, |ui| {
-        ui_kit::field_label(ui, &t!("adjust8-colors"));
+        ui_kit::field_label(ui, &t!("adjust-colors"));
         let width = ui.available_width();
         let mut shown = current;
         ui_kit::combo(ui, "selective_range", None, &names[current], width, |ui| {
@@ -2974,7 +2974,7 @@ fn selective_color_editor(
         (t!("dialog-color-cyan"), CYAN),
         (t!("dialog-color-magenta"), MAGENTA),
         (t!("dialog-color-yellow"), YELLOW),
-        (t!("adjust8-black"), Color32::BLACK),
+        (t!("adjust-black"), Color32::BLACK),
     ];
     let values = &mut s.ranges[(*range).min(SELECTIVE_RANGES - 1)];
     for (value, (name, tint)) in values.iter_mut().zip(&inks) {
@@ -2984,8 +2984,8 @@ fn selective_color_editor(
     }
     gap_between_blocks(ui);
     block(ui, |ui| {
-        ui_kit::field_label(ui, &t!("adjust8-method"));
-        let (relative, absolute) = (t!("adjust8-relative"), t!("adjust8-absolute"));
+        ui_kit::field_label(ui, &t!("adjust-method"));
+        let (relative, absolute) = (t!("adjust-relative"), t!("adjust-absolute"));
         full_segmented(
             ui,
             &mut s.absolute,
@@ -3122,7 +3122,7 @@ pub(super) fn adjustment_editor(
             let ctx = ui.ctx().clone();
             let next = KeyboardShortcut::new(Modifiers::CTRL, Key::Tab);
             let hint = t!(
-                "input3-curves-hint",
+                "adjust-curves-hint",
                 ctrl_click = keys::click(&ctx, Modifiers::COMMAND),
                 delete = keys::key(Key::Delete),
                 next = keys::shortcut(&ctx, &next)
@@ -3150,7 +3150,7 @@ pub(super) fn adjustment_editor(
             };
             exposure_row(
                 ui,
-                &t!("adjust8-exposure"),
+                &t!("adjust-exposure"),
                 &mut e.exposure,
                 -E::EXPOSURE..=E::EXPOSURE,
                 0.0,
@@ -3158,7 +3158,7 @@ pub(super) fn adjustment_editor(
             gap_between_blocks(ui);
             exposure_row(
                 ui,
-                &t!("adjust8-offset"),
+                &t!("adjust-offset"),
                 &mut e.offset,
                 -E::OFFSET..=E::OFFSET,
                 0.0,
@@ -3166,7 +3166,7 @@ pub(super) fn adjustment_editor(
             gap_between_blocks(ui);
             slider_row_mapped(
                 ui,
-                &t!("adjust8-gamma"),
+                &t!("adjust-gamma"),
                 None,
                 &mut e.gamma,
                 E::GAMMA,
@@ -3205,7 +3205,7 @@ pub(super) fn adjustment_editor(
             } else {
                 // All the colors, or one hue range of them.
                 let names = [
-                    t!("psd14-hue-master"),
+                    t!("adjust-hue-master"),
                     t!("core-bw-reds"),
                     t!("core-bw-yellows"),
                     t!("core-bw-greens"),
@@ -3215,7 +3215,7 @@ pub(super) fn adjustment_editor(
                 ];
                 let current = (*range).min(names.len() - 1);
                 block(ui, |ui| {
-                    ui_kit::field_label(ui, &t!("adjust8-colors"));
+                    ui_kit::field_label(ui, &t!("adjust-colors"));
                     let width = ui.available_width();
                     let mut shown = current;
                     ui_kit::combo(ui, "hue_range", None, &names[current], width, |ui| {

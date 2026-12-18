@@ -452,6 +452,6 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
         assert!(h.state().sel.color_range.is_none(), "closed");
-        assert_eq!(h.state().status, t!("fix18-jobs-failed", name = t!("sel-range-title")));
+        assert_eq!(h.state().status, t!("jobs-status-failed", name = t!("sel-range-title")));
     }
 }

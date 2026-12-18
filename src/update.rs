@@ -271,9 +271,9 @@ fn network(e: impl Into<ureq::Error>) -> Failure {
     use ureq::Error;
     Failure::Failed(match e.into() {
         Error::Timeout(_) | Error::BodyStalled => tm!("ai-error-stalled"),
-        Error::HostNotFound | Error::ConnectionFailed | Error::Io(_) => tm!("fx3-ai-error-offline"),
-        Error::StatusCode(code) => tm!("fx3-ai-error-status", code = code.to_string()),
-        Error::Tls(_) => tm!("fx3-ai-error-secure"),
+        Error::HostNotFound | Error::ConnectionFailed | Error::Io(_) => tm!("ai-error-offline"),
+        Error::StatusCode(code) => tm!("ai-error-status", code = code.to_string()),
+        Error::Tls(_) => tm!("ai-error-secure"),
         e => Message::from(e.to_string()),
     })
 }

@@ -259,14 +259,14 @@ impl ActionsState {
         }
         if !self.saving {
             if !std::mem::replace(&mut self.reminded, true) {
-                self.notice = Some(t!("smart4-actions-change-not-saved"));
+                self.notice = Some(t!("actions-change-not-saved"));
             }
         } else if let Some(store) = &mut self.store
             && let Err(e) = self.library.save(store)
         {
             // Written meanwhile by a newer version: left to it from now on.
             self.saving = store.saving();
-            self.notice = Some(t!("smart3-actions-not-saved", error = e.to_string()));
+            self.notice = Some(t!("actions-not-saved", error = e.to_string()));
         }
     }
 
@@ -519,9 +519,9 @@ impl MenuItem {
             MenuItem::DeleteMask => t!("core-mask-delete"),
             MenuItem::ApplyMask => t!("core-mask-apply"),
             MenuItem::Rasterize => t!("vector-menu-rasterize"),
-            MenuItem::AutoTone => t!("adjust8-auto-tone"),
-            MenuItem::AutoContrast => t!("adjust8-auto-contrast"),
-            MenuItem::AutoColor => t!("adjust8-auto-color"),
+            MenuItem::AutoTone => t!("adjust-auto-tone"),
+            MenuItem::AutoContrast => t!("adjust-auto-contrast"),
+            MenuItem::AutoColor => t!("adjust-auto-color"),
             MenuItem::Copy => t!("menu-edit-copy"),
             MenuItem::Cut => t!("menu-edit-cut"),
             MenuItem::Paste => t!("menu-edit-paste"),
@@ -530,10 +530,10 @@ impl MenuItem {
             MenuItem::CropToContent => t!("menu-image-trim"),
             MenuItem::ConvertToSmartObject => t!("smart-menu-convert"),
             MenuItem::ConvertForSmartFilters => t!("smart-menu-convert-for-filters"),
-            MenuItem::LayerViaCut => t!("input6-menu-layer-via-cut"),
-            MenuItem::StampVisible => t!("input6-menu-stamp-visible"),
-            MenuItem::Desaturate => t!("input6-menu-desaturate"),
-            MenuItem::CopyMerged => t!("files3-menu-copy-merged"),
+            MenuItem::LayerViaCut => t!("menu-layer-via-cut"),
+            MenuItem::StampVisible => t!("menu-stamp-visible"),
+            MenuItem::Desaturate => t!("menu-desaturate"),
+            MenuItem::CopyMerged => t!("menu-copy-merged"),
             MenuItem::SelectSubject => t!("menu-select-subject"),
         }
     }
@@ -795,7 +795,7 @@ impl AtelierApp {
         // Undo and Redo aren't commands; a transform records when applied.
         let pending = matches!(action, Action::Undo | Action::Redo) || self.transform_pending();
         if len.is_some() && changed && !pending && self.actions.recording_len() == len {
-            self.status.set(t!("smart3-actions-not-recorded"));
+            self.status.set(t!("actions-not-recorded"));
         }
     }
 
@@ -831,7 +831,7 @@ impl AtelierApp {
         {
             // A new state; Undo and Redo give back states seen before.
             if now.1 != step && now.2 > newest && len == was {
-                self.status.set(t!("smart3-actions-not-recorded"));
+                self.status.set(t!("actions-not-recorded"));
             }
             now.2 = now.2.max(newest);
         }
@@ -1331,7 +1331,7 @@ impl AtelierApp {
                     || !resolution.is_finite()
                     || !super::fits_max_dimension(area, *angle)
                 {
-                    return Err(t!("crop9-status-too-large"));
+                    return Err(t!("crop-status-too-large"));
                 }
                 let r = PixelRect {
                     x: *x,
@@ -1361,7 +1361,7 @@ impl AtelierApp {
                     return Err(t!("smart-status-no-adjustments"));
                 }
                 if !can_paint {
-                    return Err(t!("adjust11-no-pixels"));
+                    return Err(t!("adjust-status-no-pixels"));
                 }
                 if dialog {
                     self.adjust = Some(AdjustDialog {
@@ -1393,7 +1393,7 @@ impl AtelierApp {
             }
             Recorded::NewPatternFill { pattern } => {
                 if self.patterns.library.get(*pattern).is_none() {
-                    return Err(t!("pattern8-why-missing"));
+                    return Err(t!("pattern-why-missing"));
                 }
                 self.patterns.last = *pattern;
                 self.run(Action::NewPatternFill);
@@ -1423,7 +1423,7 @@ impl AtelierApp {
                 if *contents == Contents::Pattern
                     && pattern.is_none_or(|p| self.patterns.library.get(p).is_none())
                 {
-                    return Err(t!("pattern8-why-missing"));
+                    return Err(t!("pattern-why-missing"));
                 }
                 self.play_path_step(command);
             }
@@ -1462,7 +1462,7 @@ impl AtelierApp {
                 if dialog {
                     self.open_fade();
                     let Some(d) = &mut self.filters.fade else {
-                        return Err(t!("adjust9-why-no-fade"));
+                        return Err(t!("menu-why-no-fade"));
                     };
                     d.fade.opacity = bounded(*opacity, 0.0..=1.0, 1.0);
                     d.fade.mode = mode;
@@ -1488,7 +1488,7 @@ impl AtelierApp {
                     return Err(t!("smart-status-no-adjustments"));
                 }
                 if !can_paint {
-                    return Err(t!("adjust11-no-pixels"));
+                    return Err(t!("adjust-status-no-pixels"));
                 }
                 let location = fade_stroke::location_named(location);
                 let mode = fade_stroke::blend_named(mode);
@@ -1566,7 +1566,7 @@ impl AtelierApp {
                 if *contents == Contents::Pattern
                     && pattern.is_none_or(|p| self.patterns.library.get(p).is_none())
                 {
-                    return Err(t!("pattern8-why-missing"));
+                    return Err(t!("pattern-why-missing"));
                 }
                 let d = FillDialog {
                     content: fill_content(*contents),
@@ -1727,7 +1727,7 @@ impl AtelierApp {
             }
             Recorded::Grayscale => self.grayscale_mode(dialog),
             Recorded::Stop { .. } => unreachable!("shown above"),
-            Recorded::Unknown(_) if command.damaged() => return Err(t!("batch14-error-damaged")),
+            Recorded::Unknown(_) if command.damaged() => return Err(t!("actions-error-step-damaged")),
             Recorded::Unknown(_) => return Err(t!("actions-error-unknown")),
         }
         Ok(())
@@ -1783,10 +1783,10 @@ impl AtelierApp {
                 if !saving {
                     ui.horizontal_wrapped(|ui| {
                         ui.label(
-                            egui::RichText::new(t!("smart4-actions-banner"))
+                            egui::RichText::new(t!("actions-banner"))
                                 .color(ui.visuals().warn_fg_color),
                         );
-                        if ui.button(t!("smart4-actions-save-all")).clicked() {
+                        if ui.button(t!("actions-save-all")).clicked() {
                             click = Some(PanelClick::SaveAll);
                         }
                     });
@@ -2070,7 +2070,7 @@ impl AtelierApp {
                 a.changed();
                 let path = path.display().to_string();
                 self.status.set(if dropped > 0 {
-                    t!("batch14-status-loaded-keys", path = path, count = dropped as u32)
+                    t!("actions-status-loaded-keys", path = path, count = dropped as u32)
                 } else {
                     t!("actions-status-loaded", path = path)
                 });
@@ -2323,7 +2323,7 @@ impl AtelierApp {
                     ui.label(t!("actions-reset-question"));
                 }
                 PanelDialog::ClearAll => {
-                    ui.label(t!("smart3-actions-clear-all-question"));
+                    ui.label(t!("actions-clear-all-question"));
                 }
             },
         );
@@ -3053,14 +3053,14 @@ pub(super) fn step_title(r: &Recorded) -> String {
         Recorded::Filter { filter } => filters_ui::title(filter.kind()),
         Recorded::CameraRaw { .. } => t!("raw-filter-title"),
         Recorded::Fill { .. } => t!("dialog-fill-title"),
-        Recorded::Fade { .. } => t!("adjust8-fade-title"),
-        Recorded::DefinePattern { .. } => t!("pattern9-step-define"),
-        Recorded::NewPatternFill { .. } => t!("pattern9-step-new-fill"),
-        Recorded::NewSolidFill { .. } => t!("pattern11-step-new-solid-fill"),
-        Recorded::NewGradientFill { .. } => t!("pattern11-step-new-gradient-fill"),
+        Recorded::Fade { .. } => t!("fade-title"),
+        Recorded::DefinePattern { .. } => t!("history-define-pattern"),
+        Recorded::NewPatternFill { .. } => t!("history-new-pattern-fill"),
+        Recorded::NewSolidFill { .. } => t!("history-new-solid-fill"),
+        Recorded::NewGradientFill { .. } => t!("history-new-gradient-fill"),
         Recorded::FillPath { .. } => t!("vector-fill-path-title"),
         Recorded::StrokePath { .. } => t!("vector-stroke-path-title"),
-        Recorded::Stroke { .. } => t!("adjust8-stroke-title"),
+        Recorded::Stroke { .. } => t!("stroke-title"),
         Recorded::Select { .. } => t!("actions-step-select"),
         Recorded::SelectAll => t!("actions-step-select-all"),
         Recorded::Deselect => t!("menu-select-deselect"),
@@ -3083,8 +3083,8 @@ pub(super) fn step_title(r: &Recorded) -> String {
             let set = locks_of(*transparent, *pixels, *position, *all);
             match (set == layer_locks::LastLock::EVERY, *on) {
                 (true, false) => t!("xchg-hist-unlock-layer"),
-                (_, true) => t!("locks9-step-on", lock = set.names()),
-                (_, false) => t!("locks9-step-off", lock = set.names()),
+                (_, true) => t!("history-lock-on", lock = set.names()),
+                (_, false) => t!("history-lock-off", lock = set.names()),
             }
         }
         Recorded::Menu { item } => item.label(),
@@ -3117,7 +3117,7 @@ fn deg(v: f64) -> String {
 }
 
 fn line(label: &str, value: impl Into<String>) -> String {
-    t!("words3-label-value", label = label, value = value.into())
+    t!("number-label-value", label = label, value = value.into())
 }
 
 fn yes_no(on: bool) -> String {
@@ -3179,7 +3179,7 @@ pub(super) fn step_details(r: &Recorded) -> Vec<String> {
                 lines.push(line(&t!("dialog-rotate-angle"), deg(f64::from(*angle))));
             }
             if *delete {
-                lines.push(t!("crop8-delete-cropped"));
+                lines.push(t!("crop-delete-cropped"));
             }
             if let Some((w, h)) = size {
                 lines.push(format!("{w} × {h} px"));
@@ -3200,18 +3200,18 @@ pub(super) fn step_details(r: &Recorded) -> Vec<String> {
             }
             if let Some(mode) = mode {
                 let label = fade_stroke::blend_named(mode).label().to_string();
-                lines.push(line(&t!("adjust8-mode"), label));
+                lines.push(line(&t!("adjust-fade-mode"), label));
             }
             lines
         }
         Recorded::Fade { opacity, mode } => vec![
             line(&t!("dialog-fill-opacity"), pct(f64::from(*opacity) * 100.0)),
             line(
-                &t!("adjust8-mode"),
+                &t!("adjust-fade-mode"),
                 fade_stroke::blend_named(mode).label().to_string(),
             ),
         ],
-        Recorded::DefinePattern { name } => vec![line(&t!("pattern8-name"), name.as_str())],
+        Recorded::DefinePattern { name } => vec![line(&t!("pattern-name-label"), name.as_str())],
         Recorded::NewSolidFill { color: [r, g, b] } => {
             vec![line(&t!("options-color"), format!("#{r:02X}{g:02X}{b:02X}"))]
         }
@@ -3252,15 +3252,15 @@ pub(super) fn step_details(r: &Recorded) -> Vec<String> {
             opacity,
             preserve_transparency,
         } => vec![
-            line(&t!("adjust8-stroke-width"), px(width.to_string())),
+            line(&t!("stroke-width"), px(width.to_string())),
             line(&t!("options-color"), format!("#{r:02X}{g:02X}{b:02X}")),
             line(
-                &t!("adjust8-stroke-location"),
+                &t!("stroke-location"),
                 fade_stroke::location_label(fade_stroke::location_named(location)),
             ),
             line(&t!("dialog-fill-opacity"), pct(f64::from(*opacity) * 100.0)),
             line(
-                &t!("adjust8-mode"),
+                &t!("adjust-fade-mode"),
                 fade_stroke::blend_named(mode).label().to_string(),
             ),
             line(
@@ -3409,9 +3409,9 @@ fn adjustment_details(a: &Adjustment) -> Vec<String> {
             line(&t!("dialog-adjust-saturation"), n(v.saturation)),
         ],
         Adjustment::Exposure(e) => vec![
-            line(&t!("adjust8-exposure"), i18n::short_decimal(f64::from(e.exposure))),
-            line(&t!("adjust8-offset"), i18n::short_decimal(f64::from(e.offset))),
-            line(&t!("adjust8-gamma"), i18n::short_decimal(f64::from(e.gamma))),
+            line(&t!("adjust-exposure"), i18n::short_decimal(f64::from(e.exposure))),
+            line(&t!("adjust-offset"), i18n::short_decimal(f64::from(e.offset))),
+            line(&t!("adjust-gamma"), i18n::short_decimal(f64::from(e.gamma))),
         ],
         Adjustment::PhotoFilter(f) => vec![line(
             &t!("core-photo-filter-density"),
@@ -3444,10 +3444,10 @@ fn channel_mixer_details(m: &crate::pixel_ops::ChannelMixer) -> Vec<String> {
         t!("dialog-color-blue"),
     ];
     let mut sources = channels.to_vec();
-    sources.push(t!("adjust8-constant"));
-    let mut lines = vec![line(&t!("adjust8-monochrome"), yes_no(m.monochrome))];
+    sources.push(t!("adjust-constant"));
+    let mut lines = vec![line(&t!("adjust-monochrome"), yes_no(m.monochrome))];
     if m.monochrome {
-        lines.push(line(&t!("adjust8-output-channel"), shares(&sources, &m.rows[0])));
+        lines.push(line(&t!("adjust-output-channel"), shares(&sources, &m.rows[0])));
         return lines;
     }
     let start = crate::pixel_ops::ChannelMixer::default().rows;
@@ -3462,15 +3462,15 @@ fn channel_mixer_details(m: &crate::pixel_ops::ChannelMixer) -> Vec<String> {
 /// The method and the color ranges that were changed.
 fn selective_color_details(s: &crate::pixel_ops::SelectiveColor) -> Vec<String> {
     let method = if s.absolute {
-        t!("adjust8-absolute")
+        t!("adjust-absolute")
     } else {
-        t!("adjust8-relative")
+        t!("adjust-relative")
     };
     let inks = [
         t!("dialog-color-cyan"),
         t!("dialog-color-magenta"),
         t!("dialog-color-yellow"),
-        t!("adjust8-black"),
+        t!("adjust-black"),
     ];
     let names = [
         t!("core-bw-reds"),
@@ -3479,11 +3479,11 @@ fn selective_color_details(s: &crate::pixel_ops::SelectiveColor) -> Vec<String> 
         t!("core-bw-cyans"),
         t!("core-bw-blues"),
         t!("core-bw-magentas"),
-        t!("adjust8-whites"),
-        t!("adjust8-neutrals"),
-        t!("adjust8-blacks"),
+        t!("adjust-whites"),
+        t!("adjust-neutrals"),
+        t!("adjust-blacks"),
     ];
-    let mut lines = vec![line(&t!("adjust8-method"), method)];
+    let mut lines = vec![line(&t!("adjust-method"), method)];
     for (name, range) in names.iter().zip(&s.ranges) {
         if *range != [0.0; 4] {
             lines.push(line(name, shares(&inks, range)));
@@ -3542,22 +3542,22 @@ fn filter_details(f: &crate::filters::Filter) -> Vec<String> {
             vec![amount(a)]
         }
         F::Wave(w) => vec![
-            line(&t!("distort8-generators"), n(w.generators)),
-            line(&t!("distort8-wavelength-max"), px(n(w.wavelength_max))),
-            line(&t!("distort8-amplitude-max"), px(n(w.amplitude_max))),
+            line(&t!("distort-generators"), n(w.generators)),
+            line(&t!("distort-wavelength-max"), px(n(w.wavelength_max))),
+            line(&t!("distort-amplitude-max"), px(n(w.amplitude_max))),
         ],
         F::Twirl { angle } => vec![line(&t!("filter-angle"), deg(f64::from(angle)))],
         F::PolarCoordinates { conversion } => vec![match conversion {
             crate::filters::PolarConversion::RectangularToPolar => {
-                t!("distort8-rectangular-to-polar")
+                t!("distort-rectangular-to-polar")
             }
             crate::filters::PolarConversion::PolarToRectangular => {
-                t!("distort8-polar-to-rectangular")
+                t!("distort-polar-to-rectangular")
             }
         }],
         F::ZigZag {
             amount: a, ridges, ..
-        } => vec![amount(a), line(&t!("distort8-ridges"), n(ridges))],
+        } => vec![amount(a), line(&t!("distort-ridges"), n(ridges))],
         F::Shear(s) => vec![line(
             &t!("filter-undefined-areas"),
             match s.undefined {
@@ -3852,7 +3852,7 @@ mod tests {
         assert_eq!(*doc.active_layer().image(), before);
         assert_eq!(doc.history().1, 0);
         let name = doc.active_layer().name.clone();
-        assert_eq!(app.status, t!("fx4-layer-hidden", name = name.as_str()));
+        assert_eq!(app.status, t!("adjust-status-layer-hidden", name = name.as_str()));
         app.status.clear();
         let clear = Recorded::Menu {
             item: MenuItem::of(Action::ClearSelection).unwrap(),
@@ -4522,7 +4522,7 @@ mod tests {
             ..ActionsState::default()
         };
         a.changed();
-        assert_eq!(a.notice.take(), Some(t!("smart4-actions-change-not-saved")));
+        assert_eq!(a.notice.take(), Some(t!("actions-change-not-saved")));
         a.changed();
         assert!(a.notice.is_none(), "once");
     }

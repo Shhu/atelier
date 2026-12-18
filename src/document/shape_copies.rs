@@ -150,7 +150,7 @@ impl CopyNamer {
             let candidate = if *n == 1 {
                 t!("doc-layer-copy-name", name = stem)
             } else {
-                t!("tools5-layer-copy-numbered", name = stem, number = *n)
+                t!("layer-copy-numbered", name = stem, number = *n)
             };
             *n += 1;
             if self.used.insert(candidate.clone()) {

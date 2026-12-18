@@ -647,7 +647,7 @@ fn channel_row(
     );
     let eye_clicked = eye_response.clicked();
     let tip = t!(
-        "input3-channel-row-tip",
+        "channel-row-tip",
         ctrl_click = keys::click(ui.ctx(), Modifiers::COMMAND)
     );
     let row = ui_kit::row_tip(row, name, elided, &tip);

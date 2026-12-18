@@ -837,7 +837,7 @@ fn reopened_missing_link_is_said() {
     h.run_steps(2);
     let said = |h: &Harness<'static, AtelierApp>| {
         let s = &h.state().status;
-        (s.contains("logo") || s.contains("smart6-alert-links-not-found"))
+        (s.contains("logo") || s.contains("smart-alert-links-not-found"))
             && h.state().workspace.error_status.as_deref() == Some(&**s)
     };
     assert!(said(&h), "said: {:?}", h.state().status);

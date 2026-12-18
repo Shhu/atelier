@@ -2284,182 +2284,182 @@ actions-use-proof-tip = JPEG and TIFF files converted to the document's proof pr
 color-adobe-rgb-compatible = Compatible with Adobe RGB (1998)
 
 ## History panel: selection steps (named like the commands)
-hist3-deselect = Deselect
-hist3-select-all = Select All
-hist3-reselect = Reselect
-hist3-inverse = Select Inverse
-hist3-move-selection = Move Selection
-hist3-select-subject = Select Subject
-hist3-make-selection = Make Selection
-hist3-selection = Selection Change
-hist3-quick-mask = Quick Mask
+history-deselect = Deselect
+history-select-all = Select All
+history-reselect = Reselect
+history-inverse = Select Inverse
+history-move-selection = Move Selection
+history-select-subject = Select Subject
+history-make-selection = Make Selection
+history-selection = Selection Change
+history-quick-mask = Quick Mask
 
 ## History panel: first row once older steps were forgotten
-hist3-oldest-state = Oldest State Kept
+history-oldest-state = Oldest State Kept
 
 ## Selection computed in the background
-hist3-selection-changed = The selection changed while the previous one was being computed: the earlier result was not applied.
+history-selection-changed = The selection changed while the previous one was being computed: the earlier result was not applied.
 
 ## Move tool options
-input3-auto-select = Auto-Select
-input3-auto-select-tip = A click selects the layer under the pointer. Hold { $key } to do the opposite for a moment.
+options-auto-select = Auto-Select
+options-auto-select-tip = A click selects the layer under the pointer. Hold { $key } to do the opposite for a moment.
 
 ## Hints and tips with modifier keys (written by the app for each system)
-input3-eyedropper-hint = Click: foreground · { $alt_click }: background
-input3-visibility-tip = Show / hide ({ $alt_click }: this one only)
-input3-curves-hint = Click to add a point; drag it off the graph (or { $ctrl_click }, { $delete }) to remove it. Arrows: move the point, { $next }: next point.
-input3-clone-hint = { $alt_click } to set the source, then paint to copy it
-input3-healing-hint = { $alt_click } to set the source, then paint: its texture blends into the colors around
-input3-channel-row-tip = Click: show alone · { $ctrl_click }: load as selection · Double-click: rename
-input3-filter-mask-tip = Filter mask: click to edit it, { $shift_click } to turn it off or on
-input3-add-mask-tip = Add layer mask ({ $alt }: hide all)
-input3-fill-path-tip = Fill path with foreground color ({ $alt }: options)
-input3-stroke-path-tip = Stroke path with brush ({ $alt }: options)
-input3-make-selection-tip = Load path as a selection ({ $alt }: options)
-input3-make-work-path-tip = Make work path from selection ({ $alt }: tolerance)
-input3-raw-sharpen-hint = Hold { $alt } while dragging a sharpening slider to see what it does. Sharpening and noise reduction show from 100%.
+hint-eyedropper = Click: foreground · { $alt_click }: background
+layer-visibility-tip = Show / hide ({ $alt_click }: this one only)
+adjust-curves-hint = Click to add a point; drag it off the graph (or { $ctrl_click }, { $delete }) to remove it. Arrows: move the point, { $next }: next point.
+retouch-clone-hint = { $alt_click } to set the source, then paint to copy it
+retouch-healing-hint = { $alt_click } to set the source, then paint: its texture blends into the colors around
+channel-row-tip = Click: show alone · { $ctrl_click }: load as selection · Double-click: rename
+layer-filter-mask-tip = Filter mask: click to edit it, { $shift_click } to turn it off or on
+layer-add-mask-tip = Add layer mask ({ $alt }: hide all)
+path-fill-tip = Fill path with foreground color ({ $alt }: options)
+path-stroke-tip = Stroke path with brush ({ $alt }: options)
+path-make-selection-tip = Load path as a selection ({ $alt }: options)
+path-make-work-path-tip = Make work path from selection ({ $alt }: tolerance)
+raw-sharpen-hint = Hold { $alt } while dragging a sharpening slider to see what it does. Sharpening and noise reduction show from 100%.
 
 ## Status bar hints of the Move tool
-input3-hint-axis = horizontally or vertically
-input3-hint-copy = move a copy
-input3-hint-pick-layer = the layer under the pointer
-input3-hint-selected-layers = the selected layers
+hint-move-axis = horizontally or vertically
+hint-move-copy = move a copy
+hint-move-pick-layer = the layer under the pointer
+hint-move-selected-layers = the selected layers
 
 ## Saving over a Photoshop document
 
-files3-quoted-name = "{ $name }"
-files3-psd-note-shapes = shape layers saved as pixels: { $names }
-files3-status-psd-would-lose = This PSD file can't be saved again without changes: it would lose { $notes }. Save as an Atelier document to keep everything.
-files3-dialog-save-as-lossy = Save As (an Atelier document keeps everything)
+file-quoted-name = "{ $name }"
+xchg-psd-note-shapes-as-pixels = shape layers saved as pixels: { $names }
+file-status-psd-would-lose = This PSD file can't be saved again without changes: it would lose { $notes }. Save as an Atelier document to keep everything.
+file-dialog-save-as-lossy = Save As (an Atelier document keeps everything)
 
 ## Clipboard
 
-files3-menu-copy-merged = Copy Merged
-files3-menu-paste-special = Paste Special
-files3-menu-paste-in-place = Paste in Place
-files3-menu-paste-into = Paste Into
-files3-status-copied-merged = Visible layers copied
-files3-status-paste-into-no-selection = Paste Into needs a selection.
+menu-copy-merged = Copy Merged
+menu-paste-special = Paste Special
+menu-paste-in-place = Paste in Place
+menu-paste-into = Paste Into
+edit-status-copied-merged = Visible layers copied
+edit-status-paste-into-no-selection = Paste Into needs a selection.
 
 ## Export
 
-files3-export-no-metadata = { $format } files hold no metadata.
-files3-status-artboards-busy = Artboards are still being exported.
+file-export-no-metadata = { $format } files hold no metadata.
+file-status-artboards-busy = Artboards are still being exported.
 
 ## Painting and retouching
 
-tools3-status-source-empty = Nothing copied: the source area is empty (Sample: { $sample }).
-tools3-status-layer-hidden = Could not paint: "{ $name }" is hidden. Show it with its eye in the Layers panel.
-tools3-rasterize-text = The type layer "{ $name }" must be rasterized before painting on it. Its text will no longer be editable.
-tools3-rasterize-shape = The shape layer "{ $name }" must be rasterized before painting on it. Its shape will no longer be editable.
-tools3-rasterize-ok = Rasterize
-tools3-bucket-all-layers = All Layers
-tools3-bucket-all-layers-tip = Picks the area from all the visible layers, fills on the active layer
+tool-status-source-empty = Nothing copied: the source area is empty (Sample: { $sample }).
+tool-status-layer-hidden = Could not paint: "{ $name }" is hidden. Show it with its eye in the Layers panel.
+tool-rasterize-text = The type layer "{ $name }" must be rasterized before painting on it. Its text will no longer be editable.
+tool-rasterize-shape = The shape layer "{ $name }" must be rasterized before painting on it. Its shape will no longer be editable.
+tool-rasterize-ok = Rasterize
+tool-bucket-all-layers = All Layers
+tool-bucket-all-layers-tip = Picks the area from all the visible layers, fills on the active layer
 
 ## Layer › Remove Background
 
-tools3-status-remove-background-pixels = Remove Background works on a pixel, type, shape or smart object layer.
+tool-status-remove-background-pixels = Remove Background works on a pixel, type, shape or smart object layer.
 
 ## Actions panel: Clear All Actions, the actions file
-smart3-actions-clear-all-question = Delete all actions?
-smart3-actions-damaged = The saved actions could not be read ({ $error }): the default actions are shown, and the file was kept as { $backup }.
-smart3-actions-not-recorded = Not recorded: this command can't be part of an action.
-smart3-actions-not-saved = The actions could not be saved: { $error }
+actions-clear-all-question = Delete all actions?
+actions-status-damaged = The saved actions could not be read ({ $error }): the default actions are shown, and the file was kept as { $backup }.
+actions-not-recorded = Not recorded: this command can't be part of an action.
+actions-not-saved = The actions could not be saved: { $error }
 
 ## Batch
-smart3-batch-written-twice = { $name } was already written by this batch: change the File Naming (add a serial number).
+actions-batch-written-twice = { $name } was already written by this batch: change the File Naming (add a serial number).
 
 ## Filters, Liquify, Camera Raw
-fx3-filter-failed = { $name } could not be applied: the layer is unchanged.
-fx3-filter-layer-hidden = "{ $name }" is hidden: show it to filter it.
+filter-status-failed = { $name } could not be applied: the layer is unchanged.
+filter-status-layer-hidden = "{ $name }" is hidden: show it to filter it.
 
 ## Image › Mode › Grayscale
-fx3-grayscale-note = Colors become grays of the same lightness, and color-only adjustments are neutralized. The document stays in RGB mode: colors painted later stay in color.
+image-grayscale-note = Colors become grays of the same lightness, and color-only adjustments are neutralized. The document stays in RGB mode: colors painted later stay in color.
 
 ## Proof Colors on: next to the zoom in the document tab
-fx3-tab-proof = { $zoom } (RGB/8/CMYK)
+canvas-tab-proof = { $zoom } (RGB/8/CMYK)
 
 ## AI models: downloads
-fx3-download-cancel-tip = Cancel the download of { $name }
-fx3-ai-error-offline = no connection to the server: check the Internet connection
-fx3-ai-error-status = the server answered with error { $code }
-fx3-ai-error-secure = the secure connection to the server failed
-fx3-ai-error-disk-full = the disk is full
-fx3-ai-error-no-write = cannot write to the models folder ({ $folder })
-fx3-ai-error-write = the file could not be written ({ $error })
-fx3-model-ready-run-again = { $name } is ready: run the command again (the selection or the layer changed meanwhile).
+models-download-cancel-tip = Cancel the download of { $name }
+ai-error-offline = no connection to the server: check the Internet connection
+ai-error-status = the server answered with error { $code }
+ai-error-secure = the secure connection to the server failed
+ai-error-disk-full = the disk is full
+ai-error-no-write = cannot write to the models folder ({ $folder })
+ai-error-write = the file could not be written ({ $error })
+models-status-ready-run-again = { $name } is ready: run the command again (the selection or the layer changed meanwhile).
 
 ## Content-Aware Fill, Spot Healing Brush
-fx3-ai-skipped-transparency = The area has transparent pixels: filled with patches, without the AI model.
+ai-status-skipped-transparency = The area has transparent pixels: filled with patches, without the AI model.
 
 ## Start screen
-ui3-status-welcome = Create an image ({ $new }), open one ({ $open }) or drop it into the window.
+app-status-welcome = Create an image ({ $new }), open one ({ $open }) or drop it into the window.
 
 ## File menu: recent files
-ui3-menu-open-recent = Open Recent
-ui3-menu-clear-recent = Clear Recent File List
+menu-open-recent = Open Recent
+menu-clear-recent = Clear Recent File List
 
 ## Window menu: workspace
-ui3-menu-hide-panels = Hide Tools and Panels
-ui3-menu-reset-workspace = Reset Workspace
+menu-hide-panels = Hide Tools and Panels
+menu-reset-workspace = Reset Workspace
 
 ## Help menu
-ui3-menu-help = Help
-ui3-menu-shortcuts = Keyboard Shortcuts…
-ui3-menu-website = Atelier Website
-ui3-menu-report-problem = Report a Problem…
-ui3-menu-about = About Atelier
+menu-help = Help
+menu-shortcuts = Keyboard Shortcuts…
+menu-website = Atelier Website
+menu-report-problem = Report a Problem…
+menu-about = About Atelier
 
 ## About window
-ui3-about-version = Version { $version }
-ui3-about-description = A light image editor with familiar shortcuts.
-ui3-about-license = License: { $license }
-ui3-about-source = Source code
+about-version = Version { $version }
+about-description = A light image editor with familiar shortcuts.
+about-license = License: { $license }
+about-source = Source code
 
 ## Keyboard Shortcuts window
-ui3-shortcuts-title = Keyboard Shortcuts
-ui3-shortcuts-filter = Search
-ui3-shortcuts-other = Other keys
-ui3-shortcuts-palette = Search commands
-ui3-shortcuts-brush-size = Brush size (smaller / larger)
-ui3-shortcuts-pan = Pan the view (hold)
+shortcuts-title = Keyboard Shortcuts
+shortcuts-filter = Search
+shortcuts-other = Other keys
+shortcuts-palette = Search commands
+shortcuts-brush-size = Brush size (smaller / larger)
+shortcuts-pan = Pan the view (hold)
 
 ## Error alert
-ui3-alert-title = Something went wrong
+app-alert-title = Something went wrong
 
 ## Command palette
-ui3-palette-more = { $count ->
+palette-more = { $count ->
     [one] { $count } more result: keep typing to narrow down
    *[other] { $count } more results: keep typing to narrow down
 }
 # Why a greyed command can't run
-ui3-why-no-image = Open or create an image first
-ui3-why-no-selection = Make a selection first
-ui3-why-nothing-to-undo = Nothing to undo
-ui3-why-nothing-to-redo = Nothing to redo
-ui3-why-not-now = Not available for the active layer or in the current state
+menu-why-no-image = Open or create an image first
+menu-why-no-selection = Make a selection first
+menu-why-nothing-to-undo = Nothing to undo
+menu-why-nothing-to-redo = Nothing to redo
+menu-why-not-now = Not available for the active layer or in the current state
 # Other words a command is found by (space-separated, never shown)
-ui3-palette-keywords-image-size = resize scale resample dimensions enlarge shrink resolution dpi ppi
-ui3-palette-keywords-canvas-size = extend expand border margin
-ui3-palette-keywords-rotate = rotate turn rotation canvas
-ui3-palette-keywords-crop = crop trim cut selection
-ui3-palette-keywords-move = move
-ui3-palette-keywords-type = text type font write
-ui3-palette-keywords-black-white = black white grayscale greyscale monochrome
-ui3-palette-keywords-export = jpg jpeg png webp gif save web
-ui3-palette-keywords-save = psd
-ui3-palette-keywords-cut-out = cut out cutout isolate erase background transparent
-ui3-palette-keywords-shortcuts = keys keyboard hotkeys help
-ui3-palette-keywords-about = version help license credits
-ui3-palette-keywords-recent = recent file open
+palette-keywords-image-size = resize scale resample dimensions enlarge shrink resolution dpi ppi
+palette-keywords-canvas-size = extend expand border margin
+palette-keywords-rotate = rotate turn rotation canvas
+palette-keywords-crop = crop trim cut selection
+palette-keywords-move = move
+palette-keywords-type = text type font write
+palette-keywords-black-white = black white grayscale greyscale monochrome
+palette-keywords-export = jpg jpeg png webp gif save web
+palette-keywords-save = psd
+palette-keywords-cut-out = cut out cutout isolate erase background transparent
+palette-keywords-shortcuts = keys keyboard hotkeys help
+palette-keywords-about = version help license credits
+palette-keywords-recent = recent file open
 
 ## Export As: file sizes
 
-words3-size-kb = { $size } KB
+number-size-kb = { $size } KB
 
 ## A label and its value (action steps, batch errors)
 
-words3-label-value = { $label }: { $value }
+number-label-value = { $label }: { $value }
 
 ## Help › Diagnostics: measures and messages to send to a developer
 
@@ -2611,920 +2611,920 @@ diag-sys-since = Measures since
 
 ## Saving over a file in its own format
 
-files4-note-frames = the animation's other frames
-files4-note-pages = the other pages
-files4-psd-note-comps = the layer comps
+xchg-note-frames = the animation's other frames
+xchg-note-pages = the other pages
+xchg-psd-note-comps = the layer comps
 
 ## Layers: delete
-tools4-status-last-layer = Could not delete: a document keeps at least one layer.
+tool-status-last-layer = Could not delete: a document keeps at least one layer.
 
 ## Move tool
-tools4-show-transform-controls = Show Transform Controls
-tools4-show-transform-controls-tip = Shows the frame and handles of the selected layer: dragging a handle scales or rotates it. Otherwise a drag only moves.
+options-show-transform-controls = Show Transform Controls
+options-show-transform-controls-tip = Shows the frame and handles of the selected layer: dragging a handle scales or rotates it. Otherwise a drag only moves.
 
 ## Keys in Quick Mask mode
-input4-quick-mask-delete = In Quick Mask mode, { $delete } clears the selected area from the mask: make a selection first.
+quick-mask-status-delete = In Quick Mask mode, { $delete } clears the selected area from the mask: make a selection first.
 
 ## Layers panel
-input4-layer-row-tip = Drag to reorder, or into a group · double-click on the name: rename, beside it: layer style · { $alt_click } on the line between two layers: clip the upper one to the lower one · { $ctrl_click } on a thumbnail: its pixels or mask as the selection · on the mask: { $shift_click } turns it off or on, { $alt_click } shows it alone, double-click: its properties
+layer-row-tip = Drag to reorder, or into a group · double-click on the name: rename, beside it: layer style · { $alt_click } on the line between two layers: clip the upper one to the lower one · { $ctrl_click } on a thumbnail: its pixels or mask as the selection · on the mask: { $shift_click } turns it off or on, { $alt_click } shows it alone, double-click: its properties
 
 ## Select and Mask
 
-sel4-mask-needs-selection = Select and Mask needs a selection, or a targeted layer mask.
-sel4-mask-target-changed = Select and Mask closed: the layer, its mask or the history changed meanwhile.
+sel-mask-needs-selection = Select and Mask needs a selection, or a targeted layer mask.
+sel-mask-target-changed = Select and Mask closed: the layer, its mask or the history changed meanwhile.
 
 ## Quick Mask
 
-sel4-tab-quick-mask = { $zoom } (Quick Mask)
+canvas-tab-quick-mask = { $zoom } (Quick Mask)
 
 ## Object Selection
 
-sel4-objsel-dropped = Object Selection: the image changed before the object was found. Click again.
+objsel-dropped = Object Selection: the image changed before the object was found. Click again.
 
 ## Hidden layer: Fill, adjustments, Make Transparent, Content-Aware Fill (and their action steps)
-fx4-layer-hidden = "{ $name }" is hidden: show it to change it.
+adjust-status-layer-hidden = "{ $name }" is hidden: show it to change it.
 
 ## A dialog's preview on the canvas failed
-fx4-preview-failed = The preview of { $name } could not be computed.
-fx4-preview-failed-any = The preview could not be computed.
+filter-status-preview-failed = The preview of { $name } could not be computed.
+filter-status-preview-failed-any = The preview could not be computed.
 
 ## Camera Raw: opening a raw file failed
-fx4-raw-open-failed = { $name } could not be developed: nothing was opened.
+raw-status-open-failed = { $name } could not be developed: nothing was opened.
 
 ## AI models: a downloaded file that does not load
-fx4-ai-model-damaged = model file damaged: it was removed and will be downloaded again at the next use
+ai-error-model-damaged = model file damaged: it was removed and will be downloaded again at the next use
 
 ## Linked smart objects: Edit Contents, files read again
-smart4-status-link-unreadable = { $count ->
+smart-status-link-unreadable = { $count ->
     [one] { $count } linked file could not be read and shows its last copy: { $names }
    *[other] { $count } linked files could not be read and show their last copies: { $names }
 }
-smart4-status-link-saved = Saved in { $name }: the smart objects linked to it follow.
-smart4-status-link-saved-flat = Saved in { $name } with its layers merged: the smart objects linked to it follow. This tab keeps the layers until closed.
-smart4-status-updated-embedded = Smart object updated and embedded (its linked file is missing): { $name }
+smart-status-link-saved = Saved in { $name }: the smart objects linked to it follow.
+smart-status-link-saved-flat = Saved in { $name } with its layers merged: the smart objects linked to it follow. This tab keeps the layers until closed.
+smart-status-updated-embedded = Smart object updated and embedded (its linked file is missing): { $name }
 
 ## Actions panel: the actions file
-smart4-actions-unreadable = The saved actions could not be read ({ $error }): the default actions are shown, and changes to actions are not saved.
-smart4-actions-change-not-saved = This change is not saved: the actions file could not be read. Use Save All Actions… in the Actions panel to keep your actions.
-smart4-actions-banner = Changes to actions are not saved: the actions file could not be read.
-smart4-actions-save-all = Save All Actions…
+actions-banner-unreadable = The saved actions could not be read ({ $error }): the default actions are shown, and changes to actions are not saved.
+actions-change-not-saved = This change is not saved: the actions file could not be read. Use Save All Actions… in the Actions panel to keep your actions.
+actions-banner = Changes to actions are not saved: the actions file could not be read.
+actions-save-all = Save All Actions…
 
 ## Batch
-smart4-batch-open-modified = { $name } is open with unsaved changes: left as it is. Save or close it, then run the batch again.
+actions-batch-open-modified = { $name } is open with unsaved changes: left as it is. Save or close it, then run the batch again.
 
 ## Artboards to files
-smart4-artboards-exist = { $count ->
+artboard-export-exist = { $count ->
     [one] A file with the name of an artboard already exists in that folder.
    *[other] { $count } files with the names of the artboards already exist in that folder.
 }
-smart4-artboards-replace = Replace
-smart4-artboards-keep-both = Keep Both
+artboard-export-replace = Replace
+artboard-export-keep-both = Keep Both
 
 ## Help > Diagnostics: memory card
 
-perf4-diag-memory-detail = { $private } of its own · { $display } for the display
-perf4-diag-memory-display = { $display } for the display
+diag-memory-detail = { $private } of its own · { $display } for the display
+diag-memory-display = { $display } for the display
 
 ## Window menu: the side panel
 
 ## Command palette: other words commands are found by
-ui4-palette-keywords-quick-export = png export save web
-ui4-palette-keywords-place = import insert add image file
-ui4-palette-keywords-quit = quit close
-ui4-palette-keywords-quick-mask = quick mask
-ui4-palette-keywords-red-eye = red eyes pupil
+palette-keywords-quick-export = png export save web
+palette-keywords-place = import insert add image file
+palette-keywords-quit = quit close
+palette-keywords-quick-mask = quick mask
+palette-keywords-red-eye = red eyes pupil
 
 ## Why a greyed command can't run (menus and palette)
-ui4-why-no-recent = The list of recent files is empty
-ui4-why-has-mask = The active layer already has a layer mask
-ui4-why-no-mask = The active layer has no layer mask
-ui4-why-no-pixels = The active layer has no pixels of its own
-ui4-why-not-smart = The active layer is not a smart object
-ui4-why-not-linked = The smart object is not linked to a file
-ui4-why-not-live = Only type, shape and smart object layers can be rasterized
-ui4-why-smart-adjust = Adjustments don't change a smart object: add an adjustment layer above it
-ui4-why-no-layer-below = There is no layer below to merge into
-ui4-why-not-group = The active layer is not a group
-ui4-why-not-artboard = The active layer is not an artboard
-ui4-why-not-top-group = Select a group that is not inside another group or an artboard
-ui4-why-in-artboard = The layers are already in an artboard
-ui4-why-no-artboards = The image has no artboards
-ui4-why-no-style = The active layer has no layer style
-ui4-why-no-guides = There are no guides
-ui4-why-no-saved-selection = No selection was saved in this image
-ui4-why-no-last-selection = There is no earlier selection to bring back
-ui4-why-no-filter-yet = No filter applied yet
-ui4-why-no-transform-yet = No transformation applied yet
-ui4-why-busy = Already running: wait for it to finish
+menu-why-no-recent = The list of recent files is empty
+menu-why-has-mask = The active layer already has a layer mask
+menu-why-no-mask = The active layer has no layer mask
+menu-why-no-pixels = The active layer has no pixels of its own
+menu-why-not-smart = The active layer is not a smart object
+menu-why-not-linked = The smart object is not linked to a file
+menu-why-not-live = Only type, shape and smart object layers can be rasterized
+menu-why-smart-adjust = Adjustments don't change a smart object: add an adjustment layer above it
+menu-why-no-layer-below = There is no layer below to merge into
+menu-why-not-group = The active layer is not a group
+menu-why-not-artboard = The active layer is not an artboard
+menu-why-not-top-group = Select a group that is not inside another group or an artboard
+menu-why-in-artboard = The layers are already in an artboard
+menu-why-no-artboards = The image has no artboards
+menu-why-no-style = The active layer has no layer style
+menu-why-no-guides = There are no guides
+menu-why-no-saved-selection = No selection was saved in this image
+menu-why-no-last-selection = There is no earlier selection to bring back
+menu-why-no-filter-yet = No filter applied yet
+menu-why-no-transform-yet = No transformation applied yet
+menu-why-busy = Already running: wait for it to finish
 
 ## Options bar: a hidden layer the tools would refuse
-ui4-options-layer-hidden = Layer hidden
-ui4-options-layer-hidden-tip = The tools don't paint on a hidden layer: show it with its eye in the Layers panel
+options-layer-hidden = Layer hidden
+options-layer-hidden-tip = The tools don't paint on a hidden layer: show it with its eye in the Layers panel
 
 ## Diagnostics' log: messages written for it
-ui4-log-ai-gpu-failed = { $name }: the graphics card failed ({ $error }), running on the processor instead
-ui4-log-ai-gpu-not-loaded = { $name }: could not be loaded on the graphics card ({ $error }), running on the processor instead
-ui4-log-model-damaged = { $name }: damaged file, removed
-ui4-log-objsel-picked-again = Object Selection: the image changed during a click, the object was picked again
+diag-log-ai-gpu-failed = { $name }: the graphics card failed ({ $error }), running on the processor instead
+diag-log-ai-gpu-not-loaded = { $name }: could not be loaded on the graphics card ({ $error }), running on the processor instead
+diag-log-model-damaged = { $name }: damaged file, removed
+diag-log-objsel-picked-again = Object Selection: the image changed during a click, the object was picked again
 
 ## Diagnostics: what was measured, as named in the window
-ui4-op-ai = { $name } (AI)
-ui4-op-stroke = End of a stroke: { $tool }
-ui4-op-open = Open ({ $format })
-ui4-op-save = Save ({ $format })
-ui4-op-export = Export ({ $format })
-ui4-op-filter = Filter: { $name }
-ui4-op-filter-preview = Filter preview: { $name }
-ui4-op-history-record = History: recording a step
-ui4-op-history-go = History: going to a step
-ui4-op-transform-commit = Applying a transformation
-ui4-op-transform = Transformation
-ui4-op-selection = Selection
-ui4-op-color-range = Color Range: reduced image
-ui4-op-export-flatten = Export As: flattening
-ui4-op-export-preview = Export As: preview
-ui4-op-magnetic = Magnetic Lasso: edges
-ui4-op-raw-read = Camera Raw: reading the file
-ui4-op-raw-develop = Camera Raw: developing
-ui4-op-raw-preview = Camera Raw: preview
-ui4-op-linked-read = Linked files: reading
-ui4-op-objsel-hover = Object Selection: preview under the pointer
-ui4-op-objsel-pick = Object Selection: picking
-ui4-op-objsel-analysis = Object Selection: analyzing the image
+diag-op-ai = { $name } (AI)
+diag-op-stroke = End of a stroke: { $tool }
+diag-op-open = Open ({ $format })
+diag-op-save = Save ({ $format })
+diag-op-export = Export ({ $format })
+diag-op-filter = Filter: { $name }
+diag-op-filter-preview = Filter preview: { $name }
+diag-op-history-record = History: recording a step
+diag-op-history-go = History: going to a step
+diag-op-transform-commit = Applying a transformation
+diag-op-transform = Transformation
+diag-op-selection = Selection
+diag-op-color-range = Color Range: reduced image
+diag-op-export-flatten = Export As: flattening
+diag-op-export-preview = Export As: preview
+diag-op-magnetic = Magnetic Lasso: edges
+diag-op-raw-read = Camera Raw: reading the file
+diag-op-raw-develop = Camera Raw: developing
+diag-op-raw-preview = Camera Raw: preview
+diag-op-linked-read = Linked files: reading
+diag-op-objsel-hover = Object Selection: preview under the pointer
+diag-op-objsel-pick = Object Selection: picking
+diag-op-objsel-analysis = Object Selection: analyzing the image
 
 ## Diagnostics: what the window was doing during a freeze
-ui4-diag-doing-tool = Tool: { $tool }
-ui4-diag-doing-dialog = Window: { $name }
-ui4-diag-doing-stroke = stroke in progress
-ui4-diag-doing-pointer = mouse button down
-ui4-diag-doing-ran = ran { $operations }
-ui4-diag-doing-jobs = in the background: { $jobs }
-ui4-diag-dialog-new = New Document
-ui4-diag-dialog-palette = Command Palette
+diag-doing-tool = Tool: { $tool }
+diag-doing-dialog = Window: { $name }
+diag-doing-stroke = stroke in progress
+diag-doing-pointer = mouse button down
+diag-doing-ran = ran { $operations }
+diag-doing-jobs = in the background: { $jobs }
+diag-dialog-new = New Document
+diag-dialog-palette = Command Palette
 
 ## Diagnostics window: the verdict, what to send, tooltips
-ui4-diag-verdict-fine = Everything looks normal.
-ui4-diag-verdict-froze = { $count ->
+diag-verdict-fine = Everything looks normal.
+diag-verdict-froze = { $count ->
     [one] Atelier froze once in the last minute.
    *[other] Atelier froze { $count } times in the last minute.
 }
-ui4-diag-verdict-errors = { $count ->
+diag-verdict-errors = { $count ->
     [one] An error happened in this session: see the Log tab.
    *[other] { $count } errors happened in this session: see the Log tab.
 }
-ui4-diag-verdict-slow = The display is slow at the moment.
-ui4-diag-what-to-send = Report a Problem… copies this report and opens the page: paste it into your message.
-ui4-diag-report = Report a Problem…
-ui4-diag-report-tip = Copies the report, then opens the page where problems are reported
-ui4-diag-status-report = Report copied: paste it into your message on the page that opened.
-ui4-diag-just-now = just now
-ui4-diag-tip-frame = Time to draw the window once. Under { $smooth } is smooth; over { $sluggish } feels sluggish.
-ui4-diag-tip-freezes = Moments when the window stopped responding for more than { $freeze }.
-ui4-diag-tip-memory = Memory the program uses, including what it shares with other programs.
-ui4-diag-tip-history = Memory kept to undo, for all the open documents; beyond the budget, the oldest steps are dropped.
-ui4-diag-tip-documents = Open documents, the largest one and the layers they hold.
-ui4-diag-tip-rendering = Pieces of the image drawn per refresh, and the refreshes that took too long in the last minute.
-ui4-diag-tip-jobs = Work done without blocking the window (filters, AI, saving…).
-ui4-diag-tip-ai = Where the AI models ran: the graphics card or the processor.
-ui4-diag-tip-color = The document's color profile and the monitor's.
-ui4-diag-tip-log = Warnings and errors since the start; the Log tab lists them.
-ui4-diag-gpu-integrated = integrated
-ui4-diag-gpu-discrete = dedicated
-ui4-diag-gpu-virtual = virtual
-ui4-diag-gpu-cpu = software (on the processor)
-ui4-diag-gpu-other = other
+diag-verdict-slow = The display is slow at the moment.
+diag-what-to-send = Report a Problem… copies this report and opens the page: paste it into your message.
+diag-report = Report a Problem…
+diag-report-tip = Copies the report, then opens the page where problems are reported
+diag-status-report = Report copied: paste it into your message on the page that opened.
+diag-just-now = just now
+diag-tip-frame = Time to draw the window once. Under { $smooth } is smooth; over { $sluggish } feels sluggish.
+diag-tip-freezes = Moments when the window stopped responding for more than { $freeze }.
+diag-tip-memory = Memory the program uses, including what it shares with other programs.
+diag-tip-history = Memory kept to undo, for all the open documents; beyond the budget, the oldest steps are dropped.
+diag-tip-documents = Open documents, the largest one and the layers they hold.
+diag-tip-rendering = Pieces of the image drawn per refresh, and the refreshes that took too long in the last minute.
+diag-tip-jobs = Work done without blocking the window (filters, AI, saving…).
+diag-tip-ai = Where the AI models ran: the graphics card or the processor.
+diag-tip-color = The document's color profile and the monitor's.
+diag-tip-log = Warnings and errors since the start; the Log tab lists them.
+diag-gpu-integrated = integrated
+diag-gpu-discrete = dedicated
+diag-gpu-virtual = virtual
+diag-gpu-cpu = software (on the processor)
+diag-gpu-other = other
 
 ## Keyboard Shortcuts: tools that share a key
-ui4-shortcuts-tools-cycle = { $key } · { $next }
+shortcuts-tools-cycle = { $key } · { $next }
 
 ## History: background results after an undo or a redo
-hist5-selection-undone = Undone or redone while the selection was being computed: make it again.
-hist5-subject-undone = Undone or redone during the search: run the command again.
-hist5-subject-selection-changed = The selection changed during the search: run Select Subject again to use it.
+history-selection-undone = Undone or redone while the selection was being computed: make it again.
+history-subject-undone = Undone or redone during the search: run the command again.
+history-subject-selection-changed = The selection changed during the search: run Select Subject again to use it.
 ## History: step names
-hist5-delete-layers = Delete Layers
+history-delete-layers = Delete Layers
 
 ## Files too large to save or to open
 
-files5-error-layer-too-large = the layer "{ $name }" is too large to be saved ({ $width } × { $height } px): crop it or make it smaller
-files5-error-out-of-memory = opening it would take more memory than this computer has ({ $memory })
+file-error-layer-too-large = the layer "{ $name }" is too large to be saved ({ $width } × { $height } px): crop it or make it smaller
+file-error-out-of-memory = opening it would take more memory than this computer has ({ $memory })
 
 ## What saving over a file in its format would lose
 
-files5-psd-note-animation = the frame animation
-files5-psd-note-spot = the spot colors, kept as alpha channels
-files5-psd-note-variables = the variables and data sets
-files5-note-images = the other images it holds, such as an HDR gain map or previews
-files5-note-xmp = its XMP or IPTC metadata
-files5-note-exif = its EXIF metadata
-files5-note-other-apps = data other apps stored in it, such as layers or image resources
-files5-status-batch-would-lose = "{ $name }" would lose: { $notes }. Left as it is.
+xchg-psd-note-animation = the frame animation
+xchg-psd-note-spot = the spot colors, kept as alpha channels
+xchg-psd-note-variables = the variables and data sets
+xchg-note-images = the other images it holds, such as an HDR gain map or previews
+xchg-note-xmp = its XMP or IPTC metadata
+xchg-note-exif = its EXIF metadata
+xchg-note-other-apps = data other apps stored in it, such as layers or image resources
+file-status-batch-would-lose = "{ $name }" would lose: { $notes }. Left as it is.
 
 ## Quick Mask: notice in the options bar
 
-sel5-options-quick-mask = Quick Mask
-sel5-options-quick-mask-tip = Tools edit the selection, not the layer (the Type and shape tools are unavailable): paint with black to mask, with white to select. Click or press { $key } to finish.
+options-quick-mask = Quick Mask
+options-quick-mask-tip = Tools edit the selection, not the layer (the Type and shape tools are unavailable): paint with black to mask, with white to select. Click or press { $key } to finish.
 
 ## Object Selection
 
-sel5-objsel-tool-left = Object Selection: another tool was chosen before the object was found; that click was dropped.
+objsel-tool-left = Object Selection: another tool was chosen before the object was found; that click was dropped.
 
 ## Linked file opened by Edit Contents: saved in a format that can't hold everything
-smart5-link-save-title = Save { $name }
-smart5-link-save-merge = { $name } can't hold layers: saving merges them into the file. The smart objects linked to it then show the merged image, and this tab keeps its layers.
-smart5-link-save-lose = Saving { $name } in its format will lose: { $notes }.
-smart5-link-save-ok = Save
-smart5-link-save-as = Save As…
+smart-link-save-title = Save { $name }
+smart-link-save-merge = { $name } can't hold layers: saving merges them into the file. The smart objects linked to it then show the merged image, and this tab keeps its layers.
+smart-link-save-lose = Saving { $name } in its format will lose: { $notes }.
+smart-link-save-ok = Save
+smart-link-save-as = Save As…
 
 ## Batch: Save and Close over files open with unsaved changes
-smart5-batch-open-modified = { $count ->
+actions-batch-open-modified-count = { $count ->
     [one] { $names } is open with unsaved changes: nothing was processed. Save or close it, then run the batch again.
    *[other] { $count } files are open with unsaved changes ({ $names }): nothing was processed. Save or close them, then run the batch again.
 }
 
 ## Retouching
-tools5-status-unchanged = Nothing changed: the result is the same as the pixels that were there.
+tool-status-unchanged = Nothing changed: the result is the same as the pixels that were there.
 
 ## Transform
-tools5-status-path-transform = Transforms apply to layers: drag the path with Path Selection, or transform its whole shape layer.
+tool-status-path-transform = Transforms apply to layers: drag the path with Path Selection, or transform its whole shape layer.
 
 ## Crop tool
-tools5-crop-confirm-title = Crop
-tools5-crop-confirm-text = Crop the image?
-tools5-crop-confirm-crop = Crop
-tools5-crop-confirm-dont = Don't Crop
+crop-confirm-title = Crop
+crop-confirm-text = Crop the image?
+crop-confirm-crop = Crop
+crop-confirm-dont = Don't Crop
 
 ## Move tool
-tools5-hist-duplicate-layers = Duplicate Layers
-tools5-layer-copy-numbered = { $name } copy { $number }
+history-duplicate-layers = Duplicate Layers
+layer-copy-numbered = { $name } copy { $number }
 
 ## Layer menu: visibility of the selected layers
-ui5-menu-hide-layers = Hide Layers
-ui5-menu-show-layers = Show Layers
+menu-hide-layers = Hide Layers
+menu-show-layers = Show Layers
 
 ## Command palette: other words commands are found by
-ui5-palette-keywords-new = document image blank canvas create
-ui5-palette-keywords-visibility = visibility eye show hide
-ui5-palette-keywords-object-select = quick selection
-ui5-palette-keywords-actions = macro record
-ui5-palette-keywords-undo = step backward back
-ui5-palette-keywords-desaturate = desaturate
-ui5-palette-keywords-scale = resize
-ui5-palette-keywords-save-for-web = save for web
+palette-keywords-new = document image blank canvas create
+palette-keywords-visibility = visibility eye show hide
+palette-keywords-object-select = quick selection
+palette-keywords-actions = macro record
+palette-keywords-undo = step backward back
+palette-keywords-desaturate = desaturate
+palette-keywords-scale = resize
+palette-keywords-save-for-web = save for web
 
 ## Help > Diagnostics: background jobs
-ui5-op-smart-render = Smart object rendering
-ui5-op-smart-preview = Smart filter preview
+diag-op-smart-render = Smart object rendering
+diag-op-smart-preview = Smart filter preview
 
 ## A layer inside a hidden group
-ui5-options-group-hidden-tip = Its group "{ $group }" is hidden: show the group with its eye in the Layers panel
-ui5-status-group-hidden = Could not paint: the group "{ $group }" that holds "{ $name }" is hidden. Show the group with its eye in the Layers panel.
+options-group-hidden-tip = Its group "{ $group }" is hidden: show the group with its eye in the Layers panel
+tool-status-group-hidden-paint = Could not paint: the group "{ $group }" that holds "{ $name }" is hidden. Show the group with its eye in the Layers panel.
 
 ## Keyboard Shortcuts window
-ui5-shortcuts-cycle-note = Shift with a tool's key picks the next tool of its group.
+shortcuts-cycle-note = Shift with a tool's key picks the next tool of its group.
 
 ## Files dragged over an open document
-ui5-drop-place-hint = Drop to place in this image. To open in a tab of its own: File › Open ({ $key }).
+file-drop-place-hint = Drop to place in this image. To open in a tab of its own: File › Open ({ $key }).
 
 ## Quick Mask: moving the mask
-qm6-status-moved = Quick Mask moved by ({ $x }, { $y })
-qm6-quick-mask-name = Quick Mask
+quick-mask-status-moved = Quick Mask moved by ({ $x }, { $y })
+quick-mask-name = Quick Mask
 
 ## Select Subject computed in the background
-hist6-subject-searching-again = The image changed during the search: finding the subject again…
+history-subject-searching-again = The image changed during the search: finding the subject again…
 
 ## Files needing more memory than is free
 
-files6-error-low-memory = opening it needs more memory than is free now (about { $free })
-files6-open-anyway-title = Open Anyway?
-files6-open-anyway-text = "{ $name }" needs more memory than is free now (about { $free }). Opening it may slow the computer down while other programs give memory back, and may fail if they can't.
-files6-open-anyway-ok = Open Anyway
-files6-status-open-cancelled = "{ $name }" was not opened.
+file-error-low-memory = opening it needs more memory than is free now (about { $free })
+file-open-anyway-title = Open Anyway?
+file-open-anyway-text = "{ $name }" needs more memory than is free now (about { $free }). Opening it may slow the computer down while other programs give memory back, and may fail if they can't.
+file-open-anyway-ok = Open Anyway
+file-status-open-cancelled = "{ $name }" was not opened.
 
 ## What saving over a file in its format would lose
 
-files6-psd-note-other = data this app doesn't read (resources { $ids })
-files6-psd-note-placed = the slices, color samplers and Count marks placed before the canvas size changed
+xchg-psd-note-other = data this app doesn't read (resources { $ids })
+xchg-psd-note-placed = the slices, color samplers and Count marks placed before the canvas size changed
 
 ## Quick Mask: tools that make layers
 
-sel6-status-quick-mask-no-layers = Quick Mask: Type and shapes make layers, not a selection. Press { $key } to finish first.
+sel-status-quick-mask-no-layers = Quick Mask: Type and shapes make layers, not a selection. Press { $key } to finish first.
 
 ## Quick Mask: Properties
 
-sel6-side-transform-quick-mask = Transform (Quick Mask)
+side-transform-quick-mask = Transform (Quick Mask)
 
 ## Select and Mask: locked layer
 
-sel6-mask-layer-locked = The layer is locked: its mask can't be changed. Choose another output.
+sel-mask-layer-locked = The layer is locked: its mask can't be changed. Choose another output.
 
 ## Edit Contents saved while its linked file, missing then, is back
-smart6-link-back = { $name } is back: the smart object follows it again, and these edits would be lost. Embed them in the smart object (it is then no longer linked to { $name }), or save them as a file.
-smart6-link-back-embed = Embed Edits
-smart6-status-contents-gone = The smart object of these contents is no longer in its document: save them as a file.
+smart-link-back = { $name } is back: the smart object follows it again, and these edits would be lost. Embed them in the smart object (it is then no longer linked to { $name }), or save them as a file.
+smart-link-back-embed = Embed Edits
+smart-status-contents-gone = The smart object of these contents is no longer in its document: save them as a file.
 
 ## Linked files: looked for
-smart6-busy-link-look = Looking for { $name }
-smart6-alert-links-not-found = { $count ->
+smart-busy-link-look = Looking for { $name }
+smart-alert-links-not-found = { $count ->
     [one] Linked file not found: { $names }. The smart object shows its last copy; Update Modified Content looks again once it is back.
    *[other] { $count } linked files not found: { $names }. The smart objects show their last copy; Update Modified Content looks again once they are back.
 }
 
 ## Hidden layers
-tools6-status-group-hidden = The group "{ $group }" that holds "{ $name }" is hidden: show the group to change the layer.
-tools6-status-group-hidden-filter = The group "{ $group }" that holds "{ $name }" is hidden: show the group to filter the layer.
+tool-status-group-hidden = The group "{ $group }" that holds "{ $name }" is hidden: show the group to change the layer.
+tool-status-group-hidden-filter = The group "{ $group }" that holds "{ $name }" is hidden: show the group to filter the layer.
 
 ## Locked groups
-tools6-status-group-locked = "{ $name }" is in the locked group "{ $group }": unlock the group in the Layers panel.
-tools6-panel-group-lock-tip = Locked with its group "{ $group }"
+tool-status-group-locked = "{ $name }" is in the locked group "{ $group }": unlock the group in the Layers panel.
+layer-group-lock-tip = Locked with its group "{ $group }"
 
 ## Layer › Align and Distribute
-tools6-menu-align = Align
-tools6-menu-align-to-selection = Align Layers to Selection
-tools6-menu-align-top = Top Edges
-tools6-menu-align-center-v = Vertical Centers
-tools6-menu-align-bottom = Bottom Edges
-tools6-menu-align-left = Left Edges
-tools6-menu-align-center-h = Horizontal Centers
-tools6-menu-align-right = Right Edges
-tools6-menu-distribute-h = Distribute Horizontally
-tools6-menu-distribute-v = Distribute Vertically
-tools6-side-align-to-selection = Align to selection
+menu-align = Align
+menu-align-to-selection = Align Layers to Selection
+menu-align-top = Top Edges
+menu-align-center-v = Vertical Centers
+menu-align-bottom = Bottom Edges
+menu-align-left = Left Edges
+menu-align-center-h = Horizontal Centers
+menu-align-right = Right Edges
+menu-distribute-h = Distribute Horizontally
+menu-distribute-v = Distribute Vertically
+side-align-to-selection = Align to selection
 
 ## Command palette: entries only the palette lists
-ui6-why-already-visible = The selected layers are already visible
-ui6-why-already-hidden = The selected layers are already hidden
+menu-why-already-visible = The selected layers are already visible
+menu-why-already-hidden = The selected layers are already hidden
 
 ## Command palette: other words commands are found by
-ui6-palette-keywords-english = english
-ui6-palette-keywords-french = french français
-ui6-palette-keywords-subject = select subject
-ui6-palette-keywords-invert = invert inverse negative
-ui6-palette-keywords-blending = opacity blend mode
-ui6-palette-keywords-exposure = exposure
-ui6-palette-keywords-full-screen = full screen
-ui6-palette-keywords-straighten = straighten horizon
-ui6-palette-keywords-brush = size hardness paint
-ui6-palette-keywords-eyedropper = color picker pick sample
+palette-keywords-english = english
+palette-keywords-french = french français
+palette-keywords-subject = select subject
+palette-keywords-invert = invert inverse negative
+palette-keywords-blending = opacity blend mode
+palette-keywords-exposure = exposure
+palette-keywords-full-screen = full screen
+palette-keywords-straighten = straighten horizon
+palette-keywords-brush = size hardness paint
+palette-keywords-eyedropper = color picker pick sample
 
 ## File > Open Recent > Clear Recent File List: asked first
-ui6-clear-recent-text = Empty the list of recent files? It can't be undone. The files themselves stay where they are.
-ui6-clear-recent-ok = Clear
+file-clear-recent-text = Empty the list of recent files? It can't be undone. The files themselves stay where they are.
+file-clear-recent-ok = Clear
 
 ## Options bar: the active layer is in a hidden group
-ui6-options-group-hidden = Group hidden
+options-group-hidden = Group hidden
 
 ## Levels: names of the number fields, for screen readers
-ui6-levels-input-black = Input black
-ui6-levels-input-gamma = Input gamma
-ui6-levels-input-white = Input white
-ui6-levels-output-black = Output black
-ui6-levels-output-white = Output white
+adjust-levels-input-black = Input black
+adjust-levels-input-gamma = Input gamma
+adjust-levels-input-white = Input white
+adjust-levels-output-black = Output black
+adjust-levels-output-white = Output white
 
 ## A PSD file opened: what is not kept of it
-ui6-psd-note-smart-objects = the smart objects { $names }, opened as pixels
+xchg-psd-note-smart-objects = the smart objects { $names }, opened as pixels
 
 ## Files dragged over an open image: Atelier documents open in a tab
-ui6-drop-open-hint = Drop to open in a tab of its own.
-ui6-drop-mixed-hint = Drop to place the images in this image. Atelier documents open in a tab of their own.
+file-drop-open-hint = Drop to open in a tab of its own.
+file-drop-mixed-hint = Drop to place the images in this image. Atelier documents open in a tab of their own.
 
 ## Tool bar: the color squares, for screen readers
-ui6-color-foreground = Foreground Color
-ui6-color-background = Background Color
+color-foreground-title = Foreground Color
+color-background-title = Background Color
 
 ## Filters, adjustments and AI models (fourth fix campaign)
 
 # Shown in parentheses inside retouch-status-ai-failed.
-fx6-ai-inpaint-damaged = model file damaged and removed; download it again in Edit › AI Models
+ai-error-inpaint-damaged = model file damaged and removed; download it again in Edit › AI Models
 
 ## Layer commands
 
-input6-menu-layer-via-cut = Layer via Cut
-input6-hist-layer-via-cut = Layer via Cut
-input6-menu-stamp-visible = Stamp Visible
-input6-hist-stamp-visible = Stamp Visible
-input6-status-nothing-visible = Nothing visible to stamp.
-input6-menu-desaturate = Desaturate
-input6-hist-desaturate = Desaturate
+menu-layer-via-cut = Layer via Cut
+history-layer-via-cut = Layer via Cut
+menu-stamp-visible = Stamp Visible
+history-stamp-visible = Stamp Visible
+layer-status-nothing-visible = Nothing visible to stamp.
+menu-desaturate = Desaturate
+history-desaturate = Desaturate
 
 ## Several layers selected
 
-input6-status-layers-opacity = { $count } layers: opacity { $percent }%
-input6-status-layers-blend = { $count } layers: { $mode }
-input6-status-locked-left = { $count ->
+layer-status-layers-opacity = { $count } layers: opacity { $percent }%
+layer-status-layers-blend = { $count } layers: { $mode }
+layer-status-locked-left = { $count ->
     [one] { $count } locked layer left as it is
    *[other] { $count } locked layers left as they are
 }
 
 ## Command palette: Image › Image Rotation flips
-ui7-palette-keywords-flip = flip mirror symmetry canvas
+palette-keywords-flip-canvas = flip mirror symmetry canvas
 
 ## Image: auto commands
-adjust8-auto-tone = Auto Tone
-adjust8-auto-contrast = Auto Contrast
-adjust8-auto-color = Auto Color
+adjust-auto-tone = Auto Tone
+adjust-auto-contrast = Auto Contrast
+adjust-auto-color = Auto Color
 ## Edit: Fade
-adjust8-menu-fade = Fade { $name }…
-adjust8-menu-fade-none = Fade…
-adjust8-fade-title = Fade
-adjust8-hist-fade = Fade { $name }
-adjust8-mode = Mode
+menu-fade = Fade { $name }…
+menu-fade-none = Fade…
+fade-title = Fade
+history-fade = Fade { $name }
+adjust-fade-mode = Mode
 ## Edit: Stroke
-adjust8-menu-stroke = Stroke…
-adjust8-stroke-title = Stroke
-adjust8-stroke-section = Stroke
-adjust8-stroke-width = Width
-adjust8-stroke-color-tip = Stroke color
-adjust8-stroke-location = Location
-adjust8-stroke-inside = Inside
-adjust8-stroke-center = Center
-adjust8-stroke-outside = Outside
+menu-stroke = Stroke…
+stroke-title = Stroke
+stroke-section = Stroke
+stroke-width = Width
+stroke-color-tip = Stroke color
+stroke-location = Location
+stroke-inside = Inside
+stroke-center = Center
+stroke-outside = Outside
 ## Adjustments: Exposure, Channel Mixer, Selective Color
-adjust8-exposure = Exposure
-adjust8-offset = Offset
-adjust8-gamma = Gamma Correction
-adjust8-channel-mixer = Channel Mixer
-adjust8-output-channel = Output Channel
-adjust8-total = Total
-adjust8-constant = Constant
-adjust8-monochrome = Monochrome
-adjust8-selective-color = Selective Color
-adjust8-colors = Colors
-adjust8-whites = Whites
-adjust8-neutrals = Neutrals
-adjust8-blacks = Blacks
-adjust8-black = Black
-adjust8-method = Method
-adjust8-relative = Relative
-adjust8-absolute = Absolute
+adjust-exposure = Exposure
+adjust-offset = Offset
+adjust-gamma = Gamma Correction
+adjust-channel-mixer = Channel Mixer
+adjust-output-channel = Output Channel
+adjust-total = Total
+adjust-constant = Constant
+adjust-monochrome = Monochrome
+adjust-selective-color = Selective Color
+adjust-colors = Colors
+adjust-whites = Whites
+adjust-neutrals = Neutrals
+adjust-blacks = Blacks
+adjust-black = Black
+adjust-method = Method
+adjust-relative = Relative
+adjust-absolute = Absolute
 ## Command palette: other words these commands are looked for by
-adjust8-keywords-auto = auto levels enhance correct
-adjust8-keywords-fade = fade reduce blend opacity last filter
-adjust8-keywords-stroke = outline border edge selection
-adjust8-keywords-exposure = exposure stops gamma offset
-adjust8-keywords-mixer = channel mix monochrome grayscale
-adjust8-keywords-selective = selective cmyk ink color correction
+palette-keywords-auto = auto levels enhance correct
+palette-keywords-fade = fade reduce blend opacity last filter
+palette-keywords-stroke = outline border edge selection
+palette-keywords-exposure-adjustment = exposure stops gamma offset
+palette-keywords-mixer = channel mix monochrome grayscale
+palette-keywords-selective = selective cmyk ink color correction
 
 ## Layer locks (Layers panel, Layer menu)
-layers8-lock-label = Lock:
-layers8-lock-transparent = Lock Transparent Pixels
-layers8-lock-pixels = Lock Image Pixels
-layers8-lock-position = Lock Position
-layers8-lock-all = Lock All
-layers8-menu-lock = Lock Layers
-layers8-lock-unavailable = { $lock }: unavailable on this layer
-layers8-partial-unlock-tip = Partially locked: click to unlock
-layers8-why-lock = This lock is unavailable on this layer, or set by its group
-layers8-palette-keywords-lock = lock unlock protect transparency alpha pixels position
-layers8-status-pixels-locked = "{ $name }" has Lock Image Pixels on: turn it off in the Layers panel.
-layers8-status-transparent-locked = "{ $name }" has Lock Transparent Pixels on: turn it off in the Layers panel.
-layers8-status-position-locked = "{ $name }" has Lock Position on: turn it off in the Layers panel.
+layer-lock-label = Lock:
+layer-lock-transparent = Lock Transparent Pixels
+layer-lock-pixels = Lock Image Pixels
+layer-lock-position = Lock Position
+layer-lock-all = Lock All
+menu-lock = Lock Layers
+layer-lock-unavailable = { $lock }: unavailable on this layer
+layer-partial-unlock-tip = Partially locked: click to unlock
+menu-why-lock = This lock is unavailable on this layer, or set by its group
+palette-keywords-lock = lock unlock protect transparency alpha pixels position
+layer-status-pixels-locked = "{ $name }" has Lock Image Pixels on: turn it off in the Layers panel.
+layer-status-transparent-locked = "{ $name }" has Lock Transparent Pixels on: turn it off in the Layers panel.
+layer-status-position-locked = "{ $name }" has Lock Position on: turn it off in the Layers panel.
 
 ## Patterns: built-in names
 
-pattern8-builtin-checker = Checkerboard
-pattern8-builtin-lines = Diagonal Lines
-pattern8-builtin-dots = Dots
-pattern8-builtin-grid = Grid
-pattern8-builtin-bricks = Bricks
-pattern8-builtin-canvas = Canvas
+pattern-builtin-checker = Checkerboard
+pattern-builtin-lines = Diagonal Lines
+pattern-builtin-dots = Dots
+pattern-builtin-grid = Grid
+pattern-builtin-bricks = Bricks
+pattern-builtin-canvas = Canvas
 
 ## Patterns: Define Pattern, library
 
-pattern8-menu-define = Define Pattern…
-pattern8-define-title = Pattern Name
-pattern8-rename-title = Rename Pattern
-pattern8-name = Name
-pattern8-size = Size
-pattern8-default-name = Pattern { $number }
-pattern8-status-defined = Pattern "{ $name }" defined
-pattern8-status-empty = Could not define the pattern: the area is empty.
-pattern8-why-rectangle = Needs a rectangular selection without feather
-pattern8-why-quick-mask = Leave Quick Mask Mode first
-pattern8-why-missing = This pattern is no longer in the library.
-pattern8-rename = Rename Pattern…
-pattern8-delete = Delete Pattern
-pattern8-palette-keywords = pattern texture tile
+menu-define-pattern = Define Pattern…
+pattern-define-title = Pattern Name
+pattern-rename-title = Rename Pattern
+pattern-name-label = Name
+pattern-size-label = Size
+pattern-default-name = Pattern { $number }
+pattern-status-defined = Pattern "{ $name }" defined
+pattern-status-empty = Could not define the pattern: the area is empty.
+pattern-why-rectangle = Needs a rectangular selection without feather
+pattern-why-quick-mask = Leave Quick Mask Mode first
+pattern-why-missing = This pattern is no longer in the library.
+pattern-rename = Rename Pattern…
+pattern-delete = Delete Pattern
+palette-keywords-pattern = pattern texture tile
 
 ## Patterns: fill, fill layer, overlay
 
-pattern8-pattern = Pattern
-pattern8-fill-name = Pattern Fill { $number }
-pattern8-style-overlay = Pattern Overlay
-pattern8-link = Link with Layer
-pattern8-link-tip = The pattern moves with the layer
-pattern8-snap = Snap to Origin
-pattern8-snap-tip = Back to the top left corner of the layer, or of the document when not linked
+pattern-label = Pattern
+pattern-fill-name = Pattern Fill { $number }
+pattern-style-overlay = Pattern Overlay
+pattern-link = Link with Layer
+pattern-link-tip = The pattern moves with the layer
+pattern-snap = Snap to Origin
+pattern-snap-tip = Back to the top left corner of the layer, or of the document when not linked
 
 ## Tools
-panels8-tool-color-sampler = Color Sampler
-panels8-tool-ruler = Ruler
-panels8-sample-size = Sample Size
-panels8-sample-point = Point Sample
-panels8-sample-average = { $size } by { $size } Average
-panels8-clear-all = Clear All
-panels8-clear = Clear
-panels8-straighten-layer = Straighten Layer
-panels8-straighten-tip = Turns the layer so that the line is level, and crops the canvas. Alt: without cropping.
-panels8-why-no-samplers = No sampling point to clear.
-panels8-why-no-line = Draw a line with the Ruler first.
-panels8-sampler-hint = Click: add a point. { $alt_click }: remove one.
-panels8-status-samplers-full = A document holds { $count } sampling points at most.
-panels8-status-straighten-quick-mask = Leave Quick Mask Mode first.
-panels8-hint-add-sampler = add a point
-panels8-hint-move-sampler = move a point
-panels8-hint-delete-sampler = remove a point
-panels8-hint-measure = measure
-panels8-hint-protractor = from an end: protractor
+tool-color-sampler = Color Sampler
+tool-ruler = Ruler
+info-sample-size = Sample Size
+info-sample-point = Point Sample
+info-sample-average = { $size } by { $size } Average
+info-clear-all = Clear All
+info-clear = Clear
+ruler-straighten-layer = Straighten Layer
+ruler-straighten-tip = Turns the layer so that the line is level, and crops the canvas. Alt: without cropping.
+menu-why-no-samplers = No sampling point to clear.
+menu-why-no-line = Draw a line with the Ruler first.
+info-sampler-hint = Click: add a point. { $alt_click }: remove one.
+info-status-samplers-full = A document holds { $count } sampling points at most.
+ruler-status-straighten-quick-mask = Leave Quick Mask Mode first.
+info-hint-add-sampler = add a point
+info-hint-move-sampler = move a point
+info-hint-delete-sampler = remove a point
+ruler-hint-measure = measure
+ruler-hint-protractor = from an end: protractor
 
 ## History steps
-panels8-hist-add-sampler = Color Sampler
-panels8-hist-move-sampler = Move Color Sampler
-panels8-hist-delete-sampler = Delete Color Sampler
-panels8-hist-clear-samplers = Clear Color Samplers
+history-add-sampler = Color Sampler
+history-move-sampler = Move Color Sampler
+history-delete-sampler = Delete Color Sampler
+history-clear-samplers = Clear Color Samplers
 
 ## Short names of values
-panels8-short-x = X:
-panels8-short-y = Y:
-panels8-short-w = W:
-panels8-short-h = H:
-panels8-short-angle = A:
-panels8-short-l1 = L1:
-panels8-short-l2 = L2:
-panels8-short-r = R:
-panels8-short-g = G:
-panels8-short-b = B:
-panels8-short-c = C:
-panels8-short-m = M:
-panels8-short-y-ink = Y:
-panels8-short-k = K:
+info-short-x = X:
+info-short-y = Y:
+info-short-w = W:
+info-short-h = H:
+info-short-angle = A:
+info-short-l1 = L1:
+info-short-l2 = L2:
+info-short-r = R:
+info-short-g = G:
+info-short-b = B:
+info-short-c = C:
+info-short-m = M:
+info-short-y-ink = Y:
+info-short-k = K:
 
 ## Info panel
-panels8-info-title = Info
-panels8-info-document = Doc:
-panels8-info-size = { $width } × { $height } px
+info-title = Info
+info-document = Doc:
+info-size = { $width } × { $height } px
 
 ## Histogram panel
-panels8-histogram-title = Histogram
-panels8-histogram-channel = Channel
-panels8-histogram-source = Source
-panels8-source-image = Entire Image
-panels8-source-layer = Selected Layer
-panels8-channel-rgb = RGB
-panels8-channel-red = Red
-panels8-channel-green = Green
-panels8-channel-blue = Blue
-panels8-channel-luminosity = Luminosity
-panels8-channel-colors = Colors
-panels8-histogram-mean = Mean:
-panels8-histogram-deviation = Std Dev:
-panels8-histogram-median = Median:
-panels8-histogram-pixels = Pixels:
-panels8-histogram-level = Level:
-panels8-histogram-count = Count:
-panels8-histogram-percentile = Percentile:
-panels8-histogram-computing = Updating…
+histogram-title = Histogram
+histogram-channel = Channel
+histogram-source = Source
+histogram-source-image = Entire Image
+histogram-source-layer = Selected Layer
+histogram-channel-rgb = RGB
+histogram-channel-red = Red
+histogram-channel-green = Green
+histogram-channel-blue = Blue
+histogram-channel-luminosity = Luminosity
+histogram-channel-colors = Colors
+histogram-mean = Mean:
+histogram-deviation = Std Dev:
+histogram-median = Median:
+histogram-pixels = Pixels:
+histogram-level = Level:
+histogram-count = Count:
+histogram-percentile = Percentile:
+histogram-computing = Updating…
 
 ## Navigator panel
-panels8-navigator-title = Navigator
-panels8-navigator-zoom = Zoom
+navigator-title = Navigator
+navigator-zoom = Zoom
 
 ## Screen modes
-panels8-menu-screen-mode = Screen Mode
-panels8-screen-standard = Standard Screen Mode
-panels8-screen-full-menu = Full Screen Mode With Menu Bar
-panels8-screen-full = Full Screen Mode
-panels8-screen-notice = Press F or Esc to leave full screen. Tab shows the panels.
-panels8-shortcut-screen-mode = Next screen mode
+menu-screen-mode = Screen Mode
+view-screen-standard = Standard Screen Mode
+view-screen-full-menu = Full Screen Mode With Menu Bar
+view-screen-full = Full Screen Mode
+view-screen-notice = Press F or Esc to leave full screen. Tab shows the panels.
+shortcuts-screen-mode = Next screen mode
 
 ## Command palette keywords
-panels8-keywords-sampler = color sampler sampling point values measure info clear delete
-panels8-keywords-ruler = ruler measure distance angle straighten level protractor
-panels8-keywords-info = info values cursor rgb cmyk position size
-panels8-keywords-histogram = histogram levels statistics channels mean
-panels8-keywords-navigator = navigator thumbnail overview zoom view
-panels8-keywords-screen-mode = screen mode full screen menu bar present
+palette-keywords-sampler = color sampler sampling point values measure info clear delete
+palette-keywords-ruler = ruler measure distance angle straighten level protractor
+palette-keywords-info = info values cursor rgb cmyk position size
+palette-keywords-histogram = histogram levels statistics channels mean
+palette-keywords-navigator = navigator thumbnail overview zoom view
+palette-keywords-screen-mode = screen mode full screen menu bar present
 
 ## Crop tool: options bar
-crop8-preset-ratio = Ratio
-crop8-preset-size = W x H x Resolution
-crop8-preset-original = Original Ratio
-crop8-preset-square = Square
-crop8-swap = Swap width and height
-crop8-clear = Clear
-crop8-clear-tip = Empties the width, height and resolution
-crop8-resolution = Res.
-crop8-resolution-tip = Resolution given to the cropped image; empty keeps it
-crop8-straighten-tip = Straighten: draw a line along what should be level
-crop8-overlay = Overlay
-crop8-overlay-thirds = Rule of Thirds
-crop8-overlay-grid = Grid
-crop8-overlay-none = None
-crop8-shield = Opacity
-crop8-shield-tip = How dark the cropped area is shown
-crop8-delete-cropped = Delete Cropped Pixels
-crop8-delete-cropped-tip = When off, the pixels outside the box stay in the layers and can be revealed later
+crop-preset-ratio = Ratio
+crop-preset-size = W x H x Resolution
+crop-preset-original = Original Ratio
+crop-preset-square = Square
+crop-swap = Swap width and height
+crop-clear = Clear
+crop-clear-tip = Empties the width, height and resolution
+crop-resolution = Res.
+crop-resolution-tip = Resolution given to the cropped image; empty keeps it
+crop-straighten-tip = Straighten: draw a line along what should be level
+crop-overlay = Overlay
+crop-overlay-thirds = Rule of Thirds
+crop-overlay-grid = Grid
+crop-overlay-none = None
+crop-shield = Opacity
+crop-shield-tip = How dark the cropped area is shown
+crop-delete-cropped = Delete Cropped Pixels
+crop-delete-cropped-tip = When off, the pixels outside the box stay in the layers and can be revealed later
 ## Crop tool: status bar hint
-crop8-hint-turn = outside the box: rotate it
+crop-hint-turn = outside the box: rotate it
 
 ## Rotate View tool and View › Flip Horizontal
 
-view8-tool-rotate-view = Rotate View
-view8-rotation-angle = Rotation Angle
-view8-reset-view = Reset View
-view8-rotate-all-windows = Rotate All Windows
-view8-flip-horizontal = Flip Horizontal
-view8-hint-rotate = Rotate the view
-view8-hint-steps = By 15° steps
-view8-hint-reset = Reset the view
-view8-palette-keywords-rotate-view = turn tilt angle canvas view rotation reset all windows
-view8-palette-keywords-flip = mirror view reverse check composition
+tool-rotate-view = Rotate View
+view-rotation-angle = Rotation Angle
+view-reset = Reset View
+view-rotate-all-windows = Rotate All Windows
+view-flip-horizontal = Flip Horizontal
+view-hint-rotate = Rotate the view
+view-hint-steps = By 15° steps
+view-hint-reset = Reset the view
+palette-keywords-rotate-view = turn tilt angle canvas view rotation reset all windows
+palette-keywords-flip-view = mirror view reverse check composition
 
 ## Filter menu: Distort group and filter names
 
-distort8-group = Distort
-distort8-pinch = Pinch
-distort8-polar = Polar Coordinates
-distort8-ripple = Ripple
-distort8-shear = Shear
-distort8-spherize = Spherize
-distort8-twirl = Twirl
-distort8-wave = Wave
-distort8-zigzag = ZigZag
+distort-group = Distort
+distort-pinch = Pinch
+distort-polar = Polar Coordinates
+distort-ripple = Ripple
+distort-shear = Shear
+distort-spherize = Spherize
+distort-twirl = Twirl
+distort-wave = Wave
+distort-zigzag = ZigZag
 
 ## Distort filters: settings
 
-distort8-size = Size
-distort8-size-small = Small
-distort8-size-medium = Medium
-distort8-size-large = Large
-distort8-generators = Number of Generators
-distort8-wavelength-min = Wavelength Min.
-distort8-wavelength-max = Wavelength Max.
-distort8-amplitude-min = Amplitude Min.
-distort8-amplitude-max = Amplitude Max.
-distort8-scale-horizontal = Scale Horiz.
-distort8-scale-vertical = Scale Vert.
-distort8-type = Type
-distort8-type-sine = Sine
-distort8-type-triangle = Triangle
-distort8-type-square = Square
-distort8-randomize = Randomize
-distort8-mode = Mode
-distort8-mode-normal = Normal
-distort8-mode-horizontal = Horizontal Only
-distort8-mode-vertical = Vertical Only
-distort8-conversion = Conversion
-distort8-rectangular-to-polar = Rectangular to Polar
-distort8-polar-to-rectangular = Polar to Rectangular
-distort8-ridges = Ridges
-distort8-style = Style
-distort8-around-center = Around Center
-distort8-out-from-center = Out From Center
-distort8-pond-ripples = Pond Ripples
-distort8-shear-curve = Shear curve
-distort8-shear-default = Default
-distort8-shear-tip = Click the line to add a point, drag a point to bend it. Drag a point out of the grid to remove it.
+distort-size = Size
+distort-size-small = Small
+distort-size-medium = Medium
+distort-size-large = Large
+distort-generators = Number of Generators
+distort-wavelength-min = Wavelength Min.
+distort-wavelength-max = Wavelength Max.
+distort-amplitude-min = Amplitude Min.
+distort-amplitude-max = Amplitude Max.
+distort-scale-horizontal = Scale Horiz.
+distort-scale-vertical = Scale Vert.
+distort-type = Type
+distort-type-sine = Sine
+distort-type-triangle = Triangle
+distort-type-square = Square
+distort-randomize = Randomize
+distort-mode = Mode
+distort-mode-normal = Normal
+distort-mode-horizontal = Horizontal Only
+distort-mode-vertical = Vertical Only
+distort-conversion = Conversion
+distort-rectangular-to-polar = Rectangular to Polar
+distort-polar-to-rectangular = Polar to Rectangular
+distort-ridges = Ridges
+distort-style = Style
+distort-around-center = Around Center
+distort-out-from-center = Out From Center
+distort-pond-ripples = Pond Ripples
+distort-shear-curve = Shear curve
+distort-shear-default = Default
+distort-shear-tip = Click the line to add a point, drag a point to bend it. Drag a point out of the grid to remove it.
 
 ## Distort filters: command palette keywords
 
-distort8-keywords-pinch = distort squeeze bulge
-distort8-keywords-polar = distort polar circle planet
-distort8-keywords-ripple = distort water
-distort8-keywords-shear = distort bend skew curve
-distort8-keywords-spherize = distort sphere bulge fisheye
-distort8-keywords-twirl = distort swirl spiral whirl
-distort8-keywords-wave = distort sine undulate
-distort8-keywords-zigzag = distort pond rings
+palette-keywords-pinch = distort squeeze bulge
+palette-keywords-polar = distort polar circle planet
+palette-keywords-ripple = distort water
+palette-keywords-shear = distort bend skew curve
+palette-keywords-spherize = distort sphere bulge fisheye
+palette-keywords-twirl = distort swirl spiral whirl
+palette-keywords-wave = distort sine undulate
+palette-keywords-zigzag = distort pond rings
 
 ## Crop tool, whole-document changes: fixes after review
-crop9-preset-name = Crop preset
-crop9-ratio-tip = A proportion, not pixels. Empty: free.
+crop-preset-name = Crop preset
+crop-ratio-tip = A proportion, not pixels. Empty: free.
 ## Status bar: the image turned would be too large
-crop9-status-too-large = The turned image would exceed the maximum size.
+crop-status-too-large = The turned image would exceed the maximum size.
 ## Status bar: { $name } is the command (Crop, Image Rotation)
-crop9-status-cancelled = { $name } cancelled.
-crop9-status-dropped = { $name } not applied: the document changed meanwhile.
+crop-status-cancelled = { $name } cancelled.
+crop-status-dropped = { $name } not applied: the document changed meanwhile.
 
 ## Edit > Fade: why it is unavailable
-adjust9-why-no-fade = Available only right after a filter, an adjustment, a fill, a painting step or a transform
+menu-why-no-fade = Available only right after a filter, an adjustment, a fill, a painting step or a transform
 ## Edit > Stroke: nothing came of it
-adjust9-stroke-nothing = The stroke changes nothing here
-adjust9-stroke-soft = No pixels are more than 50% selected: the selection has no edge to stroke
+stroke-nothing = The stroke changes nothing here
+stroke-soft = No pixels are more than 50% selected: the selection has no edge to stroke
 
 ## Ruler: Straighten Layer on a group.
-panels9-status-straighten-group = Straighten Layer turns one layer: select a layer inside the group.
+ruler-status-straighten-group = Straighten Layer turns one layer: select a layer inside the group.
 ## Ruler: Straighten Layer with a line already level.
-panels9-status-already-level = The line is already level.
+ruler-status-already-level = The line is already level.
 ## Ruler options; { $alt_drag } is the key and gesture, "Alt+Drag".
-panels9-ruler-hint = { $alt_drag } from an end: measure an angle.
+ruler-hint-angle = { $alt_drag } from an end: measure an angle.
 
 ## Layer locks: a refusal when the lock is on the group that holds the layer
-locks9-status-group-pixels-locked = "{ $name }" is in the group "{ $group }", which has Lock Image Pixels on: turn it off on the group in the Layers panel.
-locks9-status-group-transparent-locked = "{ $name }" is in the group "{ $group }", which has Lock Transparent Pixels on: turn it off on the group in the Layers panel.
-locks9-status-group-position-locked = "{ $name }" is in the group "{ $group }", which has Lock Position on: turn it off on the group in the Layers panel.
+layer-status-group-pixels-locked = "{ $name }" is in the group "{ $group }", which has Lock Image Pixels on: turn it off on the group in the Layers panel.
+layer-status-group-transparent-locked = "{ $name }" is in the group "{ $group }", which has Lock Transparent Pixels on: turn it off on the group in the Layers panel.
+layer-status-group-position-locked = "{ $name }" is in the group "{ $group }", which has Lock Position on: turn it off on the group in the Layers panel.
 ## Actions panel: a step that turns layer locks on or off
-locks9-step-on = { $lock }: on
-locks9-step-off = { $lock }: off
+history-lock-on = { $lock }: on
+history-lock-off = { $lock }: off
 
 ## Patterns: messages of the library, Delete Pattern, the tile's position
-pattern9-status-not-saved = The pattern library could not be saved: { $error }. Your patterns stay available in this session.
-pattern9-status-index-damaged = The pattern library's index was damaged. It was set aside as { $backup } and its patterns are back, renamed.
-pattern9-status-left-out = { $count ->
+pattern-status-not-saved = The pattern library could not be saved: { $error }. Your patterns stay available in this session.
+pattern-status-index-damaged = The pattern library's index was damaged. It was set aside as { $backup } and its patterns are back, renamed.
+pattern-status-left-out = { $count ->
     [one] { $count } pattern of the library can't be read; its file stays on the disk.
    *[other] { $count } patterns of the library can't be read; their files stay on the disk.
 }
-pattern9-status-already = This pattern is already in the library, as "{ $name }".
-pattern9-tile-tip = { $name } (right-click to rename or delete)
-pattern9-delete-title = Delete Pattern
-pattern9-delete-ok = Delete
-pattern9-delete-question = Delete "{ $name }" from the library? Layers using it keep their tile.
-pattern9-offset-x = X
-pattern9-offset-y = Y
-pattern9-offset-tip = Where the tile starts, from the top left corner of the layer, or of the document when not linked
+pattern-status-already = This pattern is already in the library, as "{ $name }".
+pattern-tile-tip = { $name } (right-click to rename or delete)
+pattern-delete-title = Delete Pattern
+pattern-delete-ok = Delete
+pattern-delete-question = Delete "{ $name }" from the library? Layers using it keep their tile.
+pattern-offset-x = X
+pattern-offset-y = Y
+pattern-offset-tip = Where the tile starts, from the top left corner of the layer, or of the document when not linked
 ## Steps of an action
-pattern9-step-define = Define Pattern
-pattern9-step-new-fill = New Pattern Fill Layer
+history-define-pattern = Define Pattern
+history-new-pattern-fill = New Pattern Fill Layer
 ## Opening a file: Pattern Fill layers whose tile isn't in the file
-pattern9-psd-note-fills = the Pattern Fill of { $names }, whose tile is missing (kept as pixels)
+xchg-psd-note-fills = the Pattern Fill of { $names }, whose tile is missing (kept as pixels)
 
 ## Help > Shortcuts: rows missing until now
-ui9-shortcut-screen-mode-back = Previous screen mode
-ui9-shortcut-rotate-view-hold = Rotate View while held
+shortcuts-screen-mode-back = Previous screen mode
+shortcuts-rotate-view-hold = Rotate View while held
 
 ## Move tool: only the position is locked
-ui9-options-position-locked = Position locked
+options-position-locked = Position locked
 
 ## Navigator: what screen readers say of the picture
-ui9-navigator-image = Image overview
+navigator-image = Image overview
 
 ## Edit: Stroke, Image: Auto, an adjustment played, on a layer without pixels
-adjust11-no-pixels = This layer has no pixels to change: choose a pixel layer, or its mask.
+adjust-status-no-pixels = This layer has no pixels to change: choose a pixel layer, or its mask.
 
 ## Crop tool: Overlay menu, lines drawn over the box
-crop11-overlay-diagonal = Diagonal
-crop11-overlay-triangle = Triangle
-crop11-overlay-golden-ratio = Golden Ratio
+crop-overlay-diagonal = Diagonal
+crop-overlay-triangle = Triangle
+crop-overlay-golden-ratio = Golden Ratio
 
 ## Layer locks: Ctrl+/ when the lock it would put on is already on through a group ($lock: lock names; $group: group name)
-locks11-lock-held-by-group = { $lock }: already on through the group "{ $group }"
+layer-lock-held-by-group = { $lock }: already on through the group "{ $group }"
 
 ## Free Transform of a Pattern Fill layer in perspective or warped
-pattern11-why-distort = The pattern of "{ $name }" can be moved, scaled, rotated or flipped, but not put in perspective or warped.
+pattern-why-distort = The pattern of "{ $name }" can be moved, scaled, rotated or flipped, but not put in perspective or warped.
 ## Steps of an action
-pattern11-step-new-solid-fill = New Solid Color Fill Layer
-pattern11-step-new-gradient-fill = New Gradient Fill Layer
+history-new-solid-fill = New Solid Color Fill Layer
+history-new-gradient-fill = New Gradient Fill Layer
 
 ## Title bar: the menu holding the menus a narrow window has no room for
-ui11-menu-more = More menus
+menu-more = More menus
 
 ## Histogram panel: Source menu, the image up to the selected adjustment layer
-histogram12-source-adjustment = Adjustment Composite
+histogram-source-adjustment = Adjustment Composite
 ## Crop tool: Overlay menu, golden rectangle squares and spiral (Shift+O turns it)
-histogram12-spiral-overlay = Golden Spiral
+crop-overlay-golden-spiral = Golden Spiral
 
 ## Actions panel menu › Load Actions: loaded, and some loaded actions lost a function key already used by another action
-batch14-status-loaded-keys = Actions loaded from { $path }. { $count ->
+actions-status-loaded-keys = Actions loaded from { $path }. { $count ->
     [one] { $count } function key was already in use: that action has none now.
    *[other] { $count } function keys were already in use: those actions have none now.
 }
 ## Playing an action: the step names a known command but its settings can't be read (hand-edited or damaged file)
-batch14-error-damaged = this step's settings could not be read.
+actions-error-step-damaged = this step's settings could not be read.
 
 ## Help › Keyboard Shortcuts, other keys: Shift+[ ]
-input14-shortcuts-hardness = Brush hardness (softer / harder)
+shortcuts-hardness = Brush hardness (softer / harder)
 ## Help › Keyboard Shortcuts, other keys: Alt + right-drag on the canvas
-input14-shortcuts-brush-drag = Brush size (left / right) and hardness (up / down)
+shortcuts-brush-drag = Brush size (left / right) and hardness (up / down)
 ## Help › Keyboard Shortcuts: the gesture written after a modifier ("Alt+Right-drag")
-input14-key-right-drag = Right-drag
+shortcuts-key-right-drag = Right-drag
 ## Help › Keyboard Shortcuts, other keys: the digits
-input14-shortcuts-opacity = Opacity of the tool or the layer (two digits quickly: the exact value)
+shortcuts-opacity = Opacity of the tool or the layer (two digits quickly: the exact value)
 ## Help › Keyboard Shortcuts, other keys: Shift + the digits
-input14-shortcuts-flow = Flow of the tool
+shortcuts-flow = Flow of the tool
 ## Help › Keyboard Shortcuts, other keys: Alt+[ ]
-input14-shortcuts-layer-step = Select the layer below / above
+shortcuts-layer-step = Select the layer below / above
 ## Help › Keyboard Shortcuts, other keys: Alt+, and Alt+.
-input14-shortcuts-layer-edge = Select the bottom / top layer
+shortcuts-layer-edge = Select the bottom / top layer
 ## Help › Keyboard Shortcuts, other keys: Shift++ and Shift+−
-input14-shortcuts-blend-step = Next / previous blend mode (of the painting tool or the layer)
+shortcuts-blend-step = Next / previous blend mode (of the painting tool or the layer)
 ## Help › Keyboard Shortcuts, other keys: Alt+Shift+letter
-input14-shortcuts-blend-letter = A blend mode by its letter (of the painting tool or the layer)
+shortcuts-blend-letter = A blend mode by its letter (of the painting tool or the layer)
 ## Help › Keyboard Shortcuts: the key written after modifiers ("Alt+Shift+letter")
-input14-key-letter = letter
+shortcuts-key-letter = letter
 ## Help › Keyboard Shortcuts, other keys: Ctrl+2 to Ctrl+9
-input14-shortcuts-channels = Channels (composite, colors, alpha channels)
+shortcuts-channels = Channels (composite, colors, alpha channels)
 ## Help › Keyboard Shortcuts, other keys: Ctrl+Tab and Shift+Ctrl+Tab
-input14-shortcuts-documents = Next / previous document
+shortcuts-documents = Next / previous document
 ## Help › Keyboard Shortcuts, other keys: the arrow keys, alone and with Shift
-input14-shortcuts-nudge = Move by 1 px / 10 px
+shortcuts-nudge = Move by 1 px / 10 px
 ## Help › Keyboard Shortcuts: the arrow keys, as a key name
-input14-key-arrows = Arrows
+shortcuts-key-arrows = Arrows
 ## Help › Keyboard Shortcuts, other keys: Delete and Backspace
-input14-shortcuts-delete = Clear the selection (without one: delete the layer)
+shortcuts-delete = Clear the selection (without one: delete the layer)
 ## Help › Keyboard Shortcuts, other keys: Alt+Shift+Backspace and Shift+Ctrl+Backspace
-input14-shortcuts-fill-keep = Fill with the foreground / background color, preserving transparency
+shortcuts-fill-keep = Fill with the foreground / background color, preserving transparency
 ## Help › Keyboard Shortcuts, other keys: Ctrl+Space+Click and Alt+Space+Click
-input14-shortcuts-click-zoom = Zoom in / out where clicked
+shortcuts-click-zoom = Zoom in / out where clicked
 ## Help › Keyboard Shortcuts, other keys: Alt + mouse wheel
-input14-shortcuts-wheel-zoom = Zoom
+shortcuts-wheel-zoom = Zoom
 ## Help › Keyboard Shortcuts, other keys: Enter and Esc
-input14-shortcuts-apply = Apply / cancel what is being prepared
+shortcuts-apply = Apply / cancel what is being prepared
 ## Help › Keyboard Shortcuts: section of the keys found elsewhere on a French keyboard
-input14-shortcuts-azerty = AZERTY keyboard
+shortcuts-azerty = AZERTY keyboard
 ## Status bar: Shift++ or Alt+Shift+letter changed the painting tool's blend mode
-input14-status-tool-blend = Mode: { $mode }
+tool-status-blend = Mode: { $mode }
 
 ## Saving: why it failed, after "could not save …:" (Windows: another program, a viewer or an antivirus, holds the file open)
-platforms14-file-error-in-use = the file is in use by another program; close it and try again
+file-error-in-use = the file is in use by another program; close it and try again
 ## Start: the window couldn't be made (most often the graphics card or its driver); written to the log and shown in a message box on Windows
-platforms14-startup-failed = Atelier could not start: { $error }. Updating the graphics driver may help. Details are in { $log }.
+app-startup-failed = Atelier could not start: { $error }. Updating the graphics driver may help. Details are in { $log }.
 ## Start: title of that message box
-platforms14-startup-failed-title = Atelier could not start
+app-startup-failed-title = Atelier could not start
 ## macOS app menu (the menu named after the app, left of File)
-platforms14-mac-about = About Atelier
+menu-mac-about = About Atelier
 ## macOS app menu: hide Atelier's windows (Cmd+H)
-platforms14-mac-hide = Hide Atelier
+menu-mac-hide = Hide Atelier
 ## macOS app menu: hide the other apps' windows (Option+Cmd+H)
-platforms14-mac-hide-others = Hide Others
+menu-mac-hide-others = Hide Others
 ## macOS app menu: show every app's windows again
-platforms14-mac-show-all = Show All
+menu-mac-show-all = Show All
 ## macOS app menu: quit (Cmd+Q), asking for unsaved documents first
-platforms14-mac-quit = Quit Atelier
+menu-mac-quit = Quit Atelier
 
 ## PSD: what opening or saving leaves out
-psd14-psd-note-settings = settings this app doesn't have, of { $names }
-psd14-psd-note-legacy-brightness = the legacy algorithm of Brightness/Contrast of { $names } (opened with the current one)
-psd14-psd-note-cropped = the parts of { $names } beyond { $max } px per side (a .psb file keeps them whole)
+xchg-psd-note-settings = settings this app doesn't have, of { $names }
+xchg-psd-note-legacy-brightness = the legacy algorithm of Brightness/Contrast of { $names } (opened with the current one)
+xchg-psd-note-cropped = the parts of { $names } beyond { $max } px per side (a .psb file keeps them whole)
 ## PSD: opening a file that lost something
-psd14-status-opened-psd-simplified = Opened: { $path } — not kept: { $notes }. Save will ask for a new file, so that this one isn't replaced by less.
+xchg-status-opened-psd-simplified = Opened: { $path } — not kept: { $notes }. Save will ask for a new file, so that this one isn't replaced by less.
 ## PSD: saving
-psd14-error-psd-over-4gb = the layers take more than 4 GB, which a PSD file can't hold: save as a .psb or Atelier document
+file-error-psd-over-4gb = the layers take more than 4 GB, which a PSD file can't hold: save as a .psb or Atelier document
 ## Hue/Saturation: the colors edited
-psd14-hue-master = Master
+adjust-hue-master = Master
 ## Save As: the file types offered
-psd14-file-filter-psb = PSB document (large)
+file-filter-psb = PSB document (large)
 
 ## Opening or saving a document: smart objects inside smart objects, more levels than Atelier reads (a sentence fragment after "could not open/save …:")
-readers14-error-nested = smart objects are nested more than { $max } levels deep
+file-error-nested = smart objects are nested more than { $max } levels deep
 
 ## Crash recovery: at start, the documents a window that ended without closing them left (a crash, a kill, a logout)
-safety14-recovery-title = Recover Documents
-safety14-recovery-text = { $count ->
+recovery-title = Recover Documents
+recovery-text = { $count ->
     [one] Atelier closed without saving this document. Open it again with its unsaved changes?
    *[other] Atelier closed without saving these { $count } documents. Open them again with their unsaved changes?
 }
-safety14-recovery-hint = Discard deletes them for good. Cancel asks again at the next start.
-safety14-recovery-open = Recover
-safety14-recovery-discard = Discard
-safety14-status-recovered = { $count ->
+recovery-hint = Discard deletes them for good. Cancel asks again at the next start.
+recovery-open = Recover
+recovery-discard = Discard
+recovery-status-recovered = { $count ->
     [one] Document recovered: save it to keep it.
    *[other] { $count } documents recovered: save them to keep them.
 }
 ## Crash recovery: the copies of the modified documents can't be written (log)
-safety14-recovery-failed = Recovery files can't be written: { $error }
+recovery-failed = Recovery files can't be written: { $error }
 ## Closing the window while a workspace is open, or while work is under way
-safety14-close-liquify-open = Liquify is open: click OK or Cancel in it before closing the window.
-safety14-close-camera-raw-open = Camera Raw is open: click OK or Cancel in it before closing the window.
-safety14-status-close-waits = The window will close once the work under way is done.
+app-close-liquify-open = Liquify is open: click OK or Cancel in it before closing the window.
+app-close-camera-raw-open = Camera Raw is open: click OK or Cancel in it before closing the window.
+app-status-close-waits = The window will close once the work under way is done.
 ## Camera Raw presets: their file can't be read
-safety14-raw-presets-damaged = The Camera Raw presets could not be read: the file was kept as { $backup }, and the presets saved from now on go to a new one.
-safety14-raw-presets-unreadable = The Camera Raw presets could not be read ({ $error }): presets saved in this session are not kept.
+raw-presets-damaged = The Camera Raw presets could not be read: the file was kept as { $backup }, and the presets saved from now on go to a new one.
+raw-presets-unreadable = The Camera Raw presets could not be read ({ $error }): presets saved in this session are not kept.
 ## Swatches: their file can't be read
-safety14-swatches-damaged = The saved swatches could not be read: the default swatches are shown, and the file was kept as { $backup }.
+swatches-damaged = The saved swatches could not be read: the default swatches are shown, and the file was kept as { $backup }.
 ## Save As a PSD file that can't hold everything: asked before writing
-safety14-psd-title = Save as PSD?
-safety14-psd-text = A PSD file can't hold everything in this document: "{ $name }" would lose { $notes }.
-safety14-psd-hint = An Atelier document keeps everything. Saved anyway, the document stays marked as having unsaved changes.
-safety14-psd-save-anyway = Save Anyway
-safety14-psd-save-atelier = Save as Atelier Document
-safety14-status-psd-not-saved = Not saved: { $name }
+xchg-psd-save-title = Save as PSD?
+xchg-psd-save-text = A PSD file can't hold everything in this document: "{ $name }" would lose { $notes }.
+xchg-psd-save-hint = An Atelier document keeps everything. Saved anyway, the document stays marked as having unsaved changes.
+xchg-psd-save-anyway = Save Anyway
+xchg-psd-save-atelier = Save as Atelier Document
+xchg-status-psd-not-saved = Not saved: { $name }
 
 ## Select Subject and Remove Background: Esc stops the search
-selection14-hint-stop-search = Stop the search
-selection14-subject-stopped = Subject search stopped
-selection14-remove-background-stopped = Remove Background stopped
+sel-hint-stop-search = Stop the search
+sel-status-subject-stopped = Subject search stopped
+sel-status-remove-background-stopped = Remove Background stopped
 
 ## Diagnostics: operation names for the preview jobs
-words14-op-adjust-preview = Adjustment preview: { $name }
+diag-op-adjust-preview = Adjustment preview: { $name }
 ## Diagnostics: a filter dialog's result shown on the layer
-words14-op-layer-preview = Filter preview on the layer
+diag-op-layer-preview = Filter preview on the layer
 ## Diagnostics: the Fade dialog's preview
-words14-op-fade-preview = Fade: preview
+diag-op-fade-preview = Fade: preview
 ## Diagnostics: the Make a Color Transparent dialog's preview
-words14-op-transparent-preview = Make a Color Transparent: preview
+diag-op-transparent-preview = Make a Color Transparent: preview
 ## Diagnostics: checking whether a linked file is back
-words14-op-linked-look = Linked files: looking for a file
+diag-op-linked-look = Linked files: looking for a file
 ## Log: the pattern library's index could not be read and was renamed
-words14-log-pattern-index-damaged = Pattern library index damaged, set aside as { $backup }
+diag-log-pattern-index-damaged = Pattern library index damaged, set aside as { $backup }
 ## Log: patterns of the library that could not be read
-words14-log-patterns-left-out = { $count ->
+diag-log-patterns-left-out = { $count ->
     [one] { $count } pattern of the library could not be read
    *[other] { $count } patterns of the library could not be read
 }
 ## Log: the pattern library could not be read at all
-words14-log-pattern-library-not-read = Pattern library not read: { $error }
+diag-log-pattern-library-not-read = Pattern library not read: { $error }
 ## Log: changes to the pattern library could not be saved
-words14-log-pattern-library-not-saved = Pattern library not saved: { $error }
+diag-log-pattern-library-not-saved = Pattern library not saved: { $error }
 
 
 ## Updates: Help menu and Edit › Preferences
@@ -3910,38 +3910,38 @@ shp-hint-skew-circles = skew the circles
 shp-hint-skew-radial-lines = skew the radial lines
 
 ## Edit › Copy and Cut without a selection: the layers themselves
-fix18-clip-status-copied-layers = { $count ->
+edit-status-layers-copied = { $count ->
     [one] { $count } layer copied
    *[other] { $count } layers copied
 }
-fix18-clip-status-cut-layer = "{ $name }" cut
-fix18-clip-status-cut-layers = { $count ->
+edit-status-layer-cut = "{ $name }" cut
+edit-status-layers-cut = { $count ->
     [one] { $count } layer cut
    *[other] { $count } layers cut
 }
-fix18-clip-status-pasted-layers = { $count ->
+edit-status-layers-pasted = { $count ->
     [one] { $count } layer pasted
    *[other] { $count } layers pasted
 }
-fix18-clip-status-cut-last-layer = Cannot cut: a document keeps at least one layer.
+edit-status-cut-last-layer = Cannot cut: a document keeps at least one layer.
 
 ## File limits, saving, group nesting
 ## A file (or a part of one) past what Atelier reads; $size: an amount with its unit.
-fix18-native-error-file-too-large = the file is too large (more than { $size })
+file-error-file-too-large = the file is too large (more than { $size })
 ## Status bar: Save cancelled from its busy indicator.
-fix18-native-status-save-cancelled = "{ $name }" was not saved.
+file-status-save-cancelled = "{ $name }" was not saved.
 ## Status bar: Group Layers refused, it would nest layers too deeply.
-fix18-native-status-groups-too-deep = Cannot group: groups nest { $max } levels deep at most.
+layer-status-groups-too-deep = Cannot group: groups nest { $max } levels deep at most.
 ## What a Photoshop document lost on opening (after "not kept:").
-fix18-native-psd-note-deep-groups = the groups nested more than { $max } levels deep (their layers are in the deepest one)
+xchg-psd-note-deep-groups = the groups nested more than { $max } levels deep (their layers are in the deepest one)
 
 ## Work done aside (a command, an export, a file read) that failed
 ## unexpectedly: its name, nothing changed.
-fix18-jobs-failed = { $name }: failed unexpectedly, nothing was changed.
+jobs-status-failed = { $name }: failed unexpectedly, nothing was changed.
 # The same for a file being opened, placed or exported: its name.
 jobs-status-file-failed = "{ $name }": failed unexpectedly, nothing was changed.
 ## A command applied aside whose document changed meanwhile: its name.
-fix18-jobs-document-changed = { $name }: the document was edited meanwhile, nothing was changed.
+jobs-status-document-changed = { $name }: the document was edited meanwhile, nothing was changed.
 
 ## Vector operations: a result refused as too complex (its outlines would take too many points).
 vop-status-too-complex = { $what }: the result would be too complex to compute.

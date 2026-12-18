@@ -398,7 +398,7 @@ fn escape_after_a_warp_and_a_mode_switch_restores_the_selection() {
 #[test]
 fn type_and_shapes_are_refused_in_quick_mask() {
     use super::vector_tools::ShapeTool;
-    let refused = t!("sel6-status-quick-mask-no-layers", key = keys::key(Key::Q));
+    let refused = t!("sel-status-quick-mask-no-layers", key = keys::key(Key::Q));
     let mut h = quick_mask(Tool::Shape(ShapeTool::Rectangle));
     let steps = doc(&h).history().0.len();
     let (from, to) = (screen(&h, 100.0, 100.0), screen(&h, 160.0, 160.0));
@@ -440,7 +440,7 @@ fn moving_an_empty_quick_mask_records_nothing() {
     h.run_steps(1);
     assert_eq!((mask_at(&h, 50, 50), mask_at(&h, 150, 150)), (0, 0));
     let steps = doc(&h).history().0.len();
-    let nothing = t!("xform-status-nothing", name = t!("qm6-quick-mask-name"));
+    let nothing = t!("xform-status-nothing", name = t!("quick-mask-name"));
     key(&mut h, Key::ArrowRight, Modifiers::NONE);
     assert_eq!(doc(&h).history().0.len(), steps);
     assert_eq!(h.state().status, nothing);

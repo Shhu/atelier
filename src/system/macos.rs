@@ -140,14 +140,14 @@ fn app_menu(mtm: MainThreadMarker) -> Retained<NSMenu> {
     };
     let menu = NSMenu::new(mtm);
     menu.addItem(&item(
-        t!("platforms14-mac-about"),
+        t!("menu-mac-about"),
         Some(sel!(orderFrontStandardAboutPanel:)),
         "",
     ));
     menu.addItem(&NSMenuItem::separatorItem(mtm));
-    menu.addItem(&item(t!("platforms14-mac-hide"), Some(sel!(hide:)), "h"));
+    menu.addItem(&item(t!("menu-mac-hide"), Some(sel!(hide:)), "h"));
     let others = item(
-        t!("platforms14-mac-hide-others"),
+        t!("menu-mac-hide-others"),
         Some(sel!(hideOtherApplications:)),
         "h",
     );
@@ -157,12 +157,12 @@ fn app_menu(mtm: MainThreadMarker) -> Retained<NSMenu> {
     );
     menu.addItem(&others);
     menu.addItem(&item(
-        t!("platforms14-mac-show-all"),
+        t!("menu-mac-show-all"),
         Some(sel!(unhideAllApplications:)),
         "",
     ));
     menu.addItem(&NSMenuItem::separatorItem(mtm));
-    menu.addItem(&item(t!("platforms14-mac-quit"), Some(sel!(terminate:)), "q"));
+    menu.addItem(&item(t!("menu-mac-quit"), Some(sel!(terminate:)), "q"));
     let app_item = NSMenuItem::new(mtm);
     app_item.setSubmenu(Some(&menu));
     let bar = NSMenu::new(mtm);

@@ -497,7 +497,7 @@ impl AtelierApp {
         let to_selection = !quick && self.selection.is_some();
         let mut align = None;
         let title = match quick {
-            true => t!("sel6-side-transform-quick-mask"),
+            true => t!("side-transform-quick-mask"),
             false => t!("side-transform"),
         };
 
@@ -709,8 +709,8 @@ impl AtelierApp {
         let step = match (show, picked.len() > 1) {
             (true, false) => t!("xchg-hist-show-layer"),
             (false, false) => t!("xchg-hist-hide-layer"),
-            (true, true) => t!("ui5-menu-show-layers"),
-            (false, true) => t!("ui5-menu-hide-layers"),
+            (true, true) => t!("menu-show-layers"),
+            (false, true) => t!("menu-hide-layers"),
         };
         self.record_change(step, None);
         if let Some(doc) = &mut self.doc {
@@ -879,7 +879,7 @@ impl AtelierApp {
                             false => (icon::EYE_SLASH, color::DISABLED),
                         };
                         let tip = t!(
-                            "input3-visibility-tip",
+                            "layer-visibility-tip",
                             alt_click = keys::click(ui.ctx(), Modifiers::ALT)
                         );
                         if row_icon(ui, eye, Id::new(("side_eye", layer.id)), glyph, fg, &tip).clicked()
@@ -989,7 +989,7 @@ impl AtelierApp {
                             let (tip, tint) = if layer.locked {
                                 (t!("panel-unlock-tip"), color::MUTED)
                             } else {
-                                (t!("layers8-partial-unlock-tip"), color::LABEL)
+                                (t!("layer-partial-unlock-tip"), color::LABEL)
                             };
                             let glyph = icon::LOCK_SIMPLE;
                             let response = row_icon(
@@ -1032,7 +1032,7 @@ impl AtelierApp {
                                 FontId::proportional(12.0),
                                 color::DISABLED,
                             );
-                            let tip = t!("tools6-panel-group-lock-tip", group = doc.layers[g].name.as_str());
+                            let tip = t!("layer-group-lock-tip", group = doc.layers[g].name.as_str());
                             ui.interact(lock, Id::new(("side_group_lock", layer.id)), Sense::hover())
                                 .on_hover_text(tip);
                             right = lock.left() - 2.0;
@@ -1530,7 +1530,7 @@ impl AtelierApp {
         });
         let alt = ui.input(|i| i.modifiers.alt);
         let mask_tip = t!(
-            "input3-add-mask-tip",
+            "layer-add-mask-tip",
             alt = keys::modifiers(ui.ctx(), Modifiers::ALT)
         );
         if ui_kit::icon_button(ui, icon::SQUARE_HALF, &mask_tip, !has_mask).clicked() {
@@ -1877,7 +1877,7 @@ fn line() -> UiStroke {
 /// Help of a row of the Layers panel.
 fn layer_row_tip(ctx: &egui::Context) -> String {
     t!(
-        "input4-layer-row-tip",
+        "layer-row-tip",
         alt_click = keys::click(ctx, Modifiers::ALT),
         ctrl_click = keys::click(ctx, Modifiers::COMMAND),
         shift_click = keys::click(ctx, Modifiers::SHIFT)
@@ -2294,7 +2294,7 @@ fn fill_button(
 /// buttons; the label goes on its own line when they don't fit beside it.
 fn align_row(ui: &mut Ui, count: usize, enabled: bool, to_selection: bool) -> Option<AlignOp> {
     let label = if to_selection {
-        t!("tools6-side-align-to-selection")
+        t!("side-align-to-selection")
     } else if count > 1 {
         t!("side-align-layers", count = count)
     } else {

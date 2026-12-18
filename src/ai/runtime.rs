@@ -139,7 +139,7 @@ impl Slot {
                 let model = (self.path)();
                 let name = model.file_name().unwrap_or_default().to_string_lossy();
                 crate::diag::warn(crate::i18n::tm!(
-                    "ui4-log-ai-gpu-failed",
+                    "diag-log-ai-gpu-failed",
                     name = name.to_string(),
                     error = crate::i18n::Message::of(|| e.to_string())
                 ));
@@ -217,7 +217,7 @@ fn session(model: &Path, cpu_only: bool) -> Result<(Session, Device), super::Err
         match gpu_session(model) {
             Ok(session) => return Ok((session, Device::Gpu)),
             Err(e) => crate::diag::warn(crate::i18n::tm!(
-                "ui4-log-ai-gpu-not-loaded",
+                "diag-log-ai-gpu-not-loaded",
                 name = model
                     .file_name()
                     .unwrap_or_default()

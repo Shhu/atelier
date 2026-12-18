@@ -67,7 +67,7 @@ fn closing_with_liquify_open_is_refused() {
     assert!(close_held(&mut h));
     assert_eq!(
         h.state().workspace.error_status.as_deref(),
-        Some(t!("safety14-close-liquify-open").as_str())
+        Some(t!("app-close-liquify-open").as_str())
     );
     h.run_steps(2);
     assert!(h.state().liquify.open());
@@ -85,7 +85,7 @@ fn closing_waits_for_artboards_to_files() {
         Ok(Vec::new())
     });
     assert!(close_held(&mut h));
-    assert_eq!(&*h.state().status, t!("safety14-status-close-waits"));
+    assert_eq!(&*h.state().status, t!("app-status-close-waits"));
     h.run_steps(3);
     assert!(!commands(&h).contains(&egui::ViewportCommand::Close));
     open.send(()).unwrap();
@@ -124,7 +124,7 @@ fn modified_documents_come_back_after_a_crash() {
 
     let mut h = app(None, Some(&root));
     assert!(h.state().recovery.asking());
-    h.get_by_label(&t!("safety14-recovery-open")).click();
+    h.get_by_label(&t!("recovery-open")).click();
     h.run_steps(2);
     let app = h.state();
     let doc = app.doc.as_ref().unwrap();
@@ -171,7 +171,7 @@ fn recovery_reads_off_the_ui_thread() {
     let hold = Arc::new(std::sync::Mutex::new(()));
     jobs::TEST_HOLD.set(Some(Arc::clone(&hold)));
     let guard = hold.lock().unwrap();
-    h.get_by_label(&t!("safety14-recovery-open")).click();
+    h.get_by_label(&t!("recovery-open")).click();
     for _ in 0..30 {
         h.step();
     }
@@ -190,7 +190,7 @@ fn recovery_reads_off_the_ui_thread() {
     // Offered again, and opened.
     let mut h = app(None, Some(&root));
     assert!(h.state().recovery.asking());
-    h.get_by_label(&t!("safety14-recovery-open")).click();
+    h.get_by_label(&t!("recovery-open")).click();
     h.run_steps(2);
     let doc = h.state().doc.as_ref().unwrap();
     assert!(doc.modified);
@@ -220,7 +220,7 @@ fn a_lossy_psd_is_asked_before_writing() {
     h.state_mut().save_to(&path);
     h.state_mut().psd_ask.as_mut().unwrap().then = Some(Confirm::CloseDocument);
     h.run_steps(2);
-    h.get_by_label(&t!("safety14-psd-save-anyway")).click();
+    h.get_by_label(&t!("xchg-psd-save-anyway")).click();
     h.run_steps(2);
     assert!(path.exists());
     assert!(h.state().doc.is_none(), "the close went on");

@@ -689,7 +689,7 @@ impl AtelierApp {
         // and recording it would wipe the redo list. Steps recorded forward
         // (a Layers panel change) don't matter.
         if !doc.history_follows(job.generation) {
-            self.status_cannot(t!("hist5-selection-undone"));
+            self.status_cannot(t!("history-selection-undone"));
             return;
         }
         let unchanged = match (&job.base, &self.selection) {
@@ -698,7 +698,7 @@ impl AtelierApp {
             _ => false,
         };
         if !unchanged {
-            self.status_cannot(t!("hist3-selection-changed"));
+            self.status_cannot(t!("history-selection-changed"));
             return;
         }
         // The name already given to what comes next stays its own.

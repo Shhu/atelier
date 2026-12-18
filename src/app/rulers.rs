@@ -273,7 +273,7 @@ impl AtelierApp {
             |label, on, shortcut, command| Check(label, true, on, shortcut, Action::View(command));
         vec![
             Check(
-                t!("view8-flip-horizontal"),
+                t!("view-flip-horizontal"),
                 has_doc,
                 self.view_turn.flipped,
                 None,

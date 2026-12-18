@@ -103,7 +103,7 @@ impl std::fmt::Display for FileError {
                 height = grouped((*h).into()),
                 max = grouped(MAX_DIMENSION.into())
             ),
-            FileError::PsdOver4Gb => t!("psd14-error-psd-over-4gb"),
+            FileError::PsdOver4Gb => t!("file-error-psd-over-4gb"),
             FileError::Empty => t!("file-error-empty"),
             FileError::NotNative => t!("file-error-not-atelier"),
             FileError::NotPsd => t!("xchg-file-error-not-psd"),
@@ -117,26 +117,26 @@ impl std::fmt::Display for FileError {
                 )
             }
             FileError::LayerTooLarge(name, w, h) => t!(
-                "files5-error-layer-too-large",
+                "file-error-layer-too-large",
                 name = name.as_str(),
                 width = grouped((*w).into()),
                 height = grouped((*h).into())
             ),
             FileError::OutOfMemory(memory) => t!(
-                "files5-error-out-of-memory",
+                "file-error-out-of-memory",
                 memory = crate::i18n::memory(*memory)
             ),
             FileError::LowMemory(free) => t!(
-                "files6-error-low-memory",
+                "file-error-low-memory",
                 free = crate::i18n::memory(*free)
             ),
-            FileError::NestedTooDeep(max) => t!("readers14-error-nested", max = *max),
+            FileError::NestedTooDeep(max) => t!("file-error-nested", max = *max),
             FileError::NotPdfCompatible => t!("pdf-error-not-pdf-compatible"),
             FileError::PdfProtected => t!("pdf-error-protected"),
             FileError::TooComplex => t!("file-error-too-complex"),
             FileError::TooLargeUnpacked => t!("file-error-too-large-unpacked"),
             FileError::FileTooLarge(limit) => t!(
-                "fix18-native-error-file-too-large",
+                "file-error-file-too-large",
                 size = crate::i18n::memory(*limit)
             ),
         };
@@ -512,10 +512,10 @@ pub fn read_image(path: &Path, budget: &mut Budget) -> Result<Decoded, FileError
     let animated = format.is_some_and(|f| is_animated(path, f));
     let mut losses = Vec::new();
     if animated {
-        losses.push(t!("files4-note-frames"));
+        losses.push(t!("xchg-note-frames"));
     }
     if format == Some(ImageFormat::Tiff) && tiff_has_more(path) {
-        losses.push(t!("files4-note-pages"));
+        losses.push(t!("xchg-note-pages"));
     }
     let bits = color.bits_per_pixel() / u16::from(color.channel_count().max(1));
     if bits > 8 {
@@ -537,16 +537,16 @@ pub fn read_image(path: &Path, budget: &mut Budget) -> Result<Decoded, FileError
         exif = None;
     }
     if unkept.images {
-        losses.push(t!("files5-note-images"));
+        losses.push(t!("xchg-note-images"));
     }
     if xmp && !carried || unkept.xmp {
-        losses.push(t!("files5-note-xmp"));
+        losses.push(t!("xchg-note-xmp"));
     }
     if unkept.exif {
-        losses.push(t!("files5-note-exif"));
+        losses.push(t!("xchg-note-exif"));
     }
     if unkept.photoshop {
-        losses.push(t!("files5-note-other-apps"));
+        losses.push(t!("xchg-note-other-apps"));
     }
     Ok(Decoded {
         image: image.into_rgba8(),
@@ -1369,7 +1369,7 @@ mod tests {
         let err = write_atomic(&path, |out| Ok(out.write_all(b"new")?)).unwrap_err();
         let FileError::Io(e) = &err else { panic!("{err:?}") };
         assert_eq!(e.kind(), std::io::ErrorKind::ResourceBusy);
-        assert_eq!(err.to_string(), crate::i18n::t!("platforms14-file-error-in-use"));
+        assert_eq!(err.to_string(), crate::i18n::t!("file-error-in-use"));
         drop(held);
         assert_eq!(std::fs::read(&path).unwrap(), b"original");
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
@@ -1378,7 +1378,7 @@ mod tests {
     #[test]
     fn a_busy_file_is_said_in_use() {
         let busy = FileError::Io(std::io::Error::from(std::io::ErrorKind::ResourceBusy));
-        assert_eq!(busy.to_string(), crate::i18n::t!("platforms14-file-error-in-use"));
+        assert_eq!(busy.to_string(), crate::i18n::t!("file-error-in-use"));
         // Elsewhere, and for a read-only file, "access denied" stays.
         let denied = std::io::Error::from(std::io::ErrorKind::PermissionDenied);
         let missing = Path::new("/no/such/file");
@@ -1702,7 +1702,7 @@ mod tests {
             encoder.encode_frame(frame).unwrap();
         }
         drop(encoder);
-        assert_eq!(losses("a.gif"), [t!("files4-note-frames")]);
+        assert_eq!(losses("a.gif"), [t!("xchg-note-frames")]);
         // 16 bits.
         image::ImageBuffer::<image::Rgba<u16>, _>::from_pixel(2, 2, image::Rgba([9000; 4]))
             .save(dir.join("deep.png"))
@@ -1725,7 +1725,7 @@ mod tests {
             out.write_image::<RGB8>(2, 2, &[6; 12]).unwrap();
         }
         // Its copyright is written back: only the pages are lost.
-        assert_eq!(losses("pages.tif"), [t!("files4-note-pages")]);
+        assert_eq!(losses("pages.tif"), [t!("xchg-note-pages")]);
         // An untagged CMYK JPEG (`image` reads it as RGB).
         let mut cmyk = Vec::new();
         jpeg_encoder::Encoder::new(&mut cmyk, 90)

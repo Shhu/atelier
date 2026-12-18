@@ -98,7 +98,7 @@ fn eye(ui: &mut Ui, rect: Rect, id: Id, on: bool, dimmed: bool) -> Response {
         _ => (icon::EYE_SLASH, color::DISABLED),
     };
     let tip = t!(
-        "input3-visibility-tip",
+        "layer-visibility-tip",
         alt_click = keys::click(ui.ctx(), Modifiers::ALT)
     );
     row_icon(ui, r, id, glyph, fg, &tip)
@@ -166,7 +166,7 @@ fn header_row(
         let response = ui
             .interact(thumb, Id::new(("smart_mask", layer.id)), Sense::click())
             .on_hover_text(t!(
-                "input3-filter-mask-tip",
+                "layer-filter-mask-tip",
                 shift_click = keys::click(ui.ctx(), Modifiers::SHIFT)
             ));
         if response.clicked() {

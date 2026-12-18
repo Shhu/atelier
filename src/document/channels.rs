@@ -136,10 +136,10 @@ mod tests {
         doc.duplicate_channel(0);
         doc.duplicate_channel(0);
         let copy = doc.channels[1].name.clone();
-        assert_eq!(copy, t!("tools5-layer-copy-numbered", name = first.as_str(), number = 2));
+        assert_eq!(copy, t!("layer-copy-numbered", name = first.as_str(), number = 2));
         assert_eq!(doc.channels[2].name, t!("doc-layer-copy-name", name = first.as_str()));
         // A copy's copy: not "copy copy".
         doc.duplicate_channel(2);
-        assert_eq!(doc.channels[3].name, t!("tools5-layer-copy-numbered", name = first.as_str(), number = 3));
+        assert_eq!(doc.channels[3].name, t!("layer-copy-numbered", name = first.as_str(), number = 3));
     }
 }

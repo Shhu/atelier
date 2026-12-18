@@ -70,9 +70,9 @@ impl Panel {
             Panel::Channels => t!("xchg-channels-title"),
             Panel::Paths => t!("vector-paths-title"),
             Panel::History => t!("xchg-history-title"),
-            Panel::Navigator => t!("panels8-navigator-title"),
-            Panel::Histogram => t!("panels8-histogram-title"),
-            Panel::Info => t!("panels8-info-title"),
+            Panel::Navigator => t!("navigator-title"),
+            Panel::Histogram => t!("histogram-title"),
+            Panel::Info => t!("info-title"),
             Panel::Actions => t!("actions-title"),
             Panel::Swatches => t!("uip-swatches-title"),
         }

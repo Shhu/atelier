@@ -460,7 +460,7 @@ impl AtelierApp {
         let os = &mut self.object_select;
         if !tool && !os.queued.is_empty() {
             os.queued.clear();
-            self.status.set(t!("sel5-objsel-tool-left"));
+            self.status.set(t!("objsel-tool-left"));
         }
         let current = self.doc.as_ref().map(fingerprint);
         let uid = self.doc.as_ref().map(Document::uid);
@@ -498,7 +498,7 @@ impl AtelierApp {
             let before = queued.len();
             queued.retain(|pick| Some(pick.fingerprint) == current);
             if queued.len() < before {
-                self.status.set(t!("sel4-objsel-dropped"));
+                self.status.set(t!("objsel-dropped"));
             }
             os.picking += queued.len();
             let ctx = self.ctx.clone();
@@ -553,7 +553,7 @@ impl AtelierApp {
                         // another state (never recorded over it, nor over
                         // the redo list). The steps of earlier picks (a
                         // quick Shift+click) don't count.
-                        self.status_cannot(t!("hist5-selection-undone"));
+                        self.status_cannot(t!("history-selection-undone"));
                     } else if Some(pick.fingerprint) == current {
                         self.apply_object(mask, pick.shift, pick.alt);
                     } else if let Some(now) = current
@@ -565,10 +565,10 @@ impl AtelierApp {
                         // now, after it, rather than lost
                         // (never on another tab, nor once the tool is left:
                         // it would land later, unexpected).
-                        crate::diag::warn(tm!("ui4-log-objsel-picked-again"));
+                        crate::diag::warn(tm!("diag-log-objsel-picked-again"));
                         self.pick_object(pick.prompt, pick.shift, pick.alt, now);
                     } else if uid == Some(pick.doc) {
-                        self.status_cannot(t!("sel4-objsel-dropped"));
+                        self.status_cannot(t!("objsel-dropped"));
                     }
                 }
             }
@@ -925,7 +925,7 @@ mod tests {
         let app = harness.state();
         assert!(app.object_select.queued.is_empty());
         assert!(!app.object_select.busy());
-        assert_eq!(app.status, t!("sel5-objsel-tool-left"));
+        assert_eq!(app.status, t!("objsel-tool-left"));
         assert!(app.selection.is_none());
     }
 
@@ -956,7 +956,7 @@ mod tests {
         harness.run_steps(2);
         let app = harness.state();
         assert!(app.object_select.queued.is_empty());
-        assert_eq!(app.status, t!("sel5-objsel-tool-left"));
+        assert_eq!(app.status, t!("objsel-tool-left"));
         drop(send);
     }
 
@@ -1030,7 +1030,7 @@ mod tests {
         let _send = picks_done(app, generation, &[(a, false)]);
         app.poll_object_select();
         assert!(app.selection.is_none());
-        assert_eq!(app.status, t!("hist5-selection-undone"));
+        assert_eq!(app.status, t!("history-selection-undone"));
     }
 
     /// QA6: a step that changed nothing discarded meanwhile (a cancelled

@@ -535,7 +535,7 @@ fn gradient_strokes_along_or_across_as_images() {
         assert_eq!(out.svg.matches("<image").count(), 1, "{how:?}");
         let fill = ["fill=\"#faf0c8\"", "fill:#faf0c8"];
         assert!(fill.iter().any(|f| out.svg.contains(f)), "the fill as a path");
-        let note = t!("svg-note-stroke-gradients", names = t!("files3-quoted-name", name = "Shape 1"));
+        let note = t!("svg-note-stroke-gradients", names = t!("file-quoted-name", name = "Shape 1"));
         assert_eq!(out.notes, [note], "{how:?}");
         round_trip_within(&doc, &out, 1.0, 0.002);
     }
@@ -629,7 +629,7 @@ fn type_on_a_path_follows_the_path() {
         let out = export_with(&doc, &o, "t", &job).unwrap();
         assert!(!out.svg.contains("<textPath") && out.svg.contains("<image"));
         let name = doc.active_layer().name.clone();
-        let note = t!("svg-note-text", names = t!("files3-quoted-name", name = name.as_str()));
+        let note = t!("svg-note-text", names = t!("file-quoted-name", name = name.as_str()));
         assert_eq!(out.notes, [note]);
         round_trip_within(&doc, &out, 0.2, 0.001);
     }

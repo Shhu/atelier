@@ -234,7 +234,7 @@ pub fn io_error(e: &std::io::Error) -> String {
             t!("file-error-permission")
         }
         ErrorKind::StorageFull | ErrorKind::QuotaExceeded => t!("file-error-disk-full"),
-        ErrorKind::ResourceBusy => t!("platforms14-file-error-in-use"),
+        ErrorKind::ResourceBusy => t!("file-error-in-use"),
         ErrorKind::UnexpectedEof | ErrorKind::InvalidData => t!("file-error-damaged"),
         _ => e.to_string(),
     }
@@ -305,7 +305,7 @@ pub fn size(bytes: u64) -> String {
     if bytes == 0 {
         t!("models-size-mb", size = "0")
     } else if kb < 999.5 {
-        t!("words3-size-kb", size = number(kb.max(0.1)))
+        t!("number-size-kb", size = number(kb.max(0.1)))
     } else if mb < 999.5 {
         t!("models-size-mb", size = number(mb))
     } else {

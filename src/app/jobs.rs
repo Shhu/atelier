@@ -210,7 +210,7 @@ impl Stopped {
 impl AtelierApp {
     /// A task that failed: said, with nothing changed.
     pub(super) fn task_failed(&mut self, name: &str) {
-        self.status_failed(tm!("fix18-jobs-failed", name = name));
+        self.status_failed(tm!("jobs-status-failed", name = name));
     }
 
     /// A task on the file `name` (opening, placing, exporting it) that

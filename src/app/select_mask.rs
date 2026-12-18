@@ -230,7 +230,7 @@ impl AtelierApp {
             false => match self.selection.clone() {
                 Some(sel) => Some(sel),
                 None => {
-                    self.status_cannot(t!("sel4-mask-needs-selection"));
+                    self.status_cannot(t!("sel-mask-needs-selection"));
                     return;
                 }
             },
@@ -300,7 +300,7 @@ impl AtelierApp {
         // Another layer, an undo, a change behind the window: what it
         // refines is no longer what it shows; it closes.
         if !self.doc.as_ref().is_some_and(|d| sm.opened_on(d)) {
-            self.status_cannot(t!("sel4-mask-target-changed"));
+            self.status_cannot(t!("sel-mask-target-changed"));
             return;
         }
         // Its own mask is refined, not replaced.
@@ -422,7 +422,7 @@ impl AtelierApp {
                         },
                     );
                     if sm.output == Output::LayerMask && locked {
-                        ui_kit::hint(ui, t!("sel6-mask-layer-locked"));
+                        ui_kit::hint(ui, t!("sel-mask-layer-locked"));
                     } else if sm.output == Output::LayerMask && replaced {
                         ui_kit::hint(ui, t!("sel-mask-replaces-mask"));
                     }
@@ -465,7 +465,7 @@ impl AtelierApp {
         // What it was opened on is no longer there: its result would land
         // on something else.
         if !sm.opened_on(doc) {
-            self.status_cannot(t!("sel4-mask-target-changed"));
+            self.status_cannot(t!("sel-mask-target-changed"));
             return;
         }
         // Its own mask, untouched: nothing to do.
@@ -508,7 +508,7 @@ impl AtelierApp {
         // Only on the layer it was opened on.
         let source = doc.active;
         if doc.active_layer().id != to.layer {
-            self.status_cannot(t!("sel4-mask-target-changed"));
+            self.status_cannot(t!("sel-mask-target-changed"));
             return;
         }
         let canvas = doc.full_rect();

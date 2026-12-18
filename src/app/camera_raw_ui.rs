@@ -637,7 +637,7 @@ impl AtelierApp {
             self.status.set(status);
         }
         if std::mem::take(&mut window.preview.failure) {
-            self.status_failed(tm!("fx4-preview-failed-any"));
+            self.status_failed(tm!("filter-status-preview-failed-any"));
         }
         if out.reset {
             window.settings = window.opened.clone();
@@ -701,7 +701,7 @@ impl AtelierApp {
             (Err(_), _) => {
                 self.shrink_after_preview();
                 let name = crate::i18n::Message::of(|| t!("raw-filter-title"));
-                let text = tm!("fx3-filter-failed", name = name);
+                let text = tm!("filter-status-failed", name = name);
                 self.actions
                     .step_stopped(Stopped::Failed(text.shown.clone()));
                 self.status_failed(text);
@@ -906,7 +906,7 @@ impl AtelierApp {
                             doc.discard_step();
                             // The name in English too, for the log and the report.
                             let name = crate::i18n::Message::of(|| t!("raw-filter-title"));
-                            let text = tm!("fx3-filter-failed", name = name);
+                            let text = tm!("filter-status-failed", name = name);
                             self.actions
                                 .step_stopped(Stopped::Failed(text.shown.clone()));
                             self.status_failed(text);
@@ -920,7 +920,7 @@ impl AtelierApp {
             Destination::Document { path, preview_only } => {
                 let Some(image) = result else {
                     let name = file_label(&path);
-                    self.report_error(tm!("fx4-raw-open-failed", name = name.as_str()));
+                    self.report_error(tm!("raw-status-open-failed", name = name.as_str()));
                     return;
                 };
                 let shown = path.display().to_string();
@@ -1971,7 +1971,7 @@ impl RawWindow {
             self.view.visual = v;
         }
         let alt = keys::modifiers(ui.ctx(), Modifiers::ALT);
-        help(ui, &t!("input3-raw-sharpen-hint", alt = alt));
+        help(ui, &t!("raw-sharpen-hint", alt = alt));
         gap_between_blocks(ui);
         ui_kit::section(ui, &t!("raw-noise-reduction"));
         ui.add_space(4.0);

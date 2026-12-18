@@ -79,12 +79,12 @@ impl Channel {
 
     fn label(self) -> String {
         match self {
-            Channel::Rgb => t!("panels8-channel-rgb"),
-            Channel::Red => t!("panels8-channel-red"),
-            Channel::Green => t!("panels8-channel-green"),
-            Channel::Blue => t!("panels8-channel-blue"),
-            Channel::Luminosity => t!("panels8-channel-luminosity"),
-            Channel::Colors => t!("panels8-channel-colors"),
+            Channel::Rgb => t!("histogram-channel-rgb"),
+            Channel::Red => t!("histogram-channel-red"),
+            Channel::Green => t!("histogram-channel-green"),
+            Channel::Blue => t!("histogram-channel-blue"),
+            Channel::Luminosity => t!("histogram-channel-luminosity"),
+            Channel::Colors => t!("histogram-channel-colors"),
         }
     }
 }
@@ -108,9 +108,9 @@ impl Source {
 
     fn label(self) -> String {
         match self {
-            Source::EntireImage => t!("panels8-source-image"),
-            Source::SelectedLayer => t!("panels8-source-layer"),
-            Source::AdjustmentComposite => t!("histogram12-source-adjustment"),
+            Source::EntireImage => t!("histogram-source-image"),
+            Source::SelectedLayer => t!("histogram-source-layer"),
+            Source::AdjustmentComposite => t!("histogram-source-adjustment"),
         }
     }
 }
@@ -478,7 +478,7 @@ impl AtelierApp {
                     ui_kit::combo(
                         ui,
                         "histogram-channel",
-                        Some(&t!("panels8-histogram-channel")),
+                        Some(&t!("histogram-channel")),
                         &channel.label(),
                         190.0,
                         |ui| {
@@ -489,7 +489,7 @@ impl AtelierApp {
                     );
                     let levels = counts.as_ref().map(|c| c.of(channel));
                     let hovered = draw_graph(ui, counts.as_deref(), channel);
-                    let (name, value) = (t!("panels8-histogram-source"), shown_source.label());
+                    let (name, value) = (t!("histogram-source"), shown_source.label());
                     ui_kit::combo(ui, "histogram-source", Some(&name), &value, 190.0, |ui| {
                         for s in Source::ALL {
                             // Only for an adjustment layer.
@@ -501,7 +501,7 @@ impl AtelierApp {
                         }
                     });
                     let Some(levels) = levels else {
-                        ui_kit::hint(ui, t!("panels8-histogram-computing"));
+                        ui_kit::hint(ui, t!("histogram-computing"));
                         return;
                     };
                     let s = stats(&levels);
@@ -509,21 +509,21 @@ impl AtelierApp {
                     ui.spacing_mut().item_spacing.y = 2.0;
                     ui.spacing_mut().interact_size.y = 18.0;
                     ui.columns(2, |c| {
-                        readout(&mut c[0], &t!("panels8-histogram-mean"), &number(s.mean));
+                        readout(&mut c[0], &t!("histogram-mean"), &number(s.mean));
                         readout(
                             &mut c[0],
-                            &t!("panels8-histogram-deviation"),
+                            &t!("histogram-deviation"),
                             &number(s.deviation),
                         );
                         readout(
                             &mut c[0],
-                            &t!("panels8-histogram-median"),
+                            &t!("histogram-median"),
                             &s.median.to_string(),
                         );
                         let pixels = counts.as_ref().map_or(0, |c| c.pixels);
                         readout(
                             &mut c[0],
-                            &t!("panels8-histogram-pixels"),
+                            &t!("histogram-pixels"),
                             &pixels.to_string(),
                         );
                         // Under the pointer on the graph.
@@ -534,22 +534,22 @@ impl AtelierApp {
                             |l: usize| i18n::decimal(100.0 * below(l) / (s.total.max(1) as f64), 2);
                         readout(
                             &mut c[1],
-                            &t!("panels8-histogram-level"),
+                            &t!("histogram-level"),
                             &at(&|l| l.to_string()),
                         );
                         readout(
                             &mut c[1],
-                            &t!("panels8-histogram-count"),
+                            &t!("histogram-count"),
                             &at(&|l| levels[l].to_string()),
                         );
                         readout(
                             &mut c[1],
-                            &t!("panels8-histogram-percentile"),
+                            &t!("histogram-percentile"),
                             &at(&percentile),
                         );
                     });
                     if !fresh {
-                        ui_kit::hint(ui, t!("panels8-histogram-computing"));
+                        ui_kit::hint(ui, t!("histogram-computing"));
                     }
                 });
             },

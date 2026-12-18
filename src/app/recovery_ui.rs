@@ -43,7 +43,7 @@ impl Recovery {
             Ok(f) => Some(Arc::new(f)),
             Err(e) => {
                 crate::diag::warn(tm!(
-                    "safety14-recovery-failed",
+                    "recovery-failed",
                     error = crate::i18n::Message::of(|| crate::i18n::io_error(&e))
                 ));
                 None
@@ -116,7 +116,7 @@ impl AtelierApp {
                                 r.written.insert(uid, state);
                             }
                             Err(error) if !std::mem::replace(&mut r.failed, true) => {
-                                crate::diag::warn(tm!("safety14-recovery-failed", error = error));
+                                crate::diag::warn(tm!("recovery-failed", error = error));
                             }
                             Err(_) => {}
                         }
@@ -203,19 +203,19 @@ impl AtelierApp {
             dialogs::DialogSpec {
                 pivot: egui::Align2::CENTER_CENTER,
                 width: 420.0,
-                ok: t!("safety14-recovery-open"),
-                other: Some(t!("safety14-recovery-discard")),
+                ok: t!("recovery-open"),
+                other: Some(t!("recovery-discard")),
                 first_field: false,
-                ..dialogs::DialogSpec::new("recovery", t!("safety14-recovery-title"), center)
+                ..dialogs::DialogSpec::new("recovery", t!("recovery-title"), center)
             },
             |ui| {
-                ui.label(t!("safety14-recovery-text", count = names.len()));
+                ui.label(t!("recovery-text", count = names.len()));
                 dialogs::gap_between_blocks(ui);
                 for name in &names {
                     ui.label(format!("• {name}"));
                 }
                 dialogs::gap_between_blocks(ui);
-                dialogs::help(ui, &t!("safety14-recovery-hint"));
+                dialogs::help(ui, &t!("recovery-hint"));
             },
         );
         if !out.ok && !out.other && !out.cancel {
@@ -238,7 +238,7 @@ impl AtelierApp {
         let left: Vec<Left> = folders.iter().flat_map(|(_, l)| l.iter().cloned()).collect();
         let name = match left.as_slice() {
             [one] => one.about.name.clone(),
-            _ => t!("safety14-recovery-title"),
+            _ => t!("recovery-title"),
         };
         let wait = match self.automate.running() {
             true => vector_import::Wait::Done,
@@ -295,7 +295,7 @@ impl AtelierApp {
         read: Result<Vec<Result<crate::document::Document, crate::document::FileError>>, jobs::Failed>,
     ) {
         let Ok(read) = read else {
-            self.task_failed(&t!("safety14-recovery-title"));
+            self.task_failed(&t!("recovery-title"));
             return;
         };
         let mut read = read.into_iter();
@@ -328,7 +328,7 @@ impl AtelierApp {
                 folder.remove();
             }
         }
-        self.status.set(t!("safety14-status-recovered", count = count));
+        self.status.set(t!("recovery-status-recovered", count = count));
     }
 
     /// Work that lands in a document, or writes files, still under way
@@ -352,9 +352,9 @@ impl AtelierApp {
     /// else (Liquify, Camera Raw): refused, saying why.
     pub(super) fn close_refused(&mut self) -> bool {
         let why = if self.liquify.open() {
-            tm!("safety14-close-liquify-open")
+            tm!("app-close-liquify-open")
         } else if self.camera_raw.open() {
-            tm!("safety14-close-camera-raw-open")
+            tm!("app-close-camera-raw-open")
         } else {
             return false;
         };
@@ -371,7 +371,7 @@ impl AtelierApp {
             return false;
         }
         if !std::mem::replace(&mut self.recovery.close_waits, true) {
-            self.status.set(t!("safety14-status-close-waits"));
+            self.status.set(t!("app-status-close-waits"));
         }
         true
     }

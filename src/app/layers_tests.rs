@@ -279,6 +279,6 @@ fn group_layers_stops_at_the_deepest_nesting() {
     assert_eq!(d.layers.iter().filter(|l| l.is_group()).count(), max as usize);
     assert_eq!(
         h.state().status,
-        t!("fix18-native-status-groups-too-deep", max = max).as_str()
+        t!("layer-status-groups-too-deep", max = max).as_str()
     );
 }

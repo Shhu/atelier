@@ -841,7 +841,7 @@ impl AtelierApp {
             SpotType::ContentAware => Method::Patches,
         };
         if ai_wanted && method != Method::Ai {
-            self.status.set(t!("fx3-ai-skipped-transparency"));
+            self.status.set(t!("ai-status-skipped-transparency"));
         }
         // Made where it is computed: crops and coverage of megapixels.
         let make = move || FillTask {
@@ -883,7 +883,7 @@ impl AtelierApp {
                 doc.end_paint();
                 doc.discard_step();
                 self.status.set(if unchanged {
-                    t!("tools5-status-unchanged")
+                    t!("tool-status-unchanged")
                 } else {
                     t!("retouch-status-nothing-to-sample")
                 });
@@ -1091,7 +1091,7 @@ impl AtelierApp {
         if let Some(error) = failure {
             self.status_failed(tm!("retouch-status-ai-failed", error = error));
         } else if panicked && !cancelled {
-            let text = tm!("fx3-filter-failed", name = job.name.as_str());
+            let text = tm!("filter-status-failed", name = job.name.as_str());
             // A played step stops the action.
             self.actions
                 .step_stopped(actions_panel::Stopped::Failed(text.shown.clone()));
@@ -1099,7 +1099,7 @@ impl AtelierApp {
         } else if cancelled {
             self.status.set(t!("retouch-status-cancelled", name = job.name.as_str()));
         } else if unchanged {
-            self.status.set(t!("tools5-status-unchanged"));
+            self.status.set(t!("tool-status-unchanged"));
         }
         if let Some(record) = job.record.filter(|_| applied || (unchanged && !cancelled)) {
             self.record(record);
@@ -1203,7 +1203,7 @@ impl AtelierApp {
                 Method::Patches
             };
         if request.settings.ai && method != Method::Ai && Model::Inpaint.ready() {
-            self.status.set(t!("fx3-ai-skipped-transparency"));
+            self.status.set(t!("ai-status-skipped-transparency"));
         }
         let (adapt, opacity, keep_alpha) =
             (request.settings.adapt, request.opacity, request.keep_alpha);
@@ -1244,7 +1244,7 @@ impl AtelierApp {
                 self.start_content_aware(request);
             } else {
                 let name = Model::Inpaint.name();
-                self.status.set(t!("fx3-model-ready-run-again", name = name));
+                self.status.set(t!("models-status-ready-run-again", name = name));
             }
         }
     }

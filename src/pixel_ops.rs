@@ -1272,9 +1272,9 @@ impl AdjustKind {
             AdjustKind::Posterize => t!("core-adjust-posterize"),
             AdjustKind::Threshold => t!("core-adjust-threshold"),
             AdjustKind::GradientMap => t!("core-adjust-gradient-map"),
-            AdjustKind::Exposure => t!("adjust8-exposure"),
-            AdjustKind::ChannelMixer => t!("adjust8-channel-mixer"),
-            AdjustKind::SelectiveColor => t!("adjust8-selective-color"),
+            AdjustKind::Exposure => t!("adjust-exposure"),
+            AdjustKind::ChannelMixer => t!("adjust-channel-mixer"),
+            AdjustKind::SelectiveColor => t!("adjust-selective-color"),
         }
     }
 

@@ -646,7 +646,7 @@ impl AtelierApp {
                         Action::LayerFromSelection,
                     ),
                     (
-                        format!("{} {}", icon::SCISSORS, t!("input6-menu-layer-via-cut")),
+                        format!("{} {}", icon::SCISSORS, t!("menu-layer-via-cut")),
                         Action::LayerViaCut,
                     ),
                     (
@@ -1446,17 +1446,17 @@ impl AtelierApp {
             super::dialogs::DialogSpec {
                 pivot: egui::Align2::CENTER_CENTER,
                 width: 360.0,
-                ok: t!("tools5-crop-confirm-crop"),
-                other: Some(t!("tools5-crop-confirm-dont")),
+                ok: t!("crop-confirm-crop"),
+                other: Some(t!("crop-confirm-dont")),
                 first_field: false,
                 ..super::dialogs::DialogSpec::new(
                     "crop_confirm",
-                    t!("tools5-crop-confirm-title"),
+                    t!("crop-confirm-title"),
                     center,
                 )
             },
             |ui| {
-                ui.label(t!("tools5-crop-confirm-text"));
+                ui.label(t!("crop-confirm-text"));
             },
         );
         if out.ok || out.other {
@@ -1707,7 +1707,7 @@ impl AtelierApp {
     /// (the selected layers are the copies when there are several).
     pub(super) fn copies_step_name(&self) -> String {
         if self.layer_set.len() > 1 {
-            t!("tools5-hist-duplicate-layers")
+            t!("history-duplicate-layers")
         } else {
             t!("menu-layer-duplicate")
         }
@@ -1970,13 +1970,13 @@ impl AtelierApp {
                 let zoom = zoom_label(zoom);
                 // Proof Colors on: says that the colors shown are simulated.
                 let zoom = if doc.proof.colors {
-                    t!("fx3-tab-proof", zoom = zoom)
+                    t!("canvas-tab-proof", zoom = zoom)
                 } else {
                     zoom
                 };
                 // Quick Mask Mode: what the tools edit is not the layer.
                 let zoom = if doc.quick_mask().is_some() {
-                    t!("sel4-tab-quick-mask", zoom = zoom)
+                    t!("canvas-tab-quick-mask", zoom = zoom)
                 } else {
                     zoom
                 };

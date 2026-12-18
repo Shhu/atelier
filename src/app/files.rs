@@ -173,7 +173,7 @@ impl AtelierApp {
                 {
                     let name = o.job.name.clone();
                     self.reads_stopping.push(o.job);
-                    self.status.set(t!("files6-status-open-cancelled", name = name));
+                    self.status.set(t!("file-status-open-cancelled", name = name));
                 }
             }
         }
@@ -206,8 +206,8 @@ impl AtelierApp {
                     let (logged, shown) = if crate::document::is_psd(path) {
                         let note = notes.clone();
                         (
-                            tm!("psd14-status-opened-psd-simplified", path = name, notes = note),
-                            t!("psd14-status-opened-psd-simplified", path = shown, notes = notes),
+                            tm!("xchg-status-opened-psd-simplified", path = name, notes = note),
+                            t!("xchg-status-opened-psd-simplified", path = shown, notes = notes),
                         )
                     } else {
                         let note = notes.clone();
@@ -250,13 +250,13 @@ impl AtelierApp {
             dialogs::DialogSpec {
                 pivot: egui::Align2::CENTER_CENTER,
                 width: 420.0,
-                ok: t!("files6-open-anyway-ok"),
+                ok: t!("file-open-anyway-ok"),
                 first_field: false,
-                ..dialogs::DialogSpec::new("open_anyway", t!("files6-open-anyway-title"), center)
+                ..dialogs::DialogSpec::new("open_anyway", t!("file-open-anyway-title"), center)
             },
             |ui| {
                 ui.label(t!(
-                    "files6-open-anyway-text",
+                    "file-open-anyway-text",
                     name = name.as_str(),
                     free = free
                 ));
@@ -277,7 +277,7 @@ impl AtelierApp {
         } else if out.ok {
             self.open_path_within(&ask.path, crate::document::MemoryUse::Anyway);
         } else {
-            self.status.set(t!("files6-status-open-cancelled", name = name.as_str()));
+            self.status.set(t!("file-status-open-cancelled", name = name.as_str()));
         }
     }
 
@@ -319,7 +319,7 @@ impl AtelierApp {
                     self.save_to(&path);
                 } else {
                     let notes = losses.join(" · ");
-                    let why = t!("files3-status-psd-would-lose", notes = notes);
+                    let why = t!("file-status-psd-would-lose", notes = notes);
                     // Cancelled: the reason stays in view.
                     if !self.save_as_asked() {
                         self.status.set(why);
@@ -343,7 +343,7 @@ impl AtelierApp {
         let lossy = doc.path.as_deref().is_some_and(crate::document::is_psd)
             && !doc.psd_losses().is_empty();
         let title = if lossy {
-            t!("files3-dialog-save-as-lossy")
+            t!("file-dialog-save-as-lossy")
         } else {
             t!("app-dialog-save-as")
         };
@@ -351,7 +351,7 @@ impl AtelierApp {
         let atelier = (atelier.as_str(), &["atelier"][..]);
         let psd_filter = t!("xchg-file-filter-psd");
         let photoshop = (psd_filter.as_str(), &["psd"][..]);
-        let psb_filter = t!("psd14-file-filter-psb");
+        let psb_filter = t!("file-filter-psb");
         let large = (psb_filter.as_str(), &["psb"][..]);
         let path = self.doc.as_ref().and_then(|d| d.path.as_deref());
         let psd = !lossy && path.is_some_and(|p| has_extension(p, "psd"));
@@ -418,19 +418,19 @@ impl AtelierApp {
             dialogs::DialogSpec {
                 pivot: egui::Align2::CENTER_CENTER,
                 width: 440.0,
-                ok: t!("safety14-psd-save-anyway"),
-                other: Some(format!("{}…", t!("safety14-psd-save-atelier"))),
+                ok: t!("xchg-psd-save-anyway"),
+                other: Some(format!("{}…", t!("xchg-psd-save-atelier"))),
                 first_field: false,
-                ..dialogs::DialogSpec::new("psd_ask", t!("safety14-psd-title"), center)
+                ..dialogs::DialogSpec::new("psd_ask", t!("xchg-psd-save-title"), center)
             },
             |ui| {
                 ui.label(t!(
-                    "safety14-psd-text",
+                    "xchg-psd-save-text",
                     name = name.as_str(),
                     notes = ask.notes.as_str()
                 ));
                 dialogs::gap_between_blocks(ui);
-                dialogs::help(ui, &t!("safety14-psd-hint"));
+                dialogs::help(ui, &t!("xchg-psd-save-hint"));
             },
         );
         if !out.ok && !out.other && !out.cancel {
@@ -438,7 +438,7 @@ impl AtelierApp {
         }
         let Some(ask) = self.psd_ask.take() else { return };
         if out.cancel {
-            self.status.set(t!("safety14-status-psd-not-saved", name = name.as_str()));
+            self.status.set(t!("xchg-status-psd-not-saved", name = name.as_str()));
             self.close_stopped();
             return;
         }
@@ -555,7 +555,7 @@ impl AtelierApp {
             // Stopped before the file was replaced: as it was.
             Ok(Err(_)) if s.cancelled => {
                 let name = s.job.name.as_str();
-                self.status.set(t!("fix18-native-status-save-cancelled", name = name));
+                self.status.set(t!("file-status-save-cancelled", name = name));
                 false
             }
             saved => self.document_written(&s.path, s.uid, s.state, saved),
@@ -693,10 +693,10 @@ impl AtelierApp {
             return false;
         };
         let done = match clip.name() {
-            Some(name) if cut => t!("fix18-clip-status-cut-layer", name = name),
+            Some(name) if cut => t!("edit-status-layer-cut", name = name),
             Some(name) => t!("status-copied", name = name),
-            None if cut => t!("fix18-clip-status-cut-layers", count = clip.count()),
-            None => t!("fix18-clip-status-copied-layers", count = clip.count()),
+            None if cut => t!("edit-status-layers-cut", count = clip.count()),
+            None => t!("edit-status-layers-copied", count = clip.count()),
         };
         match image {
             Some((image, rect)) => {
@@ -720,7 +720,7 @@ impl AtelierApp {
         let Some(doc) = &self.doc else { return };
         let gone: std::collections::HashSet<usize> = indices.iter().flat_map(|&i| doc.block(i)).collect();
         if gone.len() >= doc.layers.len() {
-            return self.status_cannot(t!("fix18-clip-status-cut-last-layer"));
+            return self.status_cannot(t!("edit-status-cut-last-layer"));
         }
         if !self.take_layers(true) {
             return;
@@ -743,7 +743,7 @@ impl AtelierApp {
             self.status_cannot(t!("status-nothing-to-copy"));
             return false;
         };
-        self.put_on_clipboard(image, rect, t!("files3-status-copied-merged"))
+        self.put_on_clipboard(image, rect, t!("edit-status-copied-merged"))
     }
 
     /// The size of what was last copied (pixels or layers), while the
@@ -804,7 +804,7 @@ impl AtelierApp {
             return;
         }
         if mode == PasteMode::Into && self.selection.is_none() {
-            self.status_cannot(t!("files3-status-paste-into-no-selection"));
+            self.status_cannot(t!("edit-status-paste-into-no-selection"));
             return;
         }
         if self.crop_box_pending() {
@@ -825,8 +825,8 @@ impl AtelierApp {
             });
         let step = match mode {
             PasteMode::Centered => t!("menu-edit-paste"),
-            PasteMode::InPlace => t!("files3-menu-paste-in-place"),
-            PasteMode::Into => t!("files3-menu-paste-into"),
+            PasteMode::InPlace => t!("menu-paste-in-place"),
+            PasteMode::Into => t!("menu-paste-into"),
         };
         let name = t!("app-pasted-layer-name");
         match &mut self.doc {
@@ -872,13 +872,13 @@ impl AtelierApp {
             _ => (0, 0),
         };
         let step = match mode {
-            PasteMode::InPlace => t!("files3-menu-paste-in-place"),
+            PasteMode::InPlace => t!("menu-paste-in-place"),
             _ => t!("menu-edit-paste"),
         };
         let Some(doc) = &mut self.doc else { return };
         let top = doc.paste_layers(step, clip, shift);
         self.layer_set = if top.len() > 1 { top } else { Vec::new() };
-        self.status.set(t!("fix18-clip-status-pasted-layers", count = clip.count()));
+        self.status.set(t!("edit-status-layers-pasted", count = clip.count()));
         self.reset_pending();
         self.refit_artboards();
     }
@@ -978,11 +978,11 @@ impl AtelierApp {
             paths.map(is_native).collect()
         });
         let text = if !native.is_empty() && native.iter().all(|&n| n) {
-            t!("ui6-drop-open-hint")
+            t!("file-drop-open-hint")
         } else if native.contains(&true) {
-            t!("ui6-drop-mixed-hint")
+            t!("file-drop-mixed-hint")
         } else {
-            t!("ui5-drop-place-hint", key = key)
+            t!("file-drop-place-hint", key = key)
         };
         let galley = painter.layout(
             text,
@@ -1426,7 +1426,7 @@ mod tests {
         let mut h = harness(vec![doc]);
         let written = h.state_mut().document_written(&path, uid, state, Err(jobs::Failed));
         assert!(!written);
-        assert_eq!(h.state().status, t!("fix18-jobs-failed", name = "doc.atelier"));
+        assert_eq!(h.state().status, t!("jobs-status-failed", name = "doc.atelier"));
         assert!(h.state().doc.as_ref().unwrap().modified);
     }
 
@@ -1517,12 +1517,12 @@ mod tests {
         let asked = SAVE_DIALOG.with_borrow_mut(|d| std::mem::take(&mut d.asked));
         assert_eq!(
             asked,
-            [(t!("files3-dialog-save-as-lossy"), "atelier".to_string())]
+            [(t!("file-dialog-save-as-lossy"), "atelier".to_string())]
         );
         assert_eq!(std::fs::read(&path).unwrap(), w);
         let losses = app.doc.as_ref().unwrap().psd_losses();
         assert!(losses.contains(&t!("xchg-psd-note-depth", bits = 16)));
-        let why = t!("files3-status-psd-would-lose", notes = losses.join(" · "));
+        let why = t!("file-status-psd-would-lose", notes = losses.join(" · "));
         assert_eq!(app.status, why);
         assert!(app.doc.as_ref().is_some_and(|d| d.modified));
         // Saved as an Atelier document: done.
@@ -1557,7 +1557,7 @@ mod tests {
         app.paste_image(other.clone(), PasteMode::Into);
         assert!(
             app.status
-                .contains(&t!("files3-status-paste-into-no-selection"))
+                .contains(&t!("edit-status-paste-into-no-selection"))
         );
         app.selection = Some(rect.into());
         let layers = app.doc.as_ref().unwrap().layers.len();
@@ -1648,7 +1648,7 @@ mod tests {
         assert_eq!(harness.state().tab_count(), 0);
         harness.state_mut().open_path(&path);
         harness.run_steps(2);
-        harness.get_by_label(&t!("files6-open-anyway-ok")).click();
+        harness.get_by_label(&t!("file-open-anyway-ok")).click();
         harness.run_steps(2);
         crate::document::set_test_free_memory(None);
         assert!(harness.state().open_anyway.is_none());

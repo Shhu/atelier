@@ -925,7 +925,7 @@ impl AtelierApp {
                 .collect();
             if !modified.is_empty() {
                 self.automate.alert = Some(t!(
-                    "smart5-batch-open-modified",
+                    "actions-batch-open-modified-count",
                     count = modified.len(),
                     names = modified.join(", ")
                 ));
@@ -1084,7 +1084,7 @@ impl AtelierApp {
                 let i = open_tab.unwrap_or_default();
                 if save_in_place && self.tab(i).is_some_and(|(d, _)| d.modified) {
                     let name = files::file_name(&path);
-                    (None, Some(t!("smart4-batch-open-modified", name = name)))
+                    (None, Some(t!("actions-batch-open-modified", name = name)))
                 } else {
                     self.switch_tab(i);
                     (self.current_document(false), None)
@@ -1195,7 +1195,7 @@ impl AtelierApp {
                         (None, Some(error.shown))
                     }
                     Err(jobs::Failed) => {
-                        let error = tm!("fix18-jobs-failed", name = files::file_name(&path));
+                        let error = tm!("jobs-status-failed", name = files::file_name(&path));
                         crate::diag::error(error.clone());
                         (None, Some(error.shown))
                     }
@@ -1244,10 +1244,10 @@ impl AtelierApp {
                         None
                     }
                     Ok(Err(e)) => Some(Write::failed(&path, export, &e).shown),
-                    Err(jobs::Failed) => Some(tm!("fix18-jobs-failed", name = files::file_name(&path)).shown),
+                    Err(jobs::Failed) => Some(tm!("jobs-status-failed", name = files::file_name(&path)).shown),
                 };
                 if let Some(e) = failed
-                    && !self.batch_error(t!("words3-label-value", label = cur.name.as_str(), value = e))
+                    && !self.batch_error(t!("number-label-value", label = cur.name.as_str(), value = e))
                 {
                     // Stopped: a copy of a file open in another tab isn't
                     // left open.
@@ -1294,7 +1294,7 @@ impl AtelierApp {
             };
             let (save_in_place, quality) = (run.save_in_place, run.quality);
             let on_document = self.doc.as_ref().is_some_and(|d| d.uid() == cur.uid);
-            let label = |e: String| t!("words3-label-value", label = cur.name.as_str(), value = e);
+            let label = |e: String| t!("number-label-value", label = cur.name.as_str(), value = e);
             let write = match cur.stage {
                 Stage::Played => {
                     // The action failed: logged, and the document isn't
@@ -1421,7 +1421,7 @@ impl AtelierApp {
             .is_some_and(|r| r.written.contains(&path))
         {
             return Err(t!(
-                "smart3-batch-written-twice",
+                "actions-batch-written-twice",
                 name = files::file_name(&path)
             ));
         }
@@ -1502,7 +1502,7 @@ impl AtelierApp {
             let losses = doc.psd_losses();
             if !losses.is_empty() {
                 return Err(tm!(
-                    "files3-status-psd-would-lose",
+                    "file-status-psd-would-lose",
                     notes = losses.join(" · ")
                 ));
             }
@@ -1528,7 +1528,7 @@ impl AtelierApp {
         // pages, its depth, its inks, its metadata).
         if !doc.file_notes.is_empty() {
             return Err(tm!(
-                "files5-status-batch-would-lose",
+                "file-status-batch-would-lose",
                 name = files::file_name(&path),
                 notes = doc.file_notes.join(" · ")
             ));

@@ -176,9 +176,9 @@ impl Model {
     pub fn damaged_message(path: &Path) -> String {
         let inpaint = Model::Inpaint;
         if inpaint.files().iter().any(|f| inpaint.path(f.name) == path) {
-            t!("fx6-ai-inpaint-damaged")
+            t!("ai-error-inpaint-damaged")
         } else {
-            t!("fx4-ai-model-damaged")
+            t!("ai-error-model-damaged")
         }
     }
 
@@ -299,14 +299,14 @@ impl std::fmt::Display for DownloadError {
 fn failed(e: std::io::Error) -> DownloadError {
     use std::io::ErrorKind;
     DownloadError::Failed(match e.kind() {
-        ErrorKind::StorageFull | ErrorKind::QuotaExceeded => t!("fx3-ai-error-disk-full"),
+        ErrorKind::StorageFull | ErrorKind::QuotaExceeded => t!("ai-error-disk-full"),
         ErrorKind::PermissionDenied | ErrorKind::ReadOnlyFilesystem => {
             t!(
-                "fx3-ai-error-no-write",
+                "ai-error-no-write",
                 folder = root().display().to_string()
             )
         }
-        _ => t!("fx3-ai-error-write", error = crate::i18n::io_error(&e)),
+        _ => t!("ai-error-write", error = crate::i18n::io_error(&e)),
     })
 }
 
@@ -459,7 +459,7 @@ fn model_of(path: &Path) -> Option<Model> {
 }
 
 fn remove_damaged(path: &Path, name: &str) -> bool {
-    crate::diag::warn(crate::i18n::tm!("ui4-log-model-damaged", name = name));
+    crate::diag::warn(crate::i18n::tm!("diag-log-model-damaged", name = name));
     let _ = std::fs::remove_file(mark_of(path));
     std::fs::remove_file(path).is_ok()
 }
@@ -550,10 +550,10 @@ fn network(e: impl Into<ureq::Error>) -> DownloadError {
     DownloadError::Failed(match e.into() {
         Error::Timeout(_) | Error::BodyStalled => t!("ai-error-stalled"),
         Error::HostNotFound | Error::ConnectionFailed | Error::Io(_) => {
-            t!("fx3-ai-error-offline")
+            t!("ai-error-offline")
         }
-        Error::StatusCode(code) => t!("fx3-ai-error-status", code = code.to_string()),
-        Error::Tls(_) => t!("fx3-ai-error-secure"),
+        Error::StatusCode(code) => t!("ai-error-status", code = code.to_string()),
+        Error::Tls(_) => t!("ai-error-secure"),
         e => e.to_string(),
     })
 }
@@ -943,9 +943,9 @@ mod tests {
     #[test]
     fn a_damaged_inpaint_model_says_where_to_download_it() {
         let lama = Model::Inpaint.path(Model::Inpaint.files()[0].name);
-        assert_eq!(Model::damaged_message(&lama), t!("fx6-ai-inpaint-damaged"));
+        assert_eq!(Model::damaged_message(&lama), t!("ai-error-inpaint-damaged"));
         let sam = Model::Objects.path(Model::Objects.files()[0].name);
-        assert_eq!(Model::damaged_message(&sam), t!("fx4-ai-model-damaged"));
+        assert_eq!(Model::damaged_message(&sam), t!("ai-error-model-damaged"));
     }
 
     #[test]

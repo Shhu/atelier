@@ -308,9 +308,9 @@ fn color_square(ui: &mut egui::Ui, rect: Rect, color: &mut Color32, front: bool)
     };
     // Painted: named, with its color, for screen readers.
     let name = if front {
-        t!("ui6-color-foreground")
+        t!("color-foreground-title")
     } else {
-        t!("ui6-color-background")
+        t!("color-background-title")
     };
     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &name));
     let [r, g, b, _] = color.to_srgba_unmultiplied();

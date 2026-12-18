@@ -34,7 +34,7 @@ impl AtelierApp {
         // The opened state, unless steps were forgotten since.
         let title = match doc.history_forgotten() {
             false => doc.display_name(),
-            true => t!("hist3-oldest-state"),
+            true => t!("history-oldest-state"),
         };
         let mut target = None;
         dock_ui::panel_body(
@@ -121,9 +121,9 @@ impl AtelierApp {
         let hint = self.sel.step_name.take();
         let Some(doc) = &mut self.doc else { return };
         let name = name.or(hint).unwrap_or_else(|| match &self.selection {
-            None => t!("hist3-deselect"),
+            None => t!("history-deselect"),
             Some(_) if self.tool.selects() => self.tool.name(),
-            Some(_) => t!("hist3-selection"),
+            Some(_) => t!("history-selection"),
         });
         if doc.record_selection(self.selection.clone(), name) {
             self.prop_session = None;

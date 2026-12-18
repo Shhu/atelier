@@ -1923,7 +1923,7 @@ fn azerty_grid_and_lock_have_their_keys() {
     assert_ne!(locked(&h), qwerty, "unlocked again");
     // Help › Shortcuts says where they are.
     let rows = h.state().shortcut_rows(&h.ctx);
-    let azerty = t!("input14-shortcuts-azerty");
+    let azerty = t!("shortcuts-azerty");
     let grid_key = keys::combo(&h.ctx, Modifiers::COMMAND, "ù");
     assert!(rows.iter().any(|(section, _, key)| *section == azerty && *key == grid_key));
 }

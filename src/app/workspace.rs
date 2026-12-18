@@ -346,11 +346,11 @@ impl AtelierApp {
         vec![
             MenuEntry::Separator,
             MenuEntry::Submenu(
-                t!("panels8-menu-screen-mode"),
+                t!("menu-screen-mode"),
                 vec![
-                    entry(t!("panels8-screen-standard"), ScreenMode::Standard),
-                    entry(t!("panels8-screen-full-menu"), ScreenMode::FullWithMenu),
-                    entry(t!("panels8-screen-full"), ScreenMode::Full),
+                    entry(t!("view-screen-standard"), ScreenMode::Standard),
+                    entry(t!("view-screen-full-menu"), ScreenMode::FullWithMenu),
+                    entry(t!("view-screen-full"), ScreenMode::Full),
                 ],
             ),
         ]
@@ -370,7 +370,7 @@ impl AtelierApp {
         let now = ctx.input(|i| i.time);
         if self.workspace.full_since.is_some_and(|t| now - t < NOTICE) {
             ctx.request_repaint_after(std::time::Duration::from_secs_f64(NOTICE));
-            notices.push((t!("panels8-screen-notice"), 1.0, ui_kit::color::TEXT));
+            notices.push((t!("view-screen-notice"), 1.0, ui_kit::color::TEXT));
         }
         let (alpha, error) = self.status_fade(ctx);
         if alpha > 0.0 && !self.status.is_empty() {
@@ -562,7 +562,7 @@ impl AtelierApp {
             entries.push(Separator);
         }
         entries.push(Item(
-            t!("ui3-menu-clear-recent"),
+            t!("menu-clear-recent"),
             !paths.is_empty(),
             None,
             Action::Workspace(Command::ClearRecent),
@@ -630,7 +630,7 @@ impl AtelierApp {
         panels.extend([
             Separator,
             Check(
-                t!("ui3-menu-hide-panels"),
+                t!("menu-hide-panels"),
                 true,
                 self.workspace.hide_all,
                 Some(&SHORTCUT_PANELS),
@@ -646,7 +646,7 @@ impl AtelierApp {
             Submenu(
                 t!("dock-menu-workspace"),
                 vec![Item(
-                    t!("ui3-menu-reset-workspace"),
+                    t!("menu-reset-workspace"),
                     true,
                     None,
                     Action::Workspace(Command::ResetWorkspace),
@@ -662,18 +662,18 @@ impl AtelierApp {
         let item = |label, command| Item(label, true, None, Action::Workspace(command));
         vec![
             Item(
-                t!("ui3-menu-shortcuts"),
+                t!("menu-shortcuts"),
                 true,
                 Some(&SHORTCUT_SHORTCUTS),
                 Action::Workspace(Command::Shortcuts),
             ),
             Separator,
-            item(t!("ui3-menu-website"), Command::Website),
-            item(t!("ui3-menu-report-problem"), Command::ReportProblem),
+            item(t!("menu-website"), Command::Website),
+            item(t!("menu-report-problem"), Command::ReportProblem),
             item(t!("diag-menu"), Command::Diagnostics),
             Separator,
             item(t!("update-menu-check"), Command::CheckForUpdates),
-            item(t!("ui3-menu-about"), Command::About),
+            item(t!("menu-about"), Command::About),
         ]
     }
 
@@ -696,15 +696,15 @@ impl AtelierApp {
             DialogSpec {
                 pivot: egui::Align2::CENTER_CENTER,
                 width: 400.0,
-                ok: t!("ui6-clear-recent-ok"),
+                ok: t!("file-clear-recent-ok"),
                 ..DialogSpec::new(
                     "clear_recent",
-                    t!("ui3-menu-clear-recent"),
+                    t!("menu-clear-recent"),
                     ctx.content_rect().center(),
                 )
             },
             |ui| {
-                ui.add(egui::Label::new(t!("ui6-clear-recent-text")).wrap());
+                ui.add(egui::Label::new(t!("file-clear-recent-text")).wrap());
             },
         );
         if out.ok {
@@ -725,7 +725,7 @@ impl AtelierApp {
                 pivot: egui::Align2::CENTER_CENTER,
                 width: 420.0,
                 cancel: false,
-                ..DialogSpec::new("alert", t!("ui3-alert-title"), ctx.content_rect().center())
+                ..DialogSpec::new("alert", t!("app-alert-title"), ctx.content_rect().center())
             },
             |ui| {
                 ui.horizontal_top(|ui| {
@@ -750,28 +750,28 @@ impl AtelierApp {
                 pivot: egui::Align2::CENTER_CENTER,
                 width: 380.0,
                 cancel: false,
-                ..DialogSpec::new("about", t!("ui3-menu-about"), ctx.content_rect().center())
+                ..DialogSpec::new("about", t!("menu-about"), ctx.content_rect().center())
             },
             |ui| {
                 ui.label(egui::RichText::new("Atelier").font(ui_kit::bold(20.0)));
                 ui.label(
                     egui::RichText::new(t!(
-                        "ui3-about-version",
+                        "about-version",
                         version = env!("CARGO_PKG_VERSION")
                     ))
                     .font(ui_kit::mono(12.0))
                     .color(ui_kit::color::MUTED),
                 );
-                ui.label(t!("ui3-about-description"));
+                ui.label(t!("about-description"));
                 ui.label(
                     egui::RichText::new(t!(
-                        "ui3-about-license",
+                        "about-license",
                         license = env!("CARGO_PKG_LICENSE")
                     ))
                     .color(ui_kit::color::LABEL),
                 );
-                ui_kit::link(ui, &t!("ui3-menu-website"), WEBSITE);
-                ui_kit::link(ui, &t!("ui3-about-source"), REPOSITORY);
+                ui_kit::link(ui, &t!("menu-website"), WEBSITE);
+                ui_kit::link(ui, &t!("about-source"), REPOSITORY);
             },
         );
         if out.ok || out.cancel {
@@ -799,14 +799,14 @@ impl AtelierApp {
                 filter_field: true,
                 ..DialogSpec::new(
                     "shortcuts",
-                    t!("ui3-shortcuts-title"),
+                    t!("shortcuts-title"),
                     super::dialogs::panel_pos(ctx, "shortcuts"),
                 )
             },
             |ui| {
                 let field = ui_kit::text_field(
                     ui,
-                    &t!("ui3-shortcuts-filter"),
+                    &t!("shortcuts-filter"),
                     &mut filter,
                     egui::Id::new("shortcuts-filter"),
                 );
@@ -831,7 +831,7 @@ impl AtelierApp {
                                 ui_kit::section(ui, section);
                                 // Said once, not on every row of a group.
                                 if *section == tools {
-                                    ui_kit::hint(ui, t!("ui5-shortcuts-cycle-note"));
+                                    ui_kit::hint(ui, t!("shortcuts-cycle-note"));
                                 }
                             }
                             ui.horizontal(|ui| {
@@ -913,7 +913,7 @@ impl AtelierApp {
         for (k, names) in keyed {
             let key = if names.len() > 1 {
                 let next = keys::shortcut(ctx, &KeyboardShortcut::new(Modifiers::SHIFT, k));
-                t!("ui4-shortcuts-tools-cycle", key = k.name(), next = next)
+                t!("shortcuts-tools-cycle", key = k.name(), next = next)
             } else {
                 k.name().to_owned()
             };
@@ -941,72 +941,72 @@ impl AtelierApp {
         let space_click = format!("{}+{}", keys::key(Key::Space), t!("hint-key-click"));
         let more = [
             (
-                t!("ui3-shortcuts-palette"),
+                t!("shortcuts-palette"),
                 shortcut(super::palette::SHORTCUT_PALETTE),
             ),
-            (t!("panels8-shortcut-screen-mode"), "F".to_owned()),
+            (t!("shortcuts-screen-mode"), "F".to_owned()),
             (
-                t!("ui9-shortcut-screen-mode-back"),
+                t!("shortcuts-screen-mode-back"),
                 shortcut(KeyboardShortcut::new(Modifiers::SHIFT, Key::F)),
             ),
-            (t!("ui9-shortcut-rotate-view-hold"), "R".to_owned()),
+            (t!("shortcuts-rotate-view-hold"), "R".to_owned()),
             (t!("panel-swap-colors"), "X".to_owned()),
             (t!("panel-default-colors"), "D".to_owned()),
-            (t!("ui3-shortcuts-brush-size"), "[ ]".to_owned()),
-            (t!("input14-shortcuts-hardness"), combo(shift, "[ ]")),
+            (t!("shortcuts-brush-size"), "[ ]".to_owned()),
+            (t!("shortcuts-hardness"), combo(shift, "[ ]")),
             (
-                t!("input14-shortcuts-brush-drag"),
-                combo(alt, &t!("input14-key-right-drag")),
+                t!("shortcuts-brush-drag"),
+                combo(alt, &t!("shortcuts-key-right-drag")),
             ),
-            (t!("input14-shortcuts-opacity"), "0–9".to_owned()),
-            (t!("input14-shortcuts-flow"), combo(shift, "0–9")),
-            (t!("input14-shortcuts-layer-step"), combo(alt, "[ ]")),
-            (t!("input14-shortcuts-layer-edge"), combo(alt, ", .")),
-            (t!("input14-shortcuts-blend-step"), combo(shift, "+ −")),
+            (t!("shortcuts-opacity"), "0–9".to_owned()),
+            (t!("shortcuts-flow"), combo(shift, "0–9")),
+            (t!("shortcuts-layer-step"), combo(alt, "[ ]")),
+            (t!("shortcuts-layer-edge"), combo(alt, ", .")),
+            (t!("shortcuts-blend-step"), combo(shift, "+ −")),
             (
-                t!("input14-shortcuts-blend-letter"),
-                combo(alt.plus(shift), &t!("input14-key-letter")),
+                t!("shortcuts-blend-letter"),
+                combo(alt.plus(shift), &t!("shortcuts-key-letter")),
             ),
-            (t!("input14-shortcuts-channels"), combo(ctrl, "2–9")),
+            (t!("shortcuts-channels"), combo(ctrl, "2–9")),
             // Not in the Layer menu.
             (
-                t!("input6-menu-stamp-visible"),
+                t!("menu-stamp-visible"),
                 shortcut(super::SHORTCUT_STAMP_VISIBLE),
             ),
             (
-                t!("input14-shortcuts-documents"),
+                t!("shortcuts-documents"),
                 both(
                     shortcut(super::SHORTCUT_NEXT_DOCUMENT),
                     shortcut(super::SHORTCUT_PREVIOUS_DOCUMENT),
                 ),
             ),
             (
-                t!("input14-shortcuts-nudge"),
-                both(t!("input14-key-arrows"), combo(shift, &t!("input14-key-arrows"))),
+                t!("shortcuts-nudge"),
+                both(t!("shortcuts-key-arrows"), combo(shift, &t!("shortcuts-key-arrows"))),
             ),
-            (t!("input14-shortcuts-delete"), delete),
+            (t!("shortcuts-delete"), delete),
             (
-                t!("input14-shortcuts-fill-keep"),
+                t!("shortcuts-fill-keep"),
                 both(
                     shortcut(super::SHORTCUT_FILL_PRIMARY_KEEP),
                     shortcut(super::SHORTCUT_FILL_SECONDARY_KEEP),
                 ),
             ),
-            (t!("ui3-shortcuts-pan"), keys::key(Key::Space)),
+            (t!("shortcuts-pan"), keys::key(Key::Space)),
             (
-                t!("input14-shortcuts-click-zoom"),
+                t!("shortcuts-click-zoom"),
                 both(combo(ctrl, &space_click), combo(alt, &space_click)),
             ),
             (
-                t!("input14-shortcuts-wheel-zoom"),
+                t!("shortcuts-wheel-zoom"),
                 combo(alt, &t!("key-wheel")),
             ),
             (
-                t!("input14-shortcuts-apply"),
+                t!("shortcuts-apply"),
                 both(keys::key(Key::Enter), keys::key(Key::Escape)),
             ),
         ];
-        let other = t!("ui3-shortcuts-other");
+        let other = t!("shortcuts-other");
         rows.extend(
             more.into_iter()
                 .map(|(what, key)| (other.clone(), what, key)),
@@ -1015,11 +1015,11 @@ impl AtelierApp {
         // is typed with Shift.
         let brackets = |m: Modifiers| combo(m, "^ $");
         azerty.extend([
-            (t!("ui3-shortcuts-brush-size"), "^ $".to_owned()),
-            (t!("input14-shortcuts-hardness"), brackets(shift)),
-            (t!("input14-shortcuts-layer-step"), brackets(alt)),
+            (t!("shortcuts-brush-size"), "^ $".to_owned()),
+            (t!("shortcuts-hardness"), brackets(shift)),
+            (t!("shortcuts-layer-step"), brackets(alt)),
         ]);
-        let section = t!("input14-shortcuts-azerty");
+        let section = t!("shortcuts-azerty");
         rows.extend(
             azerty
                 .into_iter()
@@ -1151,11 +1151,11 @@ mod tests {
             let mut h = app([width, 768.0], true);
             h.state_mut().set_tool(Tool::Transform);
             h.run_steps(2);
-            assert!(h.query_by_label(&t!("input3-auto-select")).is_some());
+            assert!(h.query_by_label(&t!("options-auto-select")).is_some());
             h.state_mut()
                 .run(Action::Transform(transform::Command::Free));
             h.run_steps(3);
-            assert!(h.query_by_label(&t!("input3-auto-select")).is_none());
+            assert!(h.query_by_label(&t!("options-auto-select")).is_none());
             let in_bar = |h: &Harness<'static, AtelierApp>, label: &str| {
                 h.get_all_by_label(label)
                     .map(|n| n.rect())
@@ -1387,7 +1387,7 @@ mod tests {
         );
         h.state_mut().run(Action::Workspace(Command::About));
         h.run_steps(3);
-        let version = t!("ui3-about-version", version = env!("CARGO_PKG_VERSION"));
+        let version = t!("about-version", version = env!("CARGO_PKG_VERSION"));
         assert!(h.query_by_label(&version).is_some());
     }
 

@@ -27,10 +27,10 @@ impl LockKind {
 
     pub(super) fn label(self) -> String {
         match self {
-            Self::Transparent => t!("layers8-lock-transparent"),
-            Self::Pixels => t!("layers8-lock-pixels"),
-            Self::Position => t!("layers8-lock-position"),
-            Self::All => t!("layers8-lock-all"),
+            Self::Transparent => t!("layer-lock-transparent"),
+            Self::Pixels => t!("layer-lock-pixels"),
+            Self::Position => t!("layer-lock-position"),
+            Self::All => t!("layer-lock-all"),
         }
     }
 
@@ -288,12 +288,12 @@ impl AtelierApp {
             Some([g, ..]) if on => {
                 let group = doc.layers[*g].name.as_str();
                 self.status.set(t!(
-                    "locks11-lock-held-by-group",
+                    "layer-lock-held-by-group",
                     lock = set.names(),
                     group = group
                 ));
             }
-            _ => self.status_cannot(t!("layers8-lock-unavailable", lock = set.names())),
+            _ => self.status_cannot(t!("layer-lock-unavailable", lock = set.names())),
         }
     }
 
@@ -312,7 +312,7 @@ impl AtelierApp {
         if done {
             Ok(())
         } else {
-            Err(t!("layers8-lock-unavailable", lock = set.names()))
+            Err(t!("layer-lock-unavailable", lock = set.names()))
         }
     }
 
@@ -348,7 +348,7 @@ impl AtelierApp {
             ui.spacing_mut().item_spacing.x = 2.0;
             if labelled {
                 ui.label(
-                    egui::RichText::new(t!("layers8-lock-label"))
+                    egui::RichText::new(t!("layer-lock-label"))
                         .size(12.0)
                         .color(ui_kit::color::LABEL),
                 );
@@ -359,9 +359,9 @@ impl AtelierApp {
                 let label = kind.label();
                 let tip = match (&inherited, free) {
                     (Some(g), false) if on => {
-                        t!("tools6-panel-group-lock-tip", group = g.as_str())
+                        t!("layer-group-lock-tip", group = g.as_str())
                     }
-                    (_, false) if !on => t!("layers8-lock-unavailable", lock = label.as_str()),
+                    (_, false) if !on => t!("layer-lock-unavailable", lock = label.as_str()),
                     _ => label.clone(),
                 };
                 let response = ui
@@ -608,25 +608,25 @@ pub(super) fn lock_refusal(doc: &Document, i: usize, kind: LockKind) -> Option<c
         .map(|g| &doc.layers[g]);
     Some(match (kind, group) {
         (_, Some(g)) if g.locked => {
-            tm!("tools6-status-group-locked", name = name, group = g.name.as_str())
+            tm!("tool-status-group-locked", name = name, group = g.name.as_str())
         }
         (_, None) if l.locked => tm!("status-layer-is-locked", name = name),
         (LockKind::Pixels, Some(g)) => {
-            tm!("locks9-status-group-pixels-locked", name = name, group = g.name.as_str())
+            tm!("layer-status-group-pixels-locked", name = name, group = g.name.as_str())
         }
         (LockKind::Transparent, Some(g)) => {
-            tm!("locks9-status-group-transparent-locked", name = name, group = g.name.as_str())
+            tm!("layer-status-group-transparent-locked", name = name, group = g.name.as_str())
         }
         (LockKind::Position, Some(g)) => {
-            tm!("locks9-status-group-position-locked", name = name, group = g.name.as_str())
+            tm!("layer-status-group-position-locked", name = name, group = g.name.as_str())
         }
-        (LockKind::Pixels, None) => tm!("layers8-status-pixels-locked", name = name),
-        (LockKind::Transparent, None) => tm!("layers8-status-transparent-locked", name = name),
+        (LockKind::Pixels, None) => tm!("layer-status-pixels-locked", name = name),
+        (LockKind::Transparent, None) => tm!("layer-status-transparent-locked", name = name),
         (LockKind::Position | LockKind::All, None) => {
-            tm!("layers8-status-position-locked", name = name)
+            tm!("layer-status-position-locked", name = name)
         }
         (LockKind::All, Some(g)) => {
-            tm!("tools6-status-group-locked", name = name, group = g.name.as_str())
+            tm!("tool-status-group-locked", name = name, group = g.name.as_str())
         }
     })
 }

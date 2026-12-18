@@ -144,7 +144,7 @@ fn layers_copied_go_to_another_tab_as_they_are() {
     // Other programs get what they show, as one image.
     let image = clipboard::FAKE.with_borrow(|f| f.image.clone()).expect("an image copied");
     assert!(image.width() >= 150 && image.height() >= 90, "all of them: {:?}", image.dimensions());
-    assert_eq!(h.state().status, t!("fix18-clip-status-copied-layers", count = 4));
+    assert_eq!(h.state().status, t!("edit-status-layers-copied", count = 4));
     next_tab(&mut h);
     assert_eq!((doc(&h).full_rect().w, doc(&h).full_rect().h), (80, 60));
     paste_key(&mut h, false);
@@ -152,7 +152,7 @@ fn layers_copied_go_to_another_tab_as_they_are() {
     assert_eq!(kinds(&d.layers[1..]), source, "shape, group, text, smart kept");
     assert_eq!(d.history().0.last().copied(), Some(t!("menu-edit-paste").as_str()));
     assert_eq!(d.active, d.layers.len() - 1);
-    assert_eq!(h.state().status, t!("fix18-clip-status-pasted-layers", count = 4));
+    assert_eq!(h.state().status, t!("edit-status-layers-pasted", count = 4));
     // The pasted layers stay selected.
     assert_eq!(h.state().selected_indices().len(), 4);
     // Centered: their box on the middle of the canvas in view.
@@ -191,7 +191,7 @@ fn a_group_cut_then_pasted_in_place_comes_back_whole() {
     // Ctrl+Shift+V: where it was, its layers in it.
     paste_key(&mut h, true);
     let d = doc(&h);
-    assert_eq!(d.history().0.last().copied(), Some(t!("files3-menu-paste-in-place").as_str()));
+    assert_eq!(d.history().0.last().copied(), Some(t!("menu-paste-in-place").as_str()));
     assert_eq!(d.layers[index(&h, "Px")].offset, red);
     let mut names = kinds(&d.layers);
     let mut was = before.clone();
@@ -210,7 +210,7 @@ fn cut_refuses_to_leave_no_layer() {
     let n = doc(&h).layers.len();
     clip_key(&mut h, egui::Event::Cut);
     assert_eq!(doc(&h).layers.len(), n);
-    assert_eq!(h.state().status, t!("fix18-clip-status-cut-last-layer"));
+    assert_eq!(h.state().status, t!("edit-status-cut-last-layer"));
 }
 
 #[test]

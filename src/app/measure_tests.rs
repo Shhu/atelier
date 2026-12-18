@@ -171,7 +171,7 @@ fn outside_the_canvas_no_point_is_added_and_an_eleventh_is_refused() {
     assert_eq!(steps(&h), done);
     assert_eq!(
         h.state().status,
-        t!("panels8-status-samplers-full", count = 10)
+        t!("info-status-samplers-full", count = 10)
     );
 }
 
@@ -193,7 +193,7 @@ fn clear_all_is_one_step_and_undoes() {
         click(&mut h, at, Modifiers::NONE);
     }
     let before = steps(&h);
-    h.get_by_label(&t!("panels8-clear-all")).click();
+    h.get_by_label(&t!("info-clear-all")).click();
     h.run_steps(2);
     assert!(doc(&h).samplers.is_empty());
     assert_eq!(steps(&h), before + 1);
@@ -277,9 +277,9 @@ fn a_drag_measures_without_a_step_and_a_click_clears() {
     assert!(
         values
             .iter()
-            .any(|(n, v)| *n == t!("panels8-short-angle") && v.ends_with('°'))
+            .any(|(n, v)| *n == t!("info-short-angle") && v.ends_with('°'))
     );
-    h.get_by_label(&t!("panels8-straighten-layer"));
+    h.get_by_label(&t!("ruler-straighten-layer"));
     // A click elsewhere: no more line.
     let off = screen(&h, 300.0, 250.0);
     click(&mut h, off, Modifiers::NONE);
@@ -439,7 +439,7 @@ fn straighten_is_refused_on_a_locked_layer_and_in_quick_mask_mode() {
     h.state_mut().straighten_layer(false);
     h.run_steps(2);
     assert_eq!(steps(&h), quick);
-    assert_eq!(h.state().status, t!("panels8-status-straighten-quick-mask"));
+    assert_eq!(h.state().status, t!("ruler-status-straighten-quick-mask"));
 }
 
 #[test]
@@ -484,7 +484,7 @@ fn f8_opens_info_with_what_is_under_the_pointer() {
     h.get_by_label("200");
     // The Doc line.
     assert!(
-        h.get_all_by_label(&t!("panels8-info-size", width = 400, height = 300))
+        h.get_all_by_label(&t!("info-size", width = 400, height = 300))
             .next()
             .is_some()
     );
@@ -614,7 +614,7 @@ fn the_selection_and_the_selected_layer_limit_it() {
 
 /// The source the Source menu shows.
 fn shown_source(h: &Harness<'static, AtelierApp>) -> String {
-    let name = t!("panels8-histogram-source");
+    let name = t!("histogram-source");
     h.get_by_label(&name).value().unwrap_or_default()
 }
 
@@ -644,7 +644,7 @@ fn adjustment_composite_counts_up_to_the_active_adjustment_layer() {
     assert_eq!(c.red[255 - 10], 60_000);
     assert_eq!(c.green[255 - 20], 120_000);
     // Shown in the menu.
-    assert_eq!(shown_source(&h), t!("histogram12-source-adjustment"));
+    assert_eq!(shown_source(&h), t!("histogram-source-adjustment"));
     // Another layer: the entire image, all white.
     h.state_mut().doc.as_mut().unwrap().active = 0;
     wait(&mut h, |a| {
@@ -654,7 +654,7 @@ fn adjustment_composite_counts_up_to_the_active_adjustment_layer() {
         h.state().histogram_source(),
         histogram_panel::Source::EntireImage
     );
-    assert_eq!(shown_source(&h), t!("panels8-source-image"));
+    assert_eq!(shown_source(&h), t!("histogram-source-image"));
     // The adjustment again: as chosen before.
     h.state_mut().doc.as_mut().unwrap().active = 1;
     wait(&mut h, |a| {
@@ -795,8 +795,8 @@ fn panels_keep_their_width_and_show_all_they_hold() {
     wait(&mut h, |a| a.navigator.ready() && !a.hist_panel.counting());
     h.run_steps(6);
     for (id, bottom) in [
-        ("info", t!("panels8-short-l2")),
-        ("histogram", t!("panels8-histogram-percentile")),
+        ("info", t!("info-short-l2")),
+        ("histogram", t!("histogram-percentile")),
     ] {
         let r = h.ctx.memory(|m| m.area_rect(egui::Id::new(id))).unwrap();
         // (In merged locales: labels are short.)
@@ -1044,7 +1044,7 @@ fn straighten_with_a_level_line_says_so_and_keeps_the_line() {
     h.run_steps(2);
     assert_eq!(steps(&h), before);
     assert!(doc(&h).ruler.is_some());
-    assert_eq!(h.state().status, t!("panels9-status-already-level"));
+    assert_eq!(h.state().status, t!("ruler-status-already-level"));
     assert_eq!((doc(&h).width(), doc(&h).height()), (400, 300));
 }
 
@@ -1081,7 +1081,7 @@ fn a_point_dragged_out_of_the_window_goes_when_the_pointer_is_lost() {
     assert!(doc(&h).samplers.is_empty());
     assert_eq!(
         doc(&h).history().0.last().copied(),
-        Some(t!("panels8-hist-delete-sampler").as_str()),
+        Some(t!("history-delete-sampler").as_str()),
         "named for what it did"
     );
     h.state_mut().doc.as_mut().unwrap().undo();
@@ -1112,21 +1112,21 @@ fn notices(h: &mut Harness<'static, AtelierApp>) -> Vec<String> {
 fn full_screen_shows_how_to_leave_then_messages_for_their_usual_time() {
     let mut h = app(Tool::Brush);
     h.state_mut()
-        .status_failed(tm!("panels8-status-straighten-quick-mask"));
+        .status_failed(tm!("ruler-status-straighten-quick-mask"));
     // Old by the time Full Screen comes: nothing of it is left.
     h.run_steps(120);
-    let leave = t!("panels8-screen-notice");
+    let leave = t!("view-screen-notice");
     h.state_mut().set_screen_mode(workspace::ScreenMode::Full);
     h.run_steps(1);
     assert_eq!(notices(&mut h), vec![leave.clone()], "not the old error");
     // An error while the notice shows: both.
     h.state_mut()
-        .status_failed(tm!("panels8-status-straighten-quick-mask"));
+        .status_failed(tm!("ruler-status-straighten-quick-mask"));
     h.run_steps(1);
     let got = notices(&mut h);
     assert_eq!(got.len(), 2, "{got:?}");
     assert_eq!(got[0], leave);
-    assert!(got[1].ends_with(&t!("panels8-status-straighten-quick-mask")));
+    assert!(got[1].ends_with(&t!("ruler-status-straighten-quick-mask")));
     h.run_steps(120);
     assert!(notices(&mut h).is_empty(), "both gone");
     // An ordinary message, which the status bar would show (real clicks).
@@ -1138,7 +1138,7 @@ fn full_screen_shows_how_to_leave_then_messages_for_their_usual_time() {
     click(&mut h, at, Modifiers::NONE);
     assert_eq!(
         notices(&mut h),
-        [t!("panels8-status-samplers-full", count = MAX_SAMPLERS)]
+        [t!("info-status-samplers-full", count = MAX_SAMPLERS)]
     );
 }
 
@@ -1312,7 +1312,7 @@ fn f_in_the_diagnostics_has_a_name() {
     i18n::set_lang(Lang::En);
     assert_eq!(
         diagnostics::static_operation("Workspace(CycleScreenMode(false))"),
-        Some(t!("panels8-menu-screen-mode"))
+        Some(t!("menu-screen-mode"))
     );
 }
 /// Opened one after the other, none hides the others: each one's title bar

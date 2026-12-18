@@ -164,7 +164,7 @@ pub(super) fn pattern_picker(ui: &mut egui::Ui, current: &mut Arc<Pattern>) -> b
     let list: Arc<Vec<Arc<Pattern>>> = ui.data(|d| d.get_temp(list_id())).unwrap_or_default();
     let builtin = crate::patterns::BUILTIN_COUNT;
     let mut chosen = None;
-    let label = t!("pattern8-pattern");
+    let label = t!("pattern-label");
     // A built-in pattern is named in the current language, whichever it was
     // given in.
     let position = list.iter().position(|p| p.id == current.id);
@@ -273,10 +273,10 @@ fn tile_menu(ui: &mut egui::Ui, response: &egui::Response, id: u64) {
             let ask = |ui: &egui::Ui, r: Request| {
                 ui.data_mut(|d| d.insert_temp(request_id(), Some(r)));
             };
-            if ui.button(t!("pattern8-rename")).clicked() {
+            if ui.button(t!("pattern-rename")).clicked() {
                 ask(ui, Request::Rename(id));
             }
-            if ui.button(t!("pattern8-delete")).clicked() {
+            if ui.button(t!("pattern-delete")).clicked() {
                 ask(ui, Request::Delete(id));
             }
         });
@@ -300,7 +300,7 @@ fn tile(ui: &mut egui::Ui, p: &Pattern, selected: bool, user: bool) -> egui::Res
         .rect_stroke(rect, 4.0, line, StrokeKind::Inside);
     ui_kit::name_control(ui, response.id, &p.name, "");
     if user {
-        response.on_hover_text(t!("pattern9-tile-tip", name = p.name.as_str()))
+        response.on_hover_text(t!("pattern-tile-tip", name = p.name.as_str()))
     } else {
         response.on_hover_text(&p.name)
     }
@@ -355,10 +355,10 @@ pub(super) fn pattern_fill_fields(ui: &mut egui::Ui, f: &mut PatternFill, corner
         ui.spacing_mut().item_spacing.x = 8.0;
         let range =
             -(crate::document::MAX_DIMENSION as f32)..=crate::document::MAX_DIMENSION as f32;
-        let tip = t!("pattern9-offset-tip");
+        let tip = t!("pattern-offset-tip");
         let x = ui_kit::number_field(
             ui,
-            &t!("pattern9-offset-x"),
+            &t!("pattern-offset-x"),
             &mut shown.0,
             range.clone(),
             " px",
@@ -367,7 +367,7 @@ pub(super) fn pattern_fill_fields(ui: &mut egui::Ui, f: &mut PatternFill, corner
         .on_hover_text(&tip);
         let y = ui_kit::number_field(
             ui,
-            &t!("pattern9-offset-y"),
+            &t!("pattern-offset-y"),
             &mut shown.1,
             range,
             " px",
@@ -378,17 +378,17 @@ pub(super) fn pattern_fill_fields(ui: &mut egui::Ui, f: &mut PatternFill, corner
             f.phase = (shown.0 + base.0, shown.1 + base.1);
         }
     });
-    ui_kit::checkbox(ui, &mut f.linked, &t!("pattern8-link"))
-        .on_hover_text(t!("pattern8-link-tip"));
+    ui_kit::checkbox(ui, &mut f.linked, &t!("pattern-link"))
+        .on_hover_text(t!("pattern-link-tip"));
     let at_origin = shown == (0.0, 0.0);
     let snap = ui_kit::button(
         ui,
-        &t!("pattern8-snap"),
+        &t!("pattern-snap"),
         ui_kit::Kind::Normal,
         None,
         !at_origin,
     );
-    if snap.on_hover_text(t!("pattern8-snap-tip")).clicked() {
+    if snap.on_hover_text(t!("pattern-snap-tip")).clicked() {
         f.phase = base;
     }
 }
@@ -422,17 +422,17 @@ impl AtelierApp {
                 Ok(read) => {
                     if let Some(backup) = &read.set_aside {
                         self.status.set(t!(
-                            "pattern9-status-index-damaged",
+                            "pattern-status-index-damaged",
                             backup = backup.as_str()
                         ));
                         crate::diag::warn(tm!(
-                            "words14-log-pattern-index-damaged",
+                            "diag-log-pattern-index-damaged",
                             backup = backup.as_str()
                         ));
                     } else if read.left_out > 0 {
-                        self.status.set(t!("pattern9-status-left-out", count = read.left_out));
+                        self.status.set(t!("pattern-status-left-out", count = read.left_out));
                         crate::diag::warn(tm!(
-                            "words14-log-patterns-left-out",
+                            "diag-log-patterns-left-out",
                             count = read.left_out
                         ));
                     }
@@ -451,7 +451,7 @@ impl AtelierApp {
             }
         }
         if let Some(error) = self.patterns.saver.error() {
-            self.status.set(t!("pattern9-status-not-saved", error = error));
+            self.status.set(t!("pattern-status-not-saved", error = error));
         }
         self.patterns.library.follow_language();
         let asked = ctx.data_mut(|d| d.remove_temp::<Option<Request>>(request_id()));
@@ -502,16 +502,16 @@ impl AtelierApp {
     /// of the canvas or of a rectangular selection without feather.
     pub(super) fn define_pattern_refusal(&self) -> Option<String> {
         if self.doc.is_none() {
-            return Some(t!("ui3-why-no-image"));
+            return Some(t!("menu-why-no-image"));
         }
         if self.in_quick_mask() {
-            return Some(t!("pattern8-why-quick-mask"));
+            return Some(t!("pattern-why-quick-mask"));
         }
         match (&self.selection, &self.doc) {
-            (Some(s), _) if s.mask.is_some() || s.inverted => Some(t!("pattern8-why-rectangle")),
+            (Some(s), _) if s.mask.is_some() || s.inverted => Some(t!("pattern-why-rectangle")),
             // Nothing selected on the canvas isn't the same as no selection.
             (Some(s), Some(doc)) if s.bounds(doc.full_rect()).is_none() => {
-                Some(t!("pattern8-status-empty"))
+                Some(t!("pattern-status-empty"))
             }
             _ => None,
         }
@@ -572,7 +572,7 @@ impl AtelierApp {
                     d.job = None;
                 }
                 Ok(None) | Err(TryRecvError::Disconnected) => {
-                    let text = t!("pattern8-status-empty");
+                    let text = t!("pattern-status-empty");
                     if d.quiet {
                         self.actions
                             .step_stopped(actions_panel::Stopped::Failed(text.clone()));
@@ -598,7 +598,7 @@ impl AtelierApp {
                 ok_enabled: ready,
                 ..DialogSpec::new(
                     "define_pattern",
-                    t!("pattern8-define-title"),
+                    t!("pattern-define-title"),
                     ctx.content_rect().center(),
                 )
             },
@@ -607,11 +607,11 @@ impl AtelierApp {
                     let (rect, _) = ui.allocate_exact_size(vec2(96.0, 96.0), Sense::hover());
                     paint_tile(ui.painter(), rect, tile, 4.0);
                     let (w, h) = tile.image.dimensions();
-                    ui_kit::key_value(ui, &t!("pattern8-size"), &format!("{w} × {h} px"));
+                    ui_kit::key_value(ui, &t!("pattern-size-label"), &format!("{w} × {h} px"));
                 }
                 gap_between_blocks(ui);
                 let id = ui.id().with("pattern_name");
-                ui_kit::text_field(ui, &t!("pattern8-name"), &mut d.name, id);
+                ui_kit::text_field(ui, &t!("pattern-name-label"), &mut d.name, id);
             },
         );
         if out.ok
@@ -635,12 +635,12 @@ impl AtelierApp {
         self.patterns.last = p.id;
         match self.patterns.library.add(p.clone()) {
             Added::New => {
-                self.status.set(t!("pattern8-status-defined", name = p.name.as_str()));
+                self.status.set(t!("pattern-status-defined", name = p.name.as_str()));
                 let file = self.patterns.library.file_for(p.id);
                 self.patterns.saver.send(Change::Add { file, pattern: p });
             }
             Added::Already(name) => {
-                self.status.set(t!("pattern9-status-already", name = name));
+                self.status.set(t!("pattern-status-already", name = name));
             }
         }
     }
@@ -656,13 +656,13 @@ impl AtelierApp {
                 ok_enabled: !d.name.trim().is_empty(),
                 ..DialogSpec::new(
                     "rename_pattern",
-                    t!("pattern8-rename-title"),
+                    t!("pattern-rename-title"),
                     ctx.content_rect().center(),
                 )
             },
             |ui| {
                 let id = ui.id().with("pattern_rename");
-                ui_kit::text_field(ui, &t!("pattern8-name"), &mut d.name, id);
+                ui_kit::text_field(ui, &t!("pattern-name-label"), &mut d.name, id);
             },
         );
         if out.ok {
@@ -687,15 +687,15 @@ impl AtelierApp {
             ctx,
             DialogSpec {
                 pivot: egui::Align2::CENTER_CENTER,
-                ok: t!("pattern9-delete-ok"),
+                ok: t!("pattern-delete-ok"),
                 ..DialogSpec::new(
                     "delete_pattern",
-                    t!("pattern9-delete-title"),
+                    t!("pattern-delete-title"),
                     ctx.content_rect().center(),
                 )
             },
             |ui| {
-                ui.label(t!("pattern9-delete-question", name = d.name.as_str()));
+                ui.label(t!("pattern-delete-question", name = d.name.as_str()));
             },
         );
         if out.ok {
@@ -711,7 +711,7 @@ impl AtelierApp {
     /// Fills with library pattern `id` (see [`Document::fill_active_pattern`]).
     pub(super) fn fill_with_pattern(&mut self, id: u64, opacity: f32, preserve: bool) -> bool {
         let Some(pattern) = self.patterns.library.get(id).cloned() else {
-            self.status_cannot(t!("pattern8-why-missing"));
+            self.status_cannot(t!("pattern-why-missing"));
             return false;
         };
         self.patterns.last = id;

@@ -223,9 +223,9 @@ impl AtelierApp {
             NewMask::RevealAll
         };
         let other = if self.selection_hidden() {
-            t!("ui5-menu-hide-layers")
+            t!("menu-hide-layers")
         } else {
-            t!("ui5-menu-show-layers")
+            t!("menu-show-layers")
         };
         vec![
             entry(
@@ -237,7 +237,7 @@ impl AtelierApp {
             // Out of the Layer menu, its shortcut still listed.
             Entry {
                 shortcut: Some(keys::shortcut(&self.ctx, &super::SHORTCUT_STAMP_VISIBLE)),
-                ..entry(t!("input6-menu-stamp-visible"), true, Action::StampVisible)
+                ..entry(t!("menu-stamp-visible"), true, Action::StampVisible)
             },
         ]
     }
@@ -354,7 +354,7 @@ impl AtelierApp {
                                 ui.horizontal(|ui| {
                                     ui.add_space(10.0);
                                     ui.label(
-                                        egui::RichText::new(t!("ui3-palette-more", count = *more))
+                                        egui::RichText::new(t!("palette-more", count = *more))
                                             .size(12.0)
                                             .color(ui_kit::color::LABEL),
                                     );
@@ -539,10 +539,10 @@ pub(super) fn unavailable_reason(f: &Facts, action: Action) -> String {
     use select_menu::Command as Select;
     use smart_ui::Command as Smart;
     if matches!(action, Action::Workspace(workspace::Command::ClearRecent)) {
-        return t!("ui4-why-no-recent");
+        return t!("menu-why-no-recent");
     }
     if !f.doc {
-        return t!("ui3-why-no-image");
+        return t!("menu-why-no-image");
     }
     let needs_selection = matches!(
         action,
@@ -579,67 +579,67 @@ pub(super) fn unavailable_reason(f: &Facts, action: Action) -> String {
         )
     );
     if matches!(action, Action::DefinePattern) && f.quick_mask_on {
-        t!("pattern8-why-quick-mask")
+        t!("pattern-why-quick-mask")
     } else if matches!(action, Action::DefinePattern) && f.shaped_selection {
-        t!("pattern8-why-rectangle")
+        t!("pattern-why-rectangle")
     } else if matches!(action, Action::AddMask(_)) && f.mask {
-        t!("ui4-why-has-mask")
+        t!("menu-why-has-mask")
     } else if needs_selection && !f.selection {
-        t!("ui3-why-no-selection")
+        t!("menu-why-no-selection")
     } else if matches!(action, Action::Undo) {
-        t!("ui3-why-nothing-to-undo")
+        t!("menu-why-nothing-to-undo")
     } else if matches!(action, Action::Redo) {
-        t!("ui3-why-nothing-to-redo")
+        t!("menu-why-nothing-to-redo")
     } else if mask_action && !f.mask {
-        t!("ui4-why-no-mask")
+        t!("menu-why-no-mask")
     } else if matches!(action, Action::ApplyMask) && !f.pixels {
-        t!("ui4-why-no-pixels")
+        t!("menu-why-no-pixels")
     } else if smart_action && !f.smart {
-        t!("ui4-why-not-smart")
+        t!("menu-why-not-smart")
     } else if matches!(
         action,
         Action::Smart(Smart::UpdateModified | Smart::EmbedLinked)
     ) && !f.linked
     {
-        t!("ui4-why-not-linked")
+        t!("menu-why-not-linked")
     } else if matches!(action, Action::Rasterize) && !f.live {
-        t!("ui4-why-not-live")
+        t!("menu-why-not-live")
     } else if matches!(action, Action::Fade) {
-        t!("adjust9-why-no-fade")
+        t!("menu-why-no-fade")
     } else if matches!(action, Action::Adjust(_) | Action::AutoAdjust(_) | Action::Stroke)
         && f.smart_pixels
     {
-        t!("ui4-why-smart-adjust")
+        t!("menu-why-smart-adjust")
     } else if matches!(action, Action::MergeDown) && !f.layer_below {
-        t!("ui4-why-no-layer-below")
+        t!("menu-why-no-layer-below")
     } else if matches!(action, Action::Ungroup) && !f.group {
-        t!("ui4-why-not-group")
+        t!("menu-why-not-group")
     } else if matches!(action, Action::Artboard(artboard_tool::Command::Ungroup)) && !f.artboard {
-        t!("ui4-why-not-artboard")
+        t!("menu-why-not-artboard")
     } else if matches!(action, Action::Artboard(artboard_tool::Command::FromGroup)) {
-        t!("ui4-why-not-top-group")
+        t!("menu-why-not-top-group")
     } else if matches!(action, Action::Artboard(artboard_tool::Command::FromLayers)) && f.artboard {
-        t!("ui4-why-in-artboard")
+        t!("menu-why-in-artboard")
     } else if matches!(action, Action::Artboard(artboard_tool::Command::ToFiles)) && !f.artboards {
-        t!("ui4-why-no-artboards")
+        t!("menu-why-no-artboards")
     } else if matches!(action, Action::ClearLayerStyle) && !f.styled {
-        t!("ui4-why-no-style")
+        t!("menu-why-no-style")
     } else if matches!(action, Action::Lock(_)) {
-        t!("layers8-why-lock")
+        t!("menu-why-lock")
     } else if matches!(action, Action::LayerStyle(_)) && !f.styleable {
-        t!("ui4-why-no-pixels")
+        t!("menu-why-no-pixels")
     } else if matches!(action, Action::View(rulers::Command::ClearGuides)) && !f.guides {
-        t!("ui4-why-no-guides")
+        t!("menu-why-no-guides")
     } else if matches!(action, Action::Select(Select::Load)) && !f.saved_selections {
-        t!("ui4-why-no-saved-selection")
+        t!("menu-why-no-saved-selection")
     } else if matches!(action, Action::Reselect) && !f.last_selection {
-        t!("ui4-why-no-last-selection")
+        t!("menu-why-no-last-selection")
     } else if matches!(action, Action::LastFilter) && !f.last_filter {
-        t!("ui4-why-no-filter-yet")
+        t!("menu-why-no-filter-yet")
     } else if matches!(action, Action::Transform(transform::Command::Again)) && !f.last_transform {
-        t!("ui4-why-no-transform-yet")
+        t!("menu-why-no-transform-yet")
     } else if matches!(action, Action::RemoveBackground | Action::SelectSubject) && f.busy {
-        t!("ui4-why-busy")
+        t!("menu-why-busy")
     } else if matches!(action, Action::PathEdit(_)) && !f.path {
         t!("vector-status-no-path")
     } else if matches!(
@@ -657,12 +657,12 @@ pub(super) fn unavailable_reason(f: &Facts, action: Action) -> String {
     } else if matches!(action, Action::ToggleVisibility) {
         // The palette's other half of Hide / Show Layers.
         if f.hidden {
-            t!("ui6-why-already-hidden")
+            t!("menu-why-already-hidden")
         } else {
-            t!("ui6-why-already-visible")
+            t!("menu-why-already-visible")
         }
     } else {
-        t!("ui3-why-not-now")
+        t!("menu-why-not-now")
     }
 }
 
@@ -693,93 +693,93 @@ fn suggested(action: Action, no_doc: bool) -> bool {
 /// the language of the interface.
 fn keywords(action: Action) -> String {
     match action {
-        Action::ImageSize => t!("ui3-palette-keywords-image-size"),
-        Action::CanvasSize => t!("ui3-palette-keywords-canvas-size"),
-        Action::RotateCanvas(_) | Action::RotateArbitrary => t!("ui3-palette-keywords-rotate"),
-        Action::FlipCanvas(_) => t!("ui7-palette-keywords-flip"),
+        Action::ImageSize => t!("palette-keywords-image-size"),
+        Action::CanvasSize => t!("palette-keywords-canvas-size"),
+        Action::RotateCanvas(_) | Action::RotateArbitrary => t!("palette-keywords-rotate"),
+        Action::FlipCanvas(_) => t!("palette-keywords-flip-canvas"),
         Action::Tool(Tool::Canvas) => format!(
             "{} {}",
-            t!("ui3-palette-keywords-crop"),
-            t!("ui6-palette-keywords-straighten")
+            t!("palette-keywords-crop"),
+            t!("palette-keywords-straighten")
         ),
-        Action::CropToSelection | Action::CropToContent => t!("ui3-palette-keywords-crop"),
-        Action::NewDocument => t!("ui5-palette-keywords-new"),
-        Action::ToggleVisibility => t!("ui5-palette-keywords-visibility"),
-        Action::ToggleLock | Action::Lock(_) => t!("layers8-palette-keywords-lock"),
-        Action::Tool(Tool::ObjectSelect) => t!("ui5-palette-keywords-object-select"),
-        Action::Automate(actions_panel::Command::Panel) => t!("ui5-palette-keywords-actions"),
-        Action::Undo => t!("ui5-palette-keywords-undo"),
-        Action::SetLanguage(Lang::En) => t!("ui6-palette-keywords-english"),
-        Action::SetLanguage(Lang::Fr) => t!("ui6-palette-keywords-french"),
-        Action::Adjust(AdjustKind::HueSaturation) => t!("ui5-palette-keywords-desaturate"),
-        Action::AutoAdjust(_) => t!("adjust8-keywords-auto"),
-        Action::Fade => t!("adjust8-keywords-fade"),
-        Action::Stroke => t!("adjust8-keywords-stroke"),
+        Action::CropToSelection | Action::CropToContent => t!("palette-keywords-crop"),
+        Action::NewDocument => t!("palette-keywords-new"),
+        Action::ToggleVisibility => t!("palette-keywords-visibility"),
+        Action::ToggleLock | Action::Lock(_) => t!("palette-keywords-lock"),
+        Action::Tool(Tool::ObjectSelect) => t!("palette-keywords-object-select"),
+        Action::Automate(actions_panel::Command::Panel) => t!("palette-keywords-actions"),
+        Action::Undo => t!("palette-keywords-undo"),
+        Action::SetLanguage(Lang::En) => t!("palette-keywords-english"),
+        Action::SetLanguage(Lang::Fr) => t!("palette-keywords-french"),
+        Action::Adjust(AdjustKind::HueSaturation) => t!("palette-keywords-desaturate"),
+        Action::AutoAdjust(_) => t!("palette-keywords-auto"),
+        Action::Fade => t!("palette-keywords-fade"),
+        Action::Stroke => t!("palette-keywords-stroke"),
         Action::Adjust(AdjustKind::Exposure)
-        | Action::NewAdjustmentLayer(AdjustKind::Exposure) => t!("adjust8-keywords-exposure"),
+        | Action::NewAdjustmentLayer(AdjustKind::Exposure) => t!("palette-keywords-exposure-adjustment"),
         Action::Adjust(AdjustKind::ChannelMixer)
-        | Action::NewAdjustmentLayer(AdjustKind::ChannelMixer) => t!("adjust8-keywords-mixer"),
+        | Action::NewAdjustmentLayer(AdjustKind::ChannelMixer) => t!("palette-keywords-mixer"),
         Action::Adjust(AdjustKind::SelectiveColor)
         | Action::NewAdjustmentLayer(AdjustKind::SelectiveColor) => {
-            t!("adjust8-keywords-selective")
+            t!("palette-keywords-selective")
         }
         Action::Transform(transform::Command::Mode(transform::Mode::Scale)) => {
-            t!("ui5-palette-keywords-scale")
+            t!("palette-keywords-scale")
         }
-        Action::Tool(Tool::Transform) => t!("ui3-palette-keywords-move"),
-        Action::Tool(Tool::Text) => t!("ui3-palette-keywords-type"),
+        Action::Tool(Tool::Transform) => t!("palette-keywords-move"),
+        Action::Tool(Tool::Text) => t!("palette-keywords-type"),
         Action::Adjust(AdjustKind::BlackWhite)
         | Action::NewAdjustmentLayer(AdjustKind::BlackWhite) => format!(
             "{} {}",
-            t!("ui3-palette-keywords-black-white"),
-            t!("ui5-palette-keywords-desaturate")
+            t!("palette-keywords-black-white"),
+            t!("palette-keywords-desaturate")
         ),
         Action::ExportAs => format!(
             "{} {}",
-            t!("ui3-palette-keywords-export"),
-            t!("ui5-palette-keywords-save-for-web")
+            t!("palette-keywords-export"),
+            t!("palette-keywords-save-for-web")
         ),
         Action::Automate(actions_panel::Command::QuickExport) => {
-            t!("ui4-palette-keywords-quick-export")
+            t!("palette-keywords-quick-export")
         }
-        Action::Save | Action::SaveAs => t!("ui3-palette-keywords-save"),
+        Action::Save | Action::SaveAs => t!("palette-keywords-save"),
         Action::Import | Action::Smart(smart_ui::Command::PlaceLinked) => {
-            t!("ui4-palette-keywords-place")
+            t!("palette-keywords-place")
         }
-        Action::Quit => t!("ui4-palette-keywords-quit"),
-        Action::Select(select_menu::Command::QuickMask) => t!("ui4-palette-keywords-quick-mask"),
-        Action::Tool(Tool::RedEye) => t!("ui4-palette-keywords-red-eye"),
-        Action::RemoveBackground => t!("ui3-palette-keywords-cut-out"),
+        Action::Quit => t!("palette-keywords-quit"),
+        Action::Select(select_menu::Command::QuickMask) => t!("palette-keywords-quick-mask"),
+        Action::Tool(Tool::RedEye) => t!("palette-keywords-red-eye"),
+        Action::RemoveBackground => t!("palette-keywords-cut-out"),
         Action::SelectSubject => format!(
             "{} {}",
-            t!("ui6-palette-keywords-subject"),
-            t!("ui3-palette-keywords-cut-out")
+            t!("palette-keywords-subject"),
+            t!("palette-keywords-cut-out")
         ),
         Action::InvertSelection | Action::Adjust(AdjustKind::Invert) => {
-            t!("ui6-palette-keywords-invert")
+            t!("palette-keywords-invert")
         }
-        Action::LayerStyle(None) => t!("ui6-palette-keywords-blending"),
-        Action::DefinePattern | Action::NewPatternFill => t!("pattern8-palette-keywords"),
+        Action::LayerStyle(None) => t!("palette-keywords-blending"),
+        Action::DefinePattern | Action::NewPatternFill => t!("palette-keywords-pattern"),
         Action::Adjust(AdjustKind::Levels | AdjustKind::Curves) => {
-            t!("ui6-palette-keywords-exposure")
+            t!("palette-keywords-exposure")
         }
         Action::Workspace(workspace::Command::TogglePanels) => {
-            t!("ui6-palette-keywords-full-screen")
+            t!("palette-keywords-full-screen")
         }
-        Action::Tool(Tool::Brush) => t!("ui6-palette-keywords-brush"),
-        Action::Tool(Tool::RotateView) => t!("view8-palette-keywords-rotate-view"),
-        Action::View(rulers::Command::FlipHorizontal) => t!("view8-palette-keywords-flip"),
-        Action::Tool(Tool::Eyedropper) => t!("ui6-palette-keywords-eyedropper"),
-        Action::Tool(Tool::ColorSampler) => t!("panels8-keywords-sampler"),
-        Action::Tool(Tool::Ruler) => t!("panels8-keywords-ruler"),
-        Action::Workspace(workspace::Command::Info) => t!("panels8-keywords-info"),
-        Action::Workspace(workspace::Command::Histogram) => t!("panels8-keywords-histogram"),
-        Action::Workspace(workspace::Command::Navigator) => t!("panels8-keywords-navigator"),
-        Action::Workspace(workspace::Command::ScreenMode(_)) => t!("panels8-keywords-screen-mode"),
-        Action::Workspace(workspace::Command::Shortcuts) => t!("ui3-palette-keywords-shortcuts"),
-        Action::Workspace(workspace::Command::About) => t!("ui3-palette-keywords-about"),
+        Action::Tool(Tool::Brush) => t!("palette-keywords-brush"),
+        Action::Tool(Tool::RotateView) => t!("palette-keywords-rotate-view"),
+        Action::View(rulers::Command::FlipHorizontal) => t!("palette-keywords-flip-view"),
+        Action::Tool(Tool::Eyedropper) => t!("palette-keywords-eyedropper"),
+        Action::Tool(Tool::ColorSampler) => t!("palette-keywords-sampler"),
+        Action::Tool(Tool::Ruler) => t!("palette-keywords-ruler"),
+        Action::Workspace(workspace::Command::Info) => t!("palette-keywords-info"),
+        Action::Workspace(workspace::Command::Histogram) => t!("palette-keywords-histogram"),
+        Action::Workspace(workspace::Command::Navigator) => t!("palette-keywords-navigator"),
+        Action::Workspace(workspace::Command::ScreenMode(_)) => t!("palette-keywords-screen-mode"),
+        Action::Workspace(workspace::Command::Shortcuts) => t!("palette-keywords-shortcuts"),
+        Action::Workspace(workspace::Command::About) => t!("palette-keywords-about"),
         Action::Workspace(workspace::Command::Diagnostics) => t!("diag-palette-keywords"),
-        Action::Workspace(workspace::Command::OpenRecent(_)) => t!("ui3-palette-keywords-recent"),
+        Action::Workspace(workspace::Command::OpenRecent(_)) => t!("palette-keywords-recent"),
         Action::Filter(kind) => filters_ui::keywords(kind),
         Action::ImageTrace => t!("trc-palette-keywords"),
         _ => String::new(),
@@ -1325,7 +1325,7 @@ mod tests {
         assert!(matches!(first("contraste"), Action::Adjust(AdjustKind::BrightnessContrast)));
         let fondu = |keywords| score("Commande", "Menu", keywords, "fondu");
         assert!(fondu("estomper fondu") > fondu("fond arrière-plan"));
-        assert!(found(&h, "pincement")[0].0.starts_with(&t!("distort8-pinch")));
+        assert!(found(&h, "pincement")[0].0.starts_with(&t!("distort-pinch")));
     }
 
     #[test]
@@ -1432,7 +1432,7 @@ mod tests {
         ));
         assert_eq!(
             h.state().why_unavailable(Action::CropToSelection),
-            t!("ui3-why-no-selection")
+            t!("menu-why-no-selection")
         );
         // Mid-word letters don't match: "lock" isn't in "Clockwise".
         assert!(
@@ -1494,30 +1494,30 @@ mod tests {
         let feather = Action::Select(select_menu::Command::Modify(
             select_menu::ModifyKind::Feather,
         ));
-        assert_eq!(why(feather), t!("ui3-why-no-selection"));
-        assert_eq!(why(Action::PasteInto), t!("ui3-why-no-selection"));
-        assert_eq!(why(Action::MergeDown), t!("ui4-why-no-layer-below"));
-        assert_eq!(why(Action::DeleteMask), t!("ui4-why-no-mask"));
+        assert_eq!(why(feather), t!("menu-why-no-selection"));
+        assert_eq!(why(Action::PasteInto), t!("menu-why-no-selection"));
+        assert_eq!(why(Action::MergeDown), t!("menu-why-no-layer-below"));
+        assert_eq!(why(Action::DeleteMask), t!("menu-why-no-mask"));
         assert_eq!(
             why(Action::Smart(smart_ui::Command::EditContents)),
-            t!("ui4-why-not-smart")
+            t!("menu-why-not-smart")
         );
-        assert_eq!(why(Action::LastFilter), t!("ui4-why-no-filter-yet"));
+        assert_eq!(why(Action::LastFilter), t!("menu-why-no-filter-yet"));
         // On a plain pixel layer: not a smart object at all.
         assert_eq!(
             why(Action::Smart(smart_ui::Command::UpdateModified)),
-            t!("ui4-why-not-smart")
+            t!("menu-why-not-smart")
         );
         assert_eq!(
             why(Action::View(rulers::Command::ClearGuides)),
-            t!("ui4-why-no-guides")
+            t!("menu-why-no-guides")
         );
         let empty = app(false, Lang::En);
         assert_eq!(
             empty
                 .state()
                 .why_unavailable(Action::Workspace(workspace::Command::ClearRecent)),
-            t!("ui4-why-no-recent")
+            t!("menu-why-no-recent")
         );
     }
 
@@ -1684,7 +1684,7 @@ mod tests {
         assert!(!row.2, "{row:?}");
         assert_eq!(
             h.state().why_unavailable(row.1),
-            t!("ui6-why-already-visible")
+            t!("menu-why-already-visible")
         );
         for (lang, q, want) in [
             (Lang::En, "opacity", "LayerStyle(None)"),
