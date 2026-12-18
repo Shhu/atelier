@@ -239,8 +239,11 @@ pub(super) fn path_of(e: &PathEntry) -> Path {
 /// Anchors the manifest holds at most, all its paths together: longer
 /// paths (a trace's) go to entries of their own, in binary, where they
 /// take ~10-25 bytes an anchor instead of ~400 (the manifest is read
-/// whole, within [`super::MAX_SMALL_ENTRY`]).
-const INLINE_ANCHORS: usize = 20_000;
+/// whole, within [`super::MAX_SMALL_ENTRY`]). As many as keep the
+/// manifest well within that: Atelier 0.5.5, which reads only the
+/// manifest, keeps every path up to there (past it, it opens a shape as
+/// pixels and a path empty).
+const INLINE_ANCHORS: usize = 100_000;
 
 /// Most anchors of a path in an entry of its own (bytes of the entry
 /// inflated: [`MAX_PATH_BYTES`]).
@@ -691,7 +694,7 @@ mod tests {
                 live: None,
             },
         );
-        doc.work_path = Some(long_path(50_000));
+        doc.work_path = Some(long_path(150_000));
         doc.paths.push(SavedPath {
             name: "Outline".into(),
             path: small.clone(),
@@ -711,7 +714,7 @@ mod tests {
         assert!(json["work_path"]["data"].is_string());
         // Each anchor in at most 25 bytes, inflated.
         let file_size = std::fs::metadata(&file).unwrap().len();
-        assert!(file_size < 250_000 * 25, "{file_size} bytes");
+        assert!(file_size < 350_000 * 25, "{file_size} bytes");
 
         let back = Document::open(&file).unwrap().doc;
         // (Compared with `==`: a failure would print every anchor.)
@@ -723,6 +726,36 @@ mod tests {
         assert!(back.work_path == doc.work_path);
         assert!(back.paths == doc.paths);
         assert!(back.layers[1].cover().is_some());
+    }
+
+    /// Mid-size traces (tens of thousands of anchors) stay in the
+    /// manifest, where Atelier 0.5.5 reads them (it lost them before, with
+    /// no word: the shape opened as pixels, the paths empty); all the
+    /// manifest holds keeps it well within what 0.5.5 reads.
+    #[test]
+    fn mid_size_paths_stay_where_older_versions_read_them() {
+        let dir = crate::testing::test_dir("native-mid-paths");
+        let file = dir.join("doc.atelier");
+        let mut doc = Document::new(RgbaImage::from_pixel(60, 40, Rgba([255; 4])), None);
+        let shape = Shape {
+            path: long_path(INLINE_ANCHORS - 30_000),
+            fill: Paint::Color([200, 30, 30]),
+            stroke: ShapeStroke::default(),
+            live: None,
+        };
+        doc.add_shape_layer("Trace".into(), "Trace", shape);
+        doc.work_path = Some(long_path(30_000));
+        doc.save(&file).unwrap();
+        let (size, json) = manifest(&file);
+        assert!(size < super::super::MAX_SMALL_ENTRY * 3 / 4, "manifest of {size} bytes");
+        let trace = &json["layers"][1];
+        assert!(trace["long_shape"].is_null());
+        assert_eq!(trace["shape"]["path"]["subpaths"].as_array().unwrap().len(), 2);
+        assert!(json["work_path"]["data"].is_null());
+        assert_eq!(json["work_path"]["subpaths"].as_array().unwrap().len(), 2);
+        let back = Document::open(&file).unwrap().doc;
+        assert!(back.layers[1].shape == doc.layers[1].shape);
+        assert!(back.work_path == doc.work_path);
     }
 
     /// A document Atelier 0.5.5 saved with its trace in the manifest (past
