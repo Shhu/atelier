@@ -445,6 +445,14 @@ pub(super) struct Facts {
     busy: bool,
     /// The selected layers are all hidden.
     hidden: bool,
+    /// Selected shape layers that can change.
+    shapes: usize,
+    /// A path to edit (Layer › Path).
+    path: bool,
+    /// The active layer is a text on a path.
+    path_text: bool,
+    /// The active layer is a plain pixel layer (Image Trace).
+    pixel_layer: bool,
 }
 
 impl AtelierApp {
@@ -481,6 +489,10 @@ impl AtelierApp {
             last_transform: self.has_last_transform(),
             busy: self.subject_job.is_some(),
             hidden: self.selection_hidden(),
+            shapes: self.shape_targets().len(),
+            path: self.target_path().is_some(),
+            path_text: self.active_path_text().is_some(),
+            pixel_layer: layer.is_some_and(|l| matches!(l.kind, LayerKind::Pixels)),
         }
     }
 }
@@ -609,6 +621,20 @@ pub(super) fn unavailable_reason(f: &Facts, action: Action) -> String {
         t!("ui4-why-no-transform-yet")
     } else if matches!(action, Action::RemoveBackground | Action::SelectSubject) && f.busy {
         t!("ui4-why-busy")
+    } else if matches!(action, Action::PathEdit(_)) && !f.path {
+        t!("vector-status-no-path")
+    } else if matches!(
+        action,
+        Action::VectorOps(vector_ops::Command::MakeBlend | vector_ops::Command::BlendOptions)
+    ) && f.shapes < 2
+    {
+        t!("vop-status-two-shapes")
+    } else if matches!(action, Action::VectorOps(_)) && f.shapes == 0 {
+        t!("vop-status-no-shape")
+    } else if matches!(action, Action::TypePath(_)) && !f.path_text {
+        t!("trc-path-status-none")
+    } else if matches!(action, Action::ImageTrace) && !f.pixel_layer {
+        t!("trc-status-no-pixels")
     } else if matches!(action, Action::ToggleVisibility) {
         // The palette's other half of Hide / Show Layers.
         if f.hidden {

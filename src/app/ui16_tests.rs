@@ -525,3 +525,30 @@ fn figure_hints_keep_their_modifiers_and_speak_of_their_grid() {
     }
     i18n::set_lang(Lang::En);
 }
+
+// ---- Greyed commands ---------------------------------------------------------------
+
+/// A greyed vector command says why, as its status message would (all
+/// said "Not available for the active layer or in the current state").
+#[test]
+fn greyed_vector_commands_say_why() {
+    let mut h = app(1280.0, 720.0);
+    // The pixel layer active: no shape, no path, no text on a path.
+    on_pixels(&mut h);
+    let app = h.state();
+    let cases = [
+        (Action::VectorOps(vector_ops::Command::OffsetPath), "vop-status-no-shape"),
+        (Action::VectorOps(vector_ops::Command::MakeBlend), "vop-status-two-shapes"),
+        (Action::PathEdit(vector_edit::Command::Join), "vector-status-no-path"),
+        (Action::TypePath(type_path::Command::Flip), "trc-path-status-none"),
+    ];
+    for (action, key) in cases {
+        assert_eq!(app.why_unavailable(action), i18n::tr(key, None), "{action:?}");
+    }
+    // An adjustment layer active: Image Trace wants pixels.
+    let mut h = self::app(1280.0, 720.0);
+    let doc = h.state_mut().doc.as_mut().unwrap();
+    doc.add_adjustment_layer(AdjustKind::Levels.initial(), None);
+    h.run_steps(2);
+    assert_eq!(h.state().why_unavailable(Action::ImageTrace), t!("trc-status-no-pixels"));
+}

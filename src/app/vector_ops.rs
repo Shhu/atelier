@@ -368,7 +368,7 @@ impl Dialog {
 
 impl AtelierApp {
     /// The selected shape layers that can change (ids, bottom up).
-    fn shape_targets(&self) -> Vec<u64> {
+    pub(super) fn shape_targets(&self) -> Vec<u64> {
         let Some(doc) = &self.doc else {
             return Vec::new();
         };
