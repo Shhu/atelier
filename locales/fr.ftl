@@ -3934,3 +3934,13 @@ fix18-clip-status-pasted-layers = { $count ->
    *[other] { $count } calques collés
 }
 fix18-clip-status-cut-last-layer = Coupe impossible : un document garde au moins un calque.
+
+## fix18 native: file limits, saving, group nesting
+## A file (or a part of one) past what Atelier reads; size in megabytes.
+fix18-native-error-file-too-large = le fichier est trop volumineux (plus de { $size } Mo)
+## Status bar: Save cancelled from its busy indicator.
+fix18-native-status-save-cancelled = « { $name } » n'a pas été enregistré.
+## Status bar: Group Layers refused, it would nest layers too deeply.
+fix18-native-status-groups-too-deep = Impossible de grouper : les groupes s'imbriquent sur { $max } niveaux au plus.
+## What a Photoshop document lost on opening (after "not kept:").
+fix18-native-psd-note-deep-groups = les groupes imbriqués sur plus de { $max } niveaux (leurs calques sont dans le plus profond)
